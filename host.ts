@@ -28,15 +28,16 @@ import {
   LOCALE_SETTINGS_NAMESPACE,
   messagesFor,
   resolveLocalePreference,
-} from "@jayyuen66/dsh-plugin-shared/lib/locale";
-import { hasMethods, isRecord } from "@jayyuen66/dsh-plugin-shared/lib/record";
+  hasMethods,
+  isRecord,
+  claimInstance,
+} from "@jayyuen66/dsh-plugin-shared/tool";
 // 双路径装载的自保：dshmarket 运行期热装时会在 `<profile>/.dsh-market/` 下造一棵它自己的
 // Include 子树（条目 id 形如 `mkt-<包>`），把同一份 host.js 再挂一次；而 profile 的
 // `dsh.profile.bundles` 那条 bundle 行仍会被宿主按 patch 重新组装。于是同一个进程里
 // `apply` 跑两遍，第二遍的注册面（工具 / 设置页策略 / Typert Remote 服务）撞「同名已注册」
 // 而抛，那条 fiber 落 failed —— 用户在插件页看到「启动失败」。抢这把锁把第二遍挡在注册面
 // 之外；锁随在册那一份的 fiber 卸载自动释放，所以后续装配仍能抢到。
-import { claimInstance } from "@jayyuen66/dsh-plugin-shared/lib/instance-lock";
 
 import {
   RTK_REWRITE_ENV,
@@ -74,6 +75,7 @@ import {
   prepareHookConfig,
   resolveHookPaths,
   resolveLedgerPaths,
+  withRecallDbEnv,
   withRtkLedgerEnv,
   withoutRtkDbEnv,
 } from "./lib/rtk-paths.ts";
@@ -142,9 +144,35 @@ export interface WorkingDirectoryFace {
  * 而 `bash` 在这套 web profile 里是 **agent preset 按 agent 作用域**注册的（全局那份
  * `include:tool-bash` 是 disabled）。所以遮蔽层取定义时必须把当前 agent 传进来，
  * 缺了它恒取不到、整层静默失效。类型上留成必填，正是为了让「忘了传」在编译期就红。
+ *
+ * PTC 根在同一作用域里只公开 `run_code`，不会公开 `bash`；因此「取不到 bash」还要再区分
+ * 普通缺失与 PTC 根。前者保持原有的诊断日志，后者明确降级并让 Insights 报出原因。
  */
 export interface ToolsFace {
   readonly get: (name: string, scope?: Agent) => unknown;
+}
+
+/**
+ * 取一枚工具定义；根注册表缺席时按「没有这枚工具」处理。
+ *
+ * alpha.3 的 `ctx.tools.get()` 在没有选中根注册表时抛 `TOOL_REGISTRY_UNAVAILABLE`，
+ * 而装配期的「这台 agent 有没有 bash」只是能力探测：把异常穿出去会把整条插件 fiber
+ * 打成 failed，用户看到的是插件启动失败，而不是「prefix 不可用、pipe 照常」。
+ * 因此这里把「查不到」与「查不了」收成同一个答案，由调用方按既有缺失分支记日志。
+ *
+ * @param tools - 宿主工具服务面
+ * @param name - 要查的工具名
+ * @param agent - 查看方 agent（web profile 的 bash 按 agent 作用域注册）
+ * @returns 工具定义；服务抛错或没有该工具时为 undefined
+ */
+export function toolOrUndefined(tools: ToolsFace, name: string, agent: Agent): unknown {
+  let result: unknown;
+  try {
+    result = tools.get(name, agent);
+  } catch {
+    // 没有可用根注册表：按「没有这枚工具」处理，结果保持 undefined。
+  }
+  return result;
 }
 
 /**
@@ -198,7 +226,7 @@ export interface HostEvents {
 
 /**
  * 宿主 logger 里本包用到的那一位。官方 `ctx.logger(name)` 返回具名 facade
- * （installed `@deepseek-ai/cordis/lib/types/logger.d.ts:55-58`，方法形如 `(format, ...param)`）。
+ * （`@deepseek-ai/cordis` 的 logger 类型面，方法形如 `(format, ...param)`）。
  * 只声明有结构最小的一份：类类型带 private 字段、要按名义类型比，测试假对象给个同形状对象就够了。
  */
 interface Log {
@@ -318,6 +346,13 @@ export interface PrefixDeps {
    * 而这是副作用，两者的装配时机与测试替身都不一样。
    */
   readonly insights: { readonly recordPrefix: (input: PrefixRecord) => void };
+  /**
+   * 当前 agent 是 PTC 根时通知装配层一次。
+   *
+   * PTC 根只公开 `run_code`，没有可遮蔽的 `bash`；这不是普通缺失，Insights 必须把它
+   * 显示成明确的降级原因。回调放在依赖面而不是配置面：它是装配期观察结果，不是用户配置。
+   */
+  readonly onPtcRoot?: (() => void) | undefined;
 }
 
 /**
@@ -753,6 +788,23 @@ async function planPrefixRewrite(
  * 与工具调用。分界的实际收益是下面这几步的顺序要求（mark → 记账 → 转调）集中在一屏里看得见，
  * 而它们正是最容易写错的地方。
  */
+async function passthroughWithRecall(input: {
+  readonly orig: ToolDefinition;
+  readonly args: unknown;
+  readonly exec: ToolRunContext;
+  readonly ledgerPaths: RtkPaths;
+}): Promise<unknown> {
+  const invocation = readInvocation(input.args);
+  if (invocation === undefined) {
+    return input.orig.execute(input.args, input.exec);
+  }
+  const command = withRecallDbEnv(invocation.command, input.ledgerPaths);
+  return input.orig.execute(
+    command === invocation.command ? input.args : { ...invocation.forwarded, command },
+    input.exec,
+  );
+}
+
 async function runShadowedBash(input: {
   readonly ctx: PrefixContext;
   readonly options: PrefixOptions;
@@ -778,7 +830,13 @@ async function runShadowedBash(input: {
     input.exec,
   );
   if (plan.kind === "pass-through") {
-    return input.orig.execute(input.args, input.exec);
+    // `rtk recall <hash>` 是**取回**而不是改写：它属于 already-rtk，走不到下面那条
+    // `withRtkLedgerEnv`。但 rtk 折叠输出时把中段写进 dsh 的 `recall.db`，裸 `rtk recall`
+    // 只会去用户的全局库找，模型拿到的 `[+N hidden: rtk recall <hash>]` 就取不回来。
+    // 这里只给真正的 `rtk recall` 段补两个库路径：`RTK_RECALL_DB` 负责取回，`RTK_DB_PATH`
+    // 让 1.3.0 把这次取回记进 dsh 的 recall_events；不把同一条复合命令里的 `rtk gain`
+    // 等段引到 dsh 账本，其它段与整条参数原样带回。
+    return passthroughWithRecall(input);
   }
   const { options, deps, exec } = input;
   // 记账必须在转调之前：background bash 立即返回，post-execute 可能随后几条语句内就跑；
@@ -825,6 +883,9 @@ async function runShadowedBash(input: {
  * 装配期门禁一条：装配时 `findOnPath("rtk")` 命中。三平台的 rtk 名称档位
  * （win32 的 `.exe`/`.cmd`/裸名，POSIX 只看裸名）由 `lib/prefix-safety.ts` 的
  * `findOnPath` 按宿主平台处理。
+ *
+ * agent 的根是 PTC 时只暴露 `run_code`，没有 `bash` 可遮蔽。这一层不尝试绑定未公开的
+ * 子调用面，而是明确跳过 prefix、保留 pipe，并通过警告与 Insights 原因码说明如何恢复。
  *
  * **`forms` 与 `enabled` 都不在这条里**：层常驻，`execute` 每次现读
  * `forms().includes("prefix")`、`enabled()` 与 `supported()`。卡片改完形态后下一次工具调用
@@ -889,14 +950,20 @@ export function installPrefixShadow(
     // 而日志里一个字都没有。这一格是本仓唯一没法靠单测发现、必须真宿主才暴露的缺陷。
     //
     // 读成 `unknown` 再收窄：`get` 的返回类型是宿主的编译期承诺，不是运行期事实。
-    const found: unknown = ctx.tools.get("bash", agent);
+    const found: unknown = toolOrUndefined(ctx.tools, "bash", agent);
     if (!isToolDefinition(found)) {
-      // 该 agent 的视图里没有可执行的 `bash`：C 形态无处遮蔽，跳过。
-      //
-      // 这里**说一声**而不是彻底静默：遮蔽层失效是「功能没了但一切看起来正常」的形态，
-      // 唯一能让人发现的线索就是这行日志。`logFilterMode: off`（默认）时 `options.log`
-      // 是 undefined，所以它默认不吵；排查时打开日志就能看到。
-      options.log?.("[rtk] prefix: this agent has no executable bash tool; shadow not installed");
+      // PTC 根只公开 `run_code`，没有可直接遮蔽的 `bash`。先按同一 agent 作用域确认
+      // 这一点：确认后明确降级，不去尝试未公开的子调用绑定；pipe 的 post-execute
+      // 监听与统计读面仍照常装配。普通缺失继续只走诊断日志，避免改变原生缺失时的行为。
+      const runCode: unknown = toolOrUndefined(ctx.tools, "run_code", agent);
+      if (isToolDefinition(runCode)) {
+        deps.onPtcRoot?.();
+        report(
+          "[rtk] prefix: PTC root exposes run_code without bash; prefix shadow not installed; pipe remains available (use a native tool root for prefix)",
+        );
+      } else {
+        options.log?.("[rtk] prefix: this agent has no executable bash tool; shadow not installed");
+      }
       return;
     }
     // **让路**：解析出来的已经是本插件装上去的遮蔽体，说明另一个实例先到了。
@@ -932,12 +999,23 @@ export function installPrefixShadow(
     const shadow: ToolDefinition = {
       ...orig,
       async execute(args: unknown, exec: ToolRunContext): Promise<unknown> {
-        if (
-          !options.enabled() ||
-          !options.forms().includes("prefix") ||
-          options.supported() === false
-        ) {
+        if (!options.enabled() || options.supported() === false) {
           return orig.execute(args, exec);
+        }
+        const forms = options.forms();
+        if (!forms.includes("prefix")) {
+          // prefix 关闭时不再做命令改写，但 pipe 形态折叠出来的
+          // `[+N hidden: rtk recall <hash>]` 仍然要能取回：只给真正的
+          // `rtk recall` 补两个库路径，其它命令逐字放行。两种形态都关时完全不动。
+          if (!forms.includes("pipe")) {
+            return orig.execute(args, exec);
+          }
+          return passthroughWithRecall({
+            orig,
+            args,
+            exec,
+            ledgerPaths: injectedPaths,
+          });
         }
         return runShadowedBash({
           ctx,
@@ -2645,6 +2723,9 @@ function apply(ctx: unknown, config: Config): void {
   //    正确性靠「读后即删」而不是容量。
   const rewriteCache = createRewriteCache(config.rewriteCacheSize);
   const rewrittenCalls = createRewrittenCalls(512);
+  // PTC 根没有 bash 可遮蔽；一旦某个 agent 命中这个形状，当前装配周期内的 Insights
+  // 都把 prefix 标成明确不可用。状态由 agent 创建/晚装载补装两条路径共同写入。
+  let prefixPtc = false;
 
   // 4b. 分形态统计账本：插件的 `dsh_*` 表写进**同一个 dsh 账本**（`$DSH_HOME/rtk/history.db`），
   //     因此改写行与压缩计数在同一份文件里、两个进程各写自己的表；用户的全局账本一行不动。
@@ -2728,6 +2809,9 @@ function apply(ctx: unknown, config: Config): void {
       rewriteCache,
       rewrittenCalls,
       insights: insights.sink,
+      onPtcRoot: () => {
+        prefixPtc = true;
+      },
     },
   );
 
@@ -2765,6 +2849,7 @@ function apply(ctx: unknown, config: Config): void {
     ledger: createRtkLedger(ledgerPaths.historyDb, ledgerPaths.recallDb),
     status,
     sandboxMode: () => sandboxModeOf(host),
+    prefixPtc: () => prefixPtc,
     enabledFilters: () => [...withDefault(config.enabledFilters.get(), DEFAULT_ENABLED_FILTERS)],
     // 读面读不出来时留一行：那是「窗口里没有数据」与「库读不到」的唯一区别，
     // 而这个区别在界面上只体现为一句空窗口。

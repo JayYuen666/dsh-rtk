@@ -62,7 +62,7 @@ const FAILURE_MARK =
  * | `[x200]` | `rtk hook` 的 `dedup` method（`engine/src/methods/dedup.rs`，连续 ≥3 行相同合并成一行 + 这个计数） |
  *
  * 一条正则覆盖不了它们：措辞、括号形态、有没有 recall 指针各不相同。曾经这里只有
- * `^\s*\+\d+(?:\s+more\S*)?$` 一条，于是 9 种标记里漏了 7 种——那等于「rtk 新换一种
+ * `^\s*\+\d+(?:\s+more\S*)?$` 一条，于是大多数标记被静默放行——那等于「rtk 新换一种
  * 折叠写法，护栏就静默放行」。`… +50 more failures` 这类 pytest/vitest 摘要**不在**此列：
  * 它属 summary 类，走的是摘要行去重，不是 listing 折叠判据。
  */
@@ -73,6 +73,10 @@ const LISTING_COLLAPSE: readonly RegExp[] = [
   /^\s*\.{3}\s*\(\d+\s+filtered\)$/u,
   /^\s*\.{3}\s*\(\d+\s+more,\s*\d+\s+filtered\)$/u,
   /^\s*\[\+\d+\s+hidden: .*\]$/u,
+  // tee 的两条取回提示（1.3.0 起 `pipe -f grep` 在 Windows 盘符路径上也会保留）：
+  // 一条指向完整副本，一条指向尾部续读；出现它们说明正文被切过，必须落 spill 再放行。
+  /^\s*\[full output: .*\]$/u,
+  /^\s*\[see remaining: .*\]$/u,
   /^\s*\.{3}\s*\+\d+\s+more\s+files$/u,
   /^\s*\[\+\d+\s+lines?\s+omitted\]$/u,
   /^\s*\[\d+\s+more\s+lines\]$/u,
@@ -177,7 +181,7 @@ function collapseAdjacentDuplicates(text: string): string {
   return kept.join("\n");
 }
 
-/** 输出是否带折叠标记（九族里任一条命中）。 */
+/** 输出是否带折叠标记（十二族里任一条命中）。 */
 function hasFoldMark(output: string): boolean {
   return output.split("\n").some((line) => LISTING_COLLAPSE.some((mark) => mark.test(line)));
 }

@@ -10,8 +10,7 @@
 import type { Context } from "@deepseek-ai/cordis";
 import { Remote, TypertRemoteService } from "@deepseek-ai/dsh-typert-protocol";
 
-import { errorText } from "@jayyuen66/dsh-plugin-shared/lib/errors";
-import { isRecord } from "@jayyuen66/dsh-plugin-shared/lib/record";
+import { errorText, hasMethods, isRecord } from "@jayyuen66/dsh-plugin-shared/tool";
 
 import { InsightsRequestSchema } from "./insights-shape.ts";
 import type { InsightsRequest, InsightsResponse, StatsOverview } from "./insights-shape.ts";
@@ -100,7 +99,7 @@ function hasServiceRegistry(value: unknown): value is Context {
     return false;
   }
   const { reflect } = value;
-  return isRecord(reflect) && typeof reflect["provide"] === "function";
+  return isRecord(reflect) && hasMethods(reflect, ["provide"]);
 }
 
 /**

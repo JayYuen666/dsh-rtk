@@ -9,7 +9,7 @@ import { afterEach, describe, it } from "vitest";
 import assert from "node:assert/strict";
 import { RemoteMock, ok } from "@deepseek-ai/dsh-remote-mock";
 import { PACKAGE_NAME, STATS_DESCRIPTORS, createStatsReader } from "../src/stats-reader.ts";
-import type { RemoteHost } from "../src/stats-reader.ts";
+import type { RemoteHost } from "@jayyuen66/dsh-plugin-shared/client";
 import type { InsightsRequest } from "../lib/insights-shape.ts";
 
 /** 网关给命名空间注册的服务键（与 src/stats-reader.ts 的 `remote.<namespace>` 同源）。 */
@@ -158,7 +158,15 @@ function insightsOf(request: InsightsRequest): Record<string, unknown> {
     suggestions: [],
     legacy: null,
     dataStart: null,
-    rtkSelf: { parseFailures: 0, recovered: 0, oversized: 0, recallEntries: 0, recallBytes: 0 },
+    rtkSelf: {
+      parseFailures: 0,
+      recovered: 0,
+      oversized: 0,
+      recallEntries: 0,
+      recallBytes: 0,
+      recallEvents: 0,
+      recallTokens: 0,
+    },
   };
 }
 

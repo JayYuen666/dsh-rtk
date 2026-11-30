@@ -295,8 +295,8 @@ describe("resolveWorkdir", () => {
   });
 
   it("相对 workdir 是原样追加，不做分隔符归一化", async () => {
-    // 判据：宿主 `resolveWorkdir` 只有一句 `${sessionCwd}${sep}${modelWorkdir}`（`tool-bash`
-    // `src/index.ts:177-183`），插件算出的 cwd 必须与宿主真拿去起进程的那个字符串**逐字节**相同，
+    // 判据：宿主 `resolveWorkdir` 只有一句 `${sessionCwd}${sep}${modelWorkdir}`（`dsh-tool-bash`
+    // 的 `resolveWorkdir` 实现），插件算出的 cwd 必须与宿主真拿去起进程的那个字符串**逐字节**相同，
     // 否则 `rtk rewrite` 与 `detectVitestMajor` 会按另一个目录判。`path.join` / `path.resolve`
     // 会把 `sub//dir` 折成 `sub/dir`，于是「看起来等价、实际换了目录」。
     //

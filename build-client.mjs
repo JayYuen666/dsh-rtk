@@ -17,17 +17,26 @@
 // 供测试导入。
 import path from "node:path";
 import { rolldown } from "rolldown";
+import { parseAst } from "rolldown/parseAst";
 import {
   buildClientArtifacts,
-  buildClientBundle,
   REACT_RUNTIME_MODULES,
 } from "@jayyuen66/dsh-plugin-shared/lib/build-client";
 import { invokedDirectly, writeArtifact } from "@jayyuen66/dsh-plugin-shared/lib/build-artifacts";
+import { CARD_CSS } from "./src/client-styles.ts";
 
 // 测试按「脚本自己导出它用的工具」这一规则从本模块导入 singleEntryChunk。
 export { singleEntryChunk } from "@jayyuen66/dsh-plugin-shared/lib/build-artifacts";
 
 const root = import.meta.dirname;
+
+/**
+ * 注入给 build-client 的解析器：产物里的 require 调用判据读 AST，不再扫文本。
+ * @param {string} code
+ * @param {string} id
+ * @returns {unknown}
+ */
+const parseClientBody = (code, id) => parseAst(code, { lang: "js" }, id);
 
 /**
  * 包名同源的一次核对，两次调用共用这一份判据。
@@ -71,7 +80,7 @@ const CLIENT_EXTERNALS = [
   "zod",
   // 宿主的确认弹窗原子（Modal / RiskConfirmation）：平台模块，冻结模块表里已有，
   // 内联会把整份 primitives 打进本卡并让同一页面出现第二份 identity。
-  "@deepseek-ai/dsh-client-ui-primitives",
+  "@deepseek-ai/dsh-client-ui-primitives/client",
   "@jayyuen66/dsh-plugin-shared/client",
 ];
 
@@ -121,18 +130,6 @@ async function verifyNameOf({ pkgName, readSource }) {
   });
 }
 
-/** 生成 client.js 的完整文本（含 ModuleLoader 外壳）。测试与新鲜度门都用它。 */
-export async function buildClient() {
-  return buildClientBundle({
-    root,
-    rolldown,
-    externals: CLIENT_EXTERNALS,
-    minify: true,
-    header: HEADER,
-    verifyName: verifyNameOf,
-  });
-}
-
 /**
  * 生成全部客户端产物：入口在前，图表 chunk 在其后。
  *
@@ -142,12 +139,30 @@ export async function buildClientFiles() {
   return buildClientArtifacts({
     root,
     rolldown,
+    parseAst: parseClientBody,
     externals: CLIENT_EXTERNALS,
+    stylesheets: { "client.css": { text: () => CARD_CSS } },
     minify: true,
     header: HEADER,
     verifyName: verifyNameOf,
     chunks: [{ source: CHUNK_SOURCE, fileName: CHUNK_FILE }],
   });
+}
+
+/**
+ * 生成全部分客户端产物，取入口正文（含 ModuleLoader 外壳）。测试与新鲜度门都用它。
+ *
+ * 入口里有一句 `require.async("./client.insights-echarts.js")`，所以不能只建入口：
+ * shared 的引用判据会（正确地）把「引用了未声明的 chunk」判红。这里走完整产物，
+ * 入口与 chunk 一起构建，再把入口正文交回调用方。
+ */
+export async function buildClient() {
+  const artifacts = await buildClientFiles();
+  const entry = artifacts.find((artifact) => artifact.fileName === "client.js");
+  if (entry === undefined) {
+    throw new Error("build-client：完整产物清单里没有 client.js，构建编排必须拒绝这种结果");
+  }
+  return entry.text;
 }
 
 async function main() {

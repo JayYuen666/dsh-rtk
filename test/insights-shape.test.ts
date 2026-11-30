@@ -104,7 +104,15 @@ function response(): Response {
     ],
     legacy: null,
     dataStart: DAY,
-    rtkSelf: { parseFailures: 0, recovered: 0, oversized: 0, recallEntries: 0, recallBytes: 0 },
+    rtkSelf: {
+      parseFailures: 0,
+      recovered: 0,
+      oversized: 0,
+      recallEntries: 0,
+      recallBytes: 0,
+      recallEvents: 0,
+      recallTokens: 0,
+    },
   };
 }
 
@@ -154,6 +162,16 @@ describe("insights response schema", () => {
       availability: { ...raw.availability, prefix: "broken" },
     };
     assert.equal(InsightsResponseSchema.safeParse(broken).success, false);
+  });
+
+  it("接受 PTC 根导致的 prefix ptc 状态与原因码", () => {
+    const raw = response();
+    const parsed = InsightsResponseSchema.parse({
+      ...raw,
+      availability: { prefix: "ptc", pipe: "ok", reasons: ["prefixPtc"] },
+    });
+    assert.equal(parsed.availability.prefix, "ptc");
+    assert.deepEqual(parsed.availability.reasons, ["prefixPtc"]);
   });
 
   it("拒绝负数与小数计数", () => {

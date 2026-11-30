@@ -204,6 +204,19 @@ describe("中英 README 结构对等", () => {
     );
     assert.ok(headingLevels(english).length > 1, "两份文档至少各该有一节");
   });
+
+  it("两份 README 都说明 PTC 根下降级与 pipe 可用", async () => {
+    const [english, chinese] = await Promise.all([readDoc(DOC_EN), readDoc(DOC_ZH)]);
+    for (const [name, text] of [
+      [DOC_EN, english],
+      [DOC_ZH, chinese],
+    ] as const) {
+      assert.match(text, /PTC/u, `${name} 没说明 PTC 根`);
+      assert.match(text, /run_code/u, `${name} 没点明 PTC 根只暴露 run_code`);
+      assert.match(text, /prefix/u, `${name} 没说明 prefix 降级`);
+      assert.match(text, /pipe/u, `${name} 没说明 pipe 仍可用`);
+    }
+  });
 });
 
 /**
@@ -285,15 +298,40 @@ describe("两份文档声明的配置表数字与实际 schema 对齐", () => {
     }
   });
 
-  it("配置表逐行覆盖 16 个字段名（漏一行就是用户面少一个旋钮）", async () => {
+  it("readme 设置表只列五个非 volatile 部署值，不重复卡上字段", async () => {
+    const deploymentFields = [
+      "pipeTimeoutMs",
+      "rewriteTimeoutMs",
+      "rewriteCacheSize",
+      "vitestMaxMajor",
+      "logFilterMode",
+    ];
     const { dict } = configSchema as unknown as { dict: Record<string, unknown> };
+    const volatileFields = Object.entries(dict)
+      .filter(([, field]) => {
+        const { meta } = field as { meta?: Record<string, unknown> };
+        return meta?.["volatile"] === true;
+      })
+      .map(([name]) => name);
     const [english, chinese] = await Promise.all([readDoc(DOC_EN), readDoc(DOC_ZH)]);
     for (const [name, text] of [
       [DOC_EN, english],
       [DOC_ZH, chinese],
     ] as const) {
-      const missing = Object.keys(dict).filter((field) => !text.includes(`\`${field}\``));
-      assert.deepStrictEqual(missing, [], `${name} 的配置表漏了这些字段`);
+      for (const field of volatileFields) {
+        assert.doesNotMatch(
+          text,
+          new RegExp(`^\\| \`${field}\` \\|`, "mu"),
+          `${name} 仍在设置表里重复卡上字段 \`${field}\``,
+        );
+      }
+      for (const field of deploymentFields) {
+        assert.match(
+          text,
+          new RegExp(`^\\| \`${field}\` \\|`, "mu"),
+          `${name} 的部署值表缺少 \`${field}\``,
+        );
+      }
     }
   });
 });

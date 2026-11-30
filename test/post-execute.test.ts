@@ -1009,7 +1009,7 @@ describe("b 形态监听器", () => {
     });
     // 相对 workdir 是**原样追加**，不重写它内部的分隔符：宿主 `dsh-tool-bash` 的
     // `resolveWorkdir(modelWorkdir, sessionCwd)` 就是 `${sessionCwd}${sep}${modelWorkdir}`
-    // 一句（`lib/index.js:296-300`），模型传 `pkgs/app` 它也只补中间那一个 sep。
+    // 一句（`lib/index.js`），模型传 `pkgs/app` 它也只补中间那一个 sep。
     // 早先这条断言写成了两个 sep 都被替换，于是只在 Windows 上红——POSIX 下 `/` 恰好等于
     // sep，两种写法同形，把那处不一致盖住了。
     assert.equal(out.cwd, `${HEADER_CWD}${path.sep}pkgs/app`);

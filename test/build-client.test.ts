@@ -38,6 +38,15 @@ describe("client 产物", () => {
     }
   });
 
+  it("卡片样式通过 meta.stylesheets 注册，入口不再手动插入 style", async () => {
+    const body = await buildClient();
+    assert.match(body, /meta:\s*\(\)\s*=>\s*\(\{\s*stylesheets:/u);
+    assert.match(body, /\.rtkc-note/u);
+    const entry = readFileSync(new URL("../src/client-entry.ts", import.meta.url), "utf8");
+    assert.doesNotMatch(entry, /createElement\(["']style["']\)/u);
+    assert.doesNotMatch(entry, /ensureCardUiCss/u);
+  });
+
   it("react 被外置（运行时内联进产物会让页面出现第二份 React）", async () => {
     const body = await buildClient();
     assert.ok(
@@ -62,13 +71,13 @@ describe("client 产物", () => {
   });
 
   it("平台模块 primitives 被外置（内联会给同一页面装第二份 Modal）", async () => {
-    // `@deepseek-ai/dsh-client-ui-primitives` 是宿主 PLATFORM_MODULES 里的平台模块。它一旦被
+    // `@deepseek-ai/dsh-client-ui-primitives/client` 是宿主 PLATFORM_MODULES 里的平台模块。它一旦被
     // 内联进本卡，页面上就有两份 primitives：`Modal` 的 `useModalLayer` 各自维护自己的层级栈，
     // Escape 只关得掉自己那份，而焦点回归会跳到另一个栈里记的元素上。这条门禁钉的是产物面。
     const body = await buildClient();
     assert.match(
       body,
-      /require\([`"']@deepseek-ai\/dsh-client-ui-primitives[`"']\)/u,
+      /require\([`"']@deepseek-ai\/dsh-client-ui-primitives\/client[`"']\)/u,
       "primitives 没被外置：产物里找不到对它的 require",
     );
     // 反向：整份组件库不该出现在产物里。

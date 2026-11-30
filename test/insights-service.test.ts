@@ -321,6 +321,7 @@ const ledgerOf = (result: Partial<PrefixLedgerResult> = {}, seen?: LedgerSeen): 
       failures: { total: 0, recovered: 0 },
       oversized: 0,
       recall: { entries: 0, bytes: 0 },
+      recallEvents: { events: 0, tokens: 0 },
       ...result,
     });
   },
@@ -356,6 +357,7 @@ const depsOf = (overrides: Partial<InsightsServiceDeps> = {}): InsightsServiceDe
   ledger: ledgerOf(),
   status: () => STATUS,
   sandboxMode: () => "workspace-write",
+  prefixPtc: () => false,
   enabledFilters: () => [FILTER_CARGO],
   now: () => NOW,
   ...overrides,
@@ -459,6 +461,26 @@ describe("overview：今日两形态分开算", () => {
       results.map((result) => result.reason),
       ["prefixMissing", "prefixUnreadable", "prefixSchema"],
     );
+  });
+
+  it("ptc 根下 prefix 标 ptc 且不读账本，pipe 仍可用", async () => {
+    const seen: LedgerSeen = { reads: 0, clears: 0 };
+    const service = serviceWithStore(pipeStore(), {
+      prefixPtc: () => true,
+      ledger: ledgerOf({}, seen),
+    });
+    const overview = await service.overview();
+    assert.equal(overview.availability.prefix, "ptc");
+    assert.equal(overview.availability.pipe, "ok");
+    assert.deepEqual(overview.availability.reasons, ["prefixPtc"]);
+    assert.equal(seen.reads, 0, "prefix 已明确不可用，不该再打开 rtk 账本");
+
+    const page = await service.insights(PIPE_REQUEST);
+    assert.equal(page.availability.prefix, "ptc");
+    assert.equal(page.availability.pipe, "ok");
+    assert.deepEqual(page.availability.reasons, ["prefixPtc"]);
+    assert.equal(page.totals.compressed, 2, "pipe 的既有统计读面照常工作");
+    assert.equal(seen.reads, 0);
   });
 });
 
@@ -952,6 +974,7 @@ describe("reset 与 status", () => {
             failures: { total: 0, recovered: 0 },
             oversized: 0,
             recall: { entries: 0, bytes: 0 },
+            recallEvents: { events: 0, tokens: 0 },
           }),
         clear: () => Promise.reject(new Error("只读账本")),
       },

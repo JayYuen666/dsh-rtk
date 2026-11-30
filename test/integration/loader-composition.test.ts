@@ -24,7 +24,7 @@ import { apply as applyToolBash, inject as toolBashInject } from "@deepseek-ai/d
 import {
   apply as applyNativeExecutor,
   inject as nativeExecutorInject,
-} from "@deepseek-ai/dsh-tool-executor-native";
+} from "@deepseek-ai/dsh-tool-registry-native";
 import { ToolRuntime } from "@deepseek-ai/dsh-tools";
 import { ScriptedShell, installFakeRtk } from "./host-stack.ts";
 
@@ -135,7 +135,7 @@ async function loadRtk(dataDir: string): Promise<Loaded> {
   });
   await loader.await();
   const entry = loader.resolve(id);
-  const tools = ctx.tools.schemas().map((item) => item.name);
+  const tools = ctx.tools.getAll().map((item) => item.name);
   const assembly = await ctx.systemPrompt.assemble();
   const usageText = assembly.sections.find((section) => section.name === "rtk-usage")?.text ?? "";
 

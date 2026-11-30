@@ -394,14 +394,19 @@ export function dataStartOf(response: { readonly dataStart: string | null }): st
 
 /** 页脚里一条「与 rtk 自己对账」的说明：文案键 + 参数，句子归字典。 */
 export interface RtkSelfLine {
-  readonly messageKey: "rtkSelfFailures" | "rtkSelfOversized" | "rtkSelfRecall" | "rtkSelfAgree";
+  readonly messageKey:
+    | "rtkSelfFailures"
+    | "rtkSelfOversized"
+    | "rtkSelfRecall"
+    | "rtkSelfRecallEvents"
+    | "rtkSelfAgree";
   readonly values: Record<string, string>;
 }
 
 /**
  * 页脚的 rtk 自账对账行。
  *
- * 三条判据，每条都对应一个真实会误导读者的情形：
+ * 四条判据，每条都对应一个真实会误导读者的情形：
  *  - **只有 prefix 形态问**：另外两档的分子分母来自插件自己的表，而「`rtk gain` 排除超限行」
  *    说的是 `commands` 表，与那一屏无关。混在一起等于让两个口径互相解释。
  *  - **账本不可用时不问**：读不到账本时这几个位恒 0，印「解析失败 0 次」是把「没读到」说成
@@ -419,12 +424,22 @@ export function rtkSelfLinesOf(response: {
     readonly oversized: number;
     readonly recallEntries: number;
     readonly recallBytes: number;
+    readonly recallEvents: number;
+    readonly recallTokens: number;
   };
 }): RtkSelfLine[] {
   if (response.form !== "prefix" || response.availability.prefix !== "ok") {
     return [];
   }
-  const { parseFailures, recovered, oversized, recallEntries, recallBytes } = response.rtkSelf;
+  const {
+    parseFailures,
+    recovered,
+    oversized,
+    recallEntries,
+    recallBytes,
+    recallEvents,
+    recallTokens,
+  } = response.rtkSelf;
   const lines: RtkSelfLine[] = [];
   if (parseFailures === 0 && oversized === 0) {
     lines.push({ messageKey: "rtkSelfAgree", values: {} });
@@ -449,6 +464,14 @@ export function rtkSelfLinesOf(response: {
     lines.push({
       messageKey: "rtkSelfRecall",
       values: { entries: String(recallEntries), size: formatBytes(recallBytes) },
+    });
+  }
+  // 1.3.0 的取回计量：窗口内每次 `rtk recall` 一条。它是取回成本，不是节省量；
+  // 0 次不印（1.2.1 的库根本没有这张表，印 0 会把「这个版本还没量」说成「没取回过」）。
+  if (recallEvents > 0) {
+    lines.push({
+      messageKey: "rtkSelfRecallEvents",
+      values: { events: String(recallEvents), tokens: formatTokens(recallTokens) },
     });
   }
   return lines;

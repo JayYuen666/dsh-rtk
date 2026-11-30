@@ -108,6 +108,8 @@ describe("设置卡双语字典", () => {
       // `rtkSelfRecall` 是取回库的体检数：条数 + 磁盘占用。两个占位符都不能省——只印条数
       // 会让「这个库在悄悄长大」这件事看不见。
       rtkSelfRecall: ["entries", "size"],
+      // `rtkSelfRecallEvents` 是 1.3.0 的取回计量：次数 + token。两个位都不能省。
+      rtkSelfRecallEvents: ["events", "tokens"],
       // 明细表的表脚截断说明：总行数与上限两个位都要在，少了哪个「被截掉多少行」就读不出。
       tableTruncated: ["total", "limit"],
       tableShown: ["shown", "total"],
@@ -163,6 +165,24 @@ describe("设置卡双语字典", () => {
       assert.match(note, /KPI/u, `${locale} 该指向 KPI 行`);
       assert.match(note, anchors[locale].table, `${locale} 该指向明细表`);
       assert.match(note, anchors[locale].rate, `${locale} 该点名它没丢的那个量`);
+    }
+  });
+
+  it("ptc 降级原因码两语都点明 run_code、prefix 与 pipe", () => {
+    for (const locale of ["zh", "en"] as const) {
+      assert.equal(
+        Object.hasOwn(UI_MESSAGES[locale], "availPrefixPtc"),
+        true,
+        `${locale} 缺 PTC 降级原因码`,
+      );
+      const text: unknown = Reflect.get(UI_MESSAGES[locale], "availPrefixPtc");
+      if (typeof text !== "string") {
+        assert.fail(`${locale}.availPrefixPtc 必须是字符串`);
+      }
+      assert.match(text, /PTC/u);
+      assert.match(text, /run_code/u);
+      assert.match(text, /prefix/u);
+      assert.match(text, /pipe/u);
     }
   });
 

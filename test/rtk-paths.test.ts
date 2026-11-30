@@ -21,6 +21,7 @@ import {
   prepareHookConfig,
   resolveHookPaths,
   resolveLedgerPaths,
+  withRecallDbEnv,
   withRtkLedgerEnv,
   withoutRtkDbEnv,
 } from "../lib/rtk-paths.ts";
@@ -33,6 +34,7 @@ const DEFAULT_HOME = ".dsh";
 const DB_DIR = "/ledger/rtk";
 const DB_PATH = `${DB_DIR}/${HISTORY_DB}`;
 const RTK_GIT_STATUS = "rtk git status";
+const RTK_RECALL = "rtk recall abc1234";
 
 /** 一份成对的库路径：绝大多数用例只关心「两个库在同一个目录」这条约定。 */
 const pathsOf = (historyDb: string): RtkPaths => ({
@@ -63,6 +65,11 @@ function shellQuoted(value: string): string {
  */
 function injectionOf(paths: RtkPaths): string {
   return `RTK_DB_PATH=${shellQuoted(paths.historyDb)} RTK_RECALL_DB=${shellQuoted(paths.recallDb)}`;
+}
+
+/** `withRecallDbEnv` 的注入形状：两个库变量成对出现。 */
+function recallInjectionOf(paths: RtkPaths): string {
+  return injectionOf(paths);
 }
 
 /**
@@ -304,6 +311,78 @@ describe("withRtkLedgerEnv", () => {
       `RTK_DB_PATH=${shellQuoted(tricky.historyDb)} RTK_RECALL_DB=${shellQuoted(tricky.recallDb)} rtk git status`,
     );
     assert.equal(withoutInjection(injected, tricky), RTK_GIT_STATUS);
+  });
+});
+
+describe("withRecallDbEnv", () => {
+  it("给 rtk recall 段注入两个库变量", () => {
+    const command = RTK_RECALL;
+    assert.equal(withRecallDbEnv(command, PATHS), `${recallInjectionOf(PATHS)} ${command}`);
+  });
+
+  it("复合命令只改 recall 段，rtk gain 等其它段逐字不动", () => {
+    const command = `${RTK_RECALL} && rtk gain`;
+    const injected = withRecallDbEnv(command, PATHS);
+    assert.equal(injected, `${recallInjectionOf(PATHS)} ${command}`);
+    assert.equal(injected.split("RTK_RECALL_DB=").length - 1, 1);
+  });
+
+  it("透明 wrapper 前面的 recall 也注入", () => {
+    const command = `env FOO=1 ${RTK_RECALL}`;
+    assert.equal(withRecallDbEnv(command, PATHS), `${recallInjectionOf(PATHS)} ${command}`);
+  });
+
+  it("绝对路径、Windows 路径与 rtk 全局选项照样认成 recall", () => {
+    for (const command of [
+      `/opt/homebrew/bin/rtk recall abc`,
+      String.raw`C:\tools\rtk.exe recall abc`,
+      "RTK.EXE recall abc",
+      "rtk -v recall abc",
+      "rtk -vv recall abc",
+      "rtk --verbose recall abc",
+      "rtk --skip-env recall abc",
+      "rtk -- recall abc",
+    ]) {
+      assert.equal(withRecallDbEnv(command, PATHS), `${recallInjectionOf(PATHS)} ${command}`);
+    }
+  });
+
+  it("引号包裹的带空格 Windows 路径也注入", () => {
+    const command = String.raw`env FOO=1 "C:\Program Files\rtk\rtk.exe" recall abc`;
+    assert.equal(withRecallDbEnv(command, PATHS), `${recallInjectionOf(PATHS)} ${command}`);
+  });
+
+  it("会改变执行语义的 wrapper 前不注入", () => {
+    for (const command of [`sudo ${RTK_RECALL}`, `timeout 5 ${RTK_RECALL}`]) {
+      assert.equal(withRecallDbEnv(command, PATHS), command);
+    }
+  });
+
+  it("不是 rtk recall 的命令原样返回", () => {
+    for (const command of [RTK_GIT_STATUS, "rtk recallx abc", "echo rtk recall abc"]) {
+      assert.equal(withRecallDbEnv(command, PATHS), command);
+    }
+  });
+
+  it("recallDb 为空串时原样返回（本次装配不碰 recall 库）", () => {
+    const command = RTK_RECALL;
+    assert.equal(withRecallDbEnv(command, { historyDb: "/h.db", recallDb: "" }), command);
+  });
+
+  it("historyDb 为空时整条原样返回（1.3.0 的 recall_events 不能只拿 recall 库）", () => {
+    const command = RTK_RECALL;
+    assert.equal(withRecallDbEnv(command, { historyDb: "", recallDb: "/r.db" }), command);
+  });
+
+  it("拆不开的命令原样返回", () => {
+    const command = "rtk recall 'unbalanced";
+    assert.equal(withRecallDbEnv(command, PATHS), command);
+  });
+
+  it("路径里的单引号按 POSIX 收口", () => {
+    const tricky = pathsOf("/a'b/history.db");
+    const command = RTK_RECALL;
+    assert.equal(withRecallDbEnv(command, tricky), `${injectionOf(tricky)} ${command}`);
   });
 });
 

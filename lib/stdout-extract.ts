@@ -13,7 +13,7 @@
  *
  * `isRecord` 用 shared 的（非 null 对象且非数组）：本包原本两处各抄过一遍。
  */
-import { isRecord } from "@jayyuen66/dsh-plugin-shared/lib/record";
+import { isRecord } from "@jayyuen66/dsh-plugin-shared/tool";
 
 /** 一次拆解的结果。`value` 只在结构化形状里有。 */
 export interface Extracted {

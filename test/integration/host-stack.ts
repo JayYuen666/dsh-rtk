@@ -27,12 +27,12 @@ import { apply as applyToolBash, inject as toolBashInject } from "@deepseek-ai/d
 import {
   apply as applyNativeExecutor,
   inject as nativeExecutorInject,
-} from "@deepseek-ai/dsh-tool-executor-native";
+} from "@deepseek-ai/dsh-tool-registry-native";
 import { LocalSpillStore } from "@deepseek-ai/dsh-spill-local";
 import { ToolRuntime } from "@deepseek-ai/dsh-tools";
 import { SystemPrompt } from "@deepseek-ai/dsh-system-prompt";
 
-import { isRecord } from "@jayyuen66/dsh-plugin-shared/lib/record";
+import { isRecord } from "@jayyuen66/dsh-plugin-shared/tool";
 
 import type {
   HookEnv,
@@ -584,7 +584,7 @@ interface ShellRigOptions {
 interface ShellRig {
   readonly root: CordisContext;
   readonly inner: CordisContext;
-  readonly shell: ScriptedShell;
+  readonly shell: { readonly received: string[] };
 }
 
 /**
@@ -640,7 +640,7 @@ async function mountShellRig(options: ShellRigOptions): Promise<ShellRig> {
   if (inner === undefined) {
     throw new Error("真装配没有造出带 inject 的子上下文");
   }
-  return { root, inner, shell: shell as ScriptedShell };
+  return { root, inner, shell: shell as unknown as { readonly received: string[] } };
 }
 
 /** startPrefixHost 的开关（语义见各字段注释；与旧夹具逐条对齐）。 */
@@ -657,6 +657,8 @@ interface PrefixHostOverrides {
   readonly onExecute?: ((command: string) => void) | undefined;
   /** 该 profile 的 bash 定义：null = 没装；对象 = 用它替代全局那份。 */
   readonly bash?: unknown;
+  /** PTC 根暴露的 run_code 定义；缺省表示这个根没有它。 */
+  readonly runCode?: unknown;
   readonly log?: ((line: string) => void) | undefined;
   readonly warn?: ((line: string) => void) | undefined;
   /** 装配瞬间就存在的 agent（走真 agent/created 之前的那条 readLiveAgents 路）。 */
@@ -778,6 +780,9 @@ export async function startPrefixHost(overrides: PrefixHostOverrides = {}): Prom
       scope,
     );
   const toolsGet = (name: string, scope?: unknown): unknown => {
+    if (name === "run_code") {
+      return overrides.runCode;
+    }
     if (name !== "bash") {
       return getTool(name, scope);
     }

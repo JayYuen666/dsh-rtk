@@ -11,8 +11,9 @@
  *    `rtk pipe` 之前与之后」——分母不同、数据源不同（一个读 rtk 自己的 DB，一个读插件自己的
  *    库），合并成一个「总节省率」只会得到一个既不能归因也不能复现的数。
  * 2. **缺失不冒充 0**。`store` 打不开时 pipe 的 availability 是 `unavailable`、各读面给空，
- *    而不是给「0 次压缩」；read-only 时不读 rtk 账本，prefix 节省给 0 但 availability 标
- *    `readonly`。否则「没数据」与「省了 0」在界面上长得一样。
+ *    而不是给「0 次压缩」；PTC 根没有 prefix，availability 标 `ptc` 且不读 rtk 账本；
+ *    read-only 时不读 rtk 账本，prefix 节省给 0 但 availability 标 `readonly`。否则
+ *    「没数据」与「省了 0」在界面上长得一样。
  * 3. **读面不做写**。`overview` / `insights` 全是纯读；`reset` 是唯一写入口，且任一步失败只
  *    让对应形态的 availability 变差，不抛。
  */
@@ -117,6 +118,8 @@ export interface InsightsServiceDeps {
   readonly status: () => StatsStatus;
   /** 部署默认的沙箱模式；`undefined` = 这个宿主没有该服务。 */
   readonly sandboxMode: () => string | undefined;
+  /** 当前装配周期内是否确认存在 PTC 根（只暴露 run_code、没有 bash）。 */
+  readonly prefixPtc: () => boolean;
   readonly enabledFilters: () => readonly string[];
   /**
    * 读面失败时的播报口。
@@ -148,6 +151,7 @@ function emptyLedger(availability: PrefixLedgerResult["availability"]): PrefixLe
     failures: { total: 0, recovered: 0 },
     oversized: 0,
     recall: { entries: 0, bytes: 0 },
+    recallEvents: { events: 0, tokens: 0 },
   };
 }
 
@@ -164,6 +168,8 @@ const NO_RTK_SELF: RtkSelf = {
   oversized: 0,
   recallEntries: 0,
   recallBytes: 0,
+  recallEvents: 0,
+  recallTokens: 0,
 };
 
 /** 账本读面的结果：空回执 + 「是不是因为只读才空」。 */
@@ -177,7 +183,7 @@ interface LedgerRead {
  * 拼一句能指导下一步动作的说明。
  *
  * 合成一个布尔会把「怎么修」丢掉：`missing` 要去跑一次 prefix、`readonly` 要换沙箱模式、
- * `schema` 要检查 rtk 版本——这三种在界面上必须说不同的话。
+ * `schema` 要检查 rtk 版本、`ptc` 要换回原生工具根——这些在界面上必须说不同的话。
  */
 function availabilityReasons(
   prefix: Availability["prefix"],
@@ -196,6 +202,9 @@ function availabilityReasons(
   if (prefix === "schema") {
     reasons.push("prefixSchema");
   }
+  if (prefix === "ptc") {
+    reasons.push("prefixPtc");
+  }
   if (pipeUnavailable) {
     reasons.push("pipeUnavailable");
   }
@@ -203,9 +212,20 @@ function availabilityReasons(
 }
 
 /** 回执里的 availability 段。 */
-function availabilityOf(ledger: LedgerRead, store: InsightsStore | undefined): Availability {
+function availabilityOf(
+  ledger: LedgerRead,
+  store: InsightsStore | undefined,
+  prefixPtc: boolean,
+): Availability {
   const pipeUnavailable = store === undefined;
-  const prefix = ledger.readonly ? "readonly" : ledger.result.availability;
+  let prefix: Availability["prefix"];
+  if (prefixPtc) {
+    prefix = "ptc";
+  } else if (ledger.readonly) {
+    prefix = "readonly";
+  } else {
+    prefix = ledger.result.availability;
+  }
   return {
     prefix,
     pipe: pipeUnavailable ? "unavailable" : "ok",
@@ -829,15 +849,21 @@ function prefixResponseOf(shared: SharedRead): InsightsResponse {
       oversized: ledger.oversized,
       recallEntries: ledger.recall.entries,
       recallBytes: ledger.recall.bytes,
+      recallEvents: ledger.recallEvents.events,
+      recallTokens: ledger.recallEvents.tokens,
     },
   };
 }
 
-/** 账本读面：read-only 时不读 DB（spec §9）。 */
+/** 账本读面：PTC 根没有 prefix，read-only 也不读 rtk 的库。 */
 async function readLedger(
   deps: InsightsServiceDeps,
   request: InsightsRequest,
+  prefixPtc: boolean,
 ): Promise<LedgerRead> {
+  if (prefixPtc) {
+    return { result: emptyLedger("missing"), readonly: false };
+  }
   if (deps.sandboxMode() === SANDBOX_MODE_READ_ONLY) {
     return { result: emptyLedger("missing"), readonly: true };
   }
@@ -916,7 +942,8 @@ export function createInsightsService(deps: InsightsServiceDeps): InsightsServic
     const now = clock();
     const today = localDayKey(now);
     const start = windowStartDay(OVERVIEW_DAYS, now);
-    const ledger = await readLedger(deps, OVERVIEW_REQUEST);
+    const prefixPtc = deps.prefixPtc();
+    const ledger = await readLedger(deps, OVERVIEW_REQUEST, prefixPtc);
     const store = guardedStoreOf(deps.store(), deps.warn);
     return {
       today: {
@@ -927,7 +954,7 @@ export function createInsightsService(deps: InsightsServiceDeps): InsightsServic
           today,
         ),
       },
-      availability: availabilityOf(ledger, store),
+      availability: availabilityOf(ledger, store, prefixPtc),
       legacy: store?.readLegacy() ?? null,
     };
   };
@@ -937,7 +964,8 @@ export function createInsightsService(deps: InsightsServiceDeps): InsightsServic
     const now = clock();
     const start = windowStartDay(request.rangeDays, now);
     const today = localDayKey(now);
-    const ledger = await readLedger(deps, request);
+    const prefixPtc = deps.prefixPtc();
+    const ledger = await readLedger(deps, request, prefixPtc);
     const store = guardedStoreOf(deps.store(), deps.warn);
     return {
       request,
@@ -946,7 +974,7 @@ export function createInsightsService(deps: InsightsServiceDeps): InsightsServic
       ledger: ledger.result,
       store,
       enabled: store === undefined ? [] : deps.enabledFilters(),
-      availability: availabilityOf(ledger, store),
+      availability: availabilityOf(ledger, store, prefixPtc),
       todayBoth: {
         prefix: todayPrefix(store?.readPrefixDays(start) ?? [], ledger.result, today),
         pipe: todayPipe(

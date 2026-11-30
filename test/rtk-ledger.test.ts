@@ -164,6 +164,48 @@ async function seedParseFailures(
 }
 
 /**
+ * 造 rtk 1.3.0 的 `recall_events` 表（列与类型逐字取自 `src/core/tracking.rs`）。
+ * @param dbPath - 库路径
+ * @param rows - 时间、输出 token、来源 invocation
+ */
+async function seedRecallEvents(
+  dbPath: string,
+  rows: readonly {
+    readonly at: number;
+    readonly tokens: number;
+    readonly source?: string | null;
+  }[],
+): Promise<void> {
+  const { DatabaseSync } = await import("node:sqlite");
+  const db = new DatabaseSync(dbPath);
+  db.exec(`CREATE TABLE recall_events (
+    event_id TEXT PRIMARY KEY,
+    timestamp TEXT NOT NULL,
+    project_path TEXT NOT NULL DEFAULT '',
+    invoking_id TEXT,
+    source_invocation_id TEXT,
+    source_capture_id TEXT,
+    emitted_bytes INTEGER NOT NULL,
+    output_tokens INTEGER NOT NULL
+  )`);
+  const insert = db.prepare(
+    `INSERT INTO recall_events
+       (event_id, timestamp, source_invocation_id, emitted_bytes, output_tokens)
+     VALUES (?, ?, ?, ?, ?)`,
+  );
+  for (const [index, row] of rows.entries()) {
+    insert.run(
+      `evt-${String(index)}`,
+      new Date(row.at).toISOString(),
+      row.source ?? null,
+      row.tokens * 4,
+      row.tokens,
+    );
+  }
+  db.close();
+}
+
+/**
  * 造一份 `recall.db`。
  *
  * 列与类型逐字取自现量 DDL（`recall` 表）：被测 SQL 只数行数，但表结构不对会以
@@ -338,8 +380,7 @@ describe("registerRtkWritableRoot", () => {
           throw new Error("SANDBOX_INVALID_ROOT");
         },
       }),
-      effect: (run: () => () => void, label: string) => {
-        void label;
+      effect: (run: () => () => void, _label: string) => {
         run()();
       },
     };
@@ -364,8 +405,7 @@ describe("registerRtkWritableRoot", () => {
           throw rejection;
         },
       }),
-      effect: (run: () => () => void, label: string) => {
-        void label;
+      effect: (run: () => () => void, _label: string) => {
         run()();
       },
     };
@@ -525,6 +565,30 @@ describe("readPrefixLedger", () => {
     assert.equal(monthly.oversized, 2);
   });
 
+  it("recall_events 的取回次数与 token 只聚合窗口内的行", async () => {
+    const dir = await tempDir();
+    const dbPath = path.join(dir, HISTORY_DB);
+    const now = Date.now();
+    const old = now - 40 * DAY_MS;
+    await seedLedger(dbPath, [{ at: now }, { at: old }]);
+    await seedRecallEvents(dbPath, [
+      { at: now, tokens: 120, source: "inv-1" },
+      { at: old, tokens: 999, source: "inv-2" },
+    ]);
+    const weekly = await readPrefixLedger(dbPath, "", {
+      form: "prefix",
+      rangeDays: 7,
+      granularity: "day",
+    });
+    assert.deepEqual({ ...weekly.recallEvents }, { events: 1, tokens: 120 });
+    const monthly = await readPrefixLedger(dbPath, "", {
+      form: "prefix",
+      rangeDays: 90,
+      granularity: "day",
+    });
+    assert.deepEqual({ ...monthly.recallEvents }, { events: 2, tokens: 1119 });
+  });
+
   it("老库没有 parse_failures 表时留 0，不把整页判成 schema", async () => {
     // `parse_failures` 是 rtk 后来才加的表。缺它时 `readPrefixLedger` 要照常交出聚合，
     // 只把这两个数留 0——若让异常穿出去，整个改写形态会显示「账本形状不认识」。
@@ -537,6 +601,7 @@ describe("readPrefixLedger", () => {
     });
     assert.equal(ledger.availability, "ok");
     assert.deepEqual({ ...ledger.failures }, { total: 0, recovered: 0 });
+    assert.deepEqual({ ...ledger.recallEvents }, { events: 0, tokens: 0 });
     assert.equal(ledger.oversized, 0);
   });
 
@@ -729,14 +794,14 @@ describe("readPrefixLedger", () => {
   });
 
   // rtk 1.2.1 用 `PRAGMA user_version` 记自己的 schema 档（Initial=1、EngineTables=2、
-  // InitialRecheck=3，`src/core/tracking.rs`）。版本比插件认识的新时，读面可能少列；
+  // InitialRecheck=3，rtk 1.3.0 起 RecallAccounting=4）。版本比插件认识的新时，读面可能少列；
   // 这种漂移**不会**让任何 SQL 报错（多出来的表/列与这里的聚合无关），所以只能自己报。
   it("库的 user_version 比插件认识的新时播报漂移", async () => {
     const dbPath = path.join(await tempDir(), HISTORY_DB);
     await seedLedger(dbPath, [{ at: Date.now() }]);
     const { DatabaseSync } = await import("node:sqlite");
     const db = new DatabaseSync(dbPath);
-    db.exec("PRAGMA user_version = 4");
+    db.exec("PRAGMA user_version = 5");
     db.close();
     const warns: string[] = [];
     const ledger = await readPrefixLedger(
@@ -753,7 +818,7 @@ describe("readPrefixLedger", () => {
     assert.equal(warns.length, 1);
     assert.match(
       warns[0] ?? "",
-      /ledger schema is version 4, newer than the 3 .*insights may be incomplete/u,
+      /ledger schema is version 5, newer than the 4 .*insights may be incomplete/u,
     );
   });
 
@@ -762,7 +827,7 @@ describe("readPrefixLedger", () => {
     await seedLedger(dbPath, [{ at: Date.now() }]);
     const { DatabaseSync } = await import("node:sqlite");
     const db = new DatabaseSync(dbPath);
-    db.exec("PRAGMA user_version = 3");
+    db.exec("PRAGMA user_version = 4");
     db.close();
     const warns: string[] = [];
     await readPrefixLedger(
@@ -816,18 +881,21 @@ describe("readPrefixLedger", () => {
 });
 
 describe("clearRtkCommands", () => {
-  // 清的清单与 rtk 自己的 `reset_all()` 对齐（`src/core/tracking.rs:968`）：commands、
-  // parse_failures、hook_decisions、engine_attribution、classifier_cache 五张全清。
+  // 清的清单与 rtk 自己的 `reset_all()` 对齐：1.2.1 五张；1.3.0 起六张（多
+  // recall_events）。commands、parse_failures、hook_decisions、engine_attribution、
+  // classifier_cache、recall_events 全清。
   //
   // 只删 commands 会留下自相矛盾的页面：总数归零、故障数还是 306。而 `dsh_*` 那几张**不在这里
   // 清**——它们归 store 的 `reset()`，两边各管自己那张纸，谁都不猜对方有哪些表。
-  it("清掉 rtk 的五张表，插件的 dsh_ 表与未知表照旧", async () => {
+  it("清掉 rtk 的六张表，插件的 dsh_ 表与未知表照旧", async () => {
     const dbPath = path.join(await tempDir(), HISTORY_DB);
     await seedLedger(dbPath, [{ at: Date.now() }]);
     const { DatabaseSync } = await import("node:sqlite");
     const db = new DatabaseSync(dbPath);
     db.exec("CREATE TABLE hook_decisions (id INTEGER PRIMARY KEY)");
     db.exec("INSERT INTO hook_decisions (id) VALUES (7)");
+    db.exec("CREATE TABLE recall_events (event_id TEXT PRIMARY KEY)");
+    db.exec("INSERT INTO recall_events (event_id) VALUES ('evt-1')");
     db.exec("CREATE TABLE dsh_pipe_days (day TEXT PRIMARY KEY)");
     db.exec("INSERT INTO dsh_pipe_days (day) VALUES ('2026-11-17')");
     db.close();
@@ -846,11 +914,15 @@ describe("clearRtkCommands", () => {
     const hooks = check.prepare("SELECT COUNT(*) AS rows FROM hook_decisions").get() as {
       rows: number;
     };
+    const recalls = check.prepare("SELECT COUNT(*) AS rows FROM recall_events").get() as {
+      rows: number;
+    };
     const ours = check.prepare("SELECT COUNT(*) AS rows FROM dsh_pipe_days").get() as {
       rows: number;
     };
     check.close();
-    assert.equal(hooks.rows, 0, "rtk 的五张表一起清（与 reset_all 对齐）");
+    assert.equal(hooks.rows, 0, "rtk 的 hook_decisions 一起清（与 reset_all 对齐）");
+    assert.equal(recalls.rows, 0, "rtk 1.3.0 的 recall_events 也一起清");
     assert.equal(ours.rows, 1, "插件自己的表不归这里清");
   });
 

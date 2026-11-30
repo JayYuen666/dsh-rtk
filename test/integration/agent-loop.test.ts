@@ -161,7 +161,7 @@ describe("真 AgentLoop 里的遮蔽层", () => {
         reply: (): unknown => ({ kind: "foreground", exitCode: 0, stdout: { text: SHELL_STDOUT } }),
       });
       await ctx.plugin({ inject: toolBashInject, apply: applyToolBash });
-      const shell = ctx.get("shell") as ScriptedShell;
+      const shell = ctx.get("shell") as unknown as { readonly received: string[] };
       await ctx.plugin(rtkPlugin, { enabled: true, enabledForms: ["prefix"] });
       const harness = await mountAgentLoopTestHarness(ctx);
       const agent = await harness.create(

@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" id="dsh-oc" width="1180" height="720" viewBox="0 0 1180 720" overflow="hidden" role="img" aria-labelledby="dsh-oc-title" aria-describedby="dsh-oc-desc" font-family="Inter, system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif">
+  <title id="dsh-oc-title">DSH PLUGIN · OUTPUT COMPRESSION — A pipe that shrinks shell output</title>
+  <desc id="dsh-oc-desc">bash is shadowed to prepend rtk; results come back compressed with a retrieval path.</desc>
+  <style>
+    #dsh-oc .strong { fill:#f2f5fb; font-weight:700; } #dsh-oc .body { fill:#d6deec; fill-opacity:.82; } #dsh-oc .muted { fill:#94a0b6; fill-opacity:.85; }
+    #dsh-oc .panel { fill:#fff; fill-opacity:.045; stroke:#fff; stroke-opacity:.10; } #dsh-oc .soft { fill:#fff; fill-opacity:.03; stroke:#fff; stroke-opacity:.07; }
+    #dsh-oc .focus { fill:#fff; fill-opacity:.03; stroke:#8a91ff; stroke-opacity:.45; stroke-width:1.1; } #dsh-oc .icon { fill:none; stroke:#8a91ff; stroke-width:1.7; stroke-linecap:round; stroke-linejoin:round; }
+    #dsh-oc .pill { fill:url(#dsh-oc-pill); stroke:currentColor; stroke-opacity:.35; } #dsh-oc .pill-label { fill:currentColor; font-size:11.5px; font-weight:600; text-anchor:middle; }
+  </style>
+  <defs>
+    <linearGradient id="dsh-oc-bg" x2="100%" y2="100%"><stop offset="0" stop-color="#0d0e19"/><stop offset="1" stop-color="#090a12"/></linearGradient>
+    <linearGradient id="dsh-oc-accent"><stop offset="0" stop-color="#8a91ff"/><stop offset="1" stop-color="#38cfcf"/></linearGradient>
+    <linearGradient id="dsh-oc-top"><stop offset="0" stop-color="#8a91ff" stop-opacity=".55"/><stop offset=".5" stop-color="#38cfcf" stop-opacity=".55"/><stop offset="1" stop-color="#8a91ff" stop-opacity=".55"/></linearGradient>
+    <linearGradient id="dsh-oc-tokens" x2="0%" y2="100%"><stop offset="0" stop-color="#8a91ff"/><stop offset="1" stop-color="#5157c9"/></linearGradient>
+    <linearGradient id="dsh-oc-tile" x2="100%" y2="100%"><stop offset="0" stop-color="#8a91ff" stop-opacity=".20"/><stop offset="1" stop-color="#5157c9" stop-opacity=".24"/></linearGradient>
+    <linearGradient id="dsh-oc-pill"><stop offset="0" stop-color="#8a91ff" stop-opacity=".16"/><stop offset="1" stop-color="#38cfcf" stop-opacity=".10"/></linearGradient>
+    <radialGradient id="dsh-oc-glow-v"><stop offset="0" stop-color="#8a91ff" stop-opacity=".22"/><stop offset="1" stop-color="#8a91ff" stop-opacity="0"/></radialGradient>
+    <radialGradient id="dsh-oc-glow-c"><stop offset="0" stop-color="#38cfcf" stop-opacity=".14"/><stop offset="1" stop-color="#38cfcf" stop-opacity="0"/></radialGradient>
+    <pattern id="dsh-oc-grid" width="34" height="34" patternUnits="userSpaceOnUse"><path d="M.5 34V.5H34" fill="none" stroke="#fff" stroke-opacity=".05"/></pattern>
+    <marker id="dsh-oc-arrow" viewBox="0 0 10 10" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" refX="9" refY="5" orient="auto"><path d="M1 1L9 5 1 9Z" fill="#8a91ff" fill-opacity=".85"/></marker>
+    <rect id="dsh-oc-step-tile" x="16" y="14" width="30" height="30" rx="9" fill="url(#dsh-oc-tile)" stroke="#8a91ff" stroke-opacity=".28"/>
+    <g id="dsh-oc-card"><rect width="344" height="116" rx="18" fill="#fff" fill-opacity=".045" stroke="#fff" stroke-opacity=".10"/><rect x="16" y="12" width="32" height="32" rx="10" fill="url(#dsh-oc-tile)" stroke="#8a91ff" stroke-opacity=".28"/></g>
+    <symbol id="dsh-oc-filter" viewBox="0 0 24 24"><path d="M22 3H2l8 9.46V19l4 2v-8.54z"/></symbol>
+    <symbol id="dsh-oc-wand" viewBox="0 0 24 24"><path d="m15 4 5 5L7 22l-5-5z M14 7l3 3 M9 2h2 M19 12h2 M2 9h2"/></symbol>
+    <symbol id="dsh-oc-play" viewBox="0 0 24 24"><path d="m6 3 14 9-14 9z"/></symbol>
+    <symbol id="dsh-oc-package" viewBox="0 0 24 24"><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z M7.5 4.27l9 5.15 M3.3 7l8.7 5 8.7-5 M12 22V12"/></symbol>
+    <symbol id="dsh-oc-terminal" viewBox="0 0 24 24"><path d="m4 17 6-6-6-6 M12 19h8"/></symbol>
+    <symbol id="dsh-oc-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+    <symbol id="dsh-oc-gauge" viewBox="0 0 24 24"><path d="m12 14 4-4 M3.34 19a10 10 0 1 1 17.32 0"/></symbol>
+    <symbol id="dsh-oc-book" viewBox="0 0 24 24"><path d="M12 7v14 M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/></symbol>
+    <symbol id="dsh-oc-database" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5 M3 12a9 3 0 0 0 18 0"/></symbol>
+  </defs>
+  <rect width="1180" height="720" fill="url(#dsh-oc-bg)"/><circle cx="1015" cy="0" r="330" fill="url(#dsh-oc-glow-v)"/><circle cx="0" cy="720" r="300" fill="url(#dsh-oc-glow-c)"/>
+  <rect width="1180" height="720" fill="url(#dsh-oc-grid)"/><rect width="1180" height="3" fill="url(#dsh-oc-top)" opacity=".9"/>
+  <text x="56" y="48" font-size="12.5" font-weight="700" letter-spacing="2.4" fill="url(#dsh-oc-accent)">DSH PLUGIN · OUTPUT COMPRESSION</text>
+  <text x="56" y="86" font-size="31" class="strong">A pipe that shrinks shell output</text>
+  <text x="56" y="120" font-size="15" class="muted">bash is shadowed to prepend rtk; results come back compressed with a retrieval path.</text>
+  <rect x="922" y="45" width="134" height="30" rx="15" fill="url(#dsh-oc-pill)" stroke="#8a91ff" stroke-opacity=".4"/><circle cx="938" cy="60" r="3.5" fill="#8a91ff"/><text x="950" y="64.5" font-size="12.5" font-weight="600" fill="#8a91ff">prefix + pipe</text>
+  <rect x="1072" y="34" width="52" height="52" rx="16" fill="url(#dsh-oc-tile)" stroke="#8a91ff" stroke-opacity=".28"/><use href="#dsh-oc-filter" x="1086" y="48" width="24" height="24" class="icon"/>
+  <g fill="none" stroke="#8a91ff" stroke-opacity=".75" stroke-width="1.6" stroke-linecap="round" marker-end="url(#dsh-oc-arrow)"><path d="M332 202H360"/><path d="M620 202H648"/><path d="M886 202H914"/></g>
+  <g transform="translate(56 156)"><rect width="270" height="92" rx="14" class="focus"/><use href="#dsh-oc-step-tile"/><use href="#dsh-oc-wand" x="23" y="21" width="16" height="16" class="icon"/><text x="58" y="34" font-size="14" class="strong">Rewrite</text><text x="16" y="72" font-size="12" class="muted">rtk rewrite &lt;cmd&gt;, verified P1–P4</text></g>
+  <g transform="translate(366 156)"><rect width="248" height="92" rx="14" class="panel"/><use href="#dsh-oc-step-tile"/><use href="#dsh-oc-play" x="23" y="21" width="16" height="16" class="icon"/><text x="58" y="34" font-size="14" class="strong">Execute</text><text x="16" y="72" font-size="12" class="muted">original bash runs untouched</text></g>
+  <g transform="translate(654 156)"><rect width="226" height="92" rx="14" class="panel"/><use href="#dsh-oc-step-tile"/><use href="#dsh-oc-filter" x="23" y="21" width="16" height="16" class="icon"/><text x="58" y="34" font-size="14" class="strong">Filter</text><text x="16" y="72" font-size="12" class="muted">26-row pipe table + window/hook</text></g>
+  <g transform="translate(920 156)"><rect width="204" height="92" rx="14" class="panel"/><use href="#dsh-oc-step-tile"/><use href="#dsh-oc-package" x="23" y="21" width="16" height="16" class="icon"/><text x="58" y="34" font-size="14" class="strong">Compact</text><text x="16" y="72" font-size="12" class="muted">rtk pipe -f &lt;filter&gt;</text></g>
+  <text x="56" y="277" font-size="12" font-weight="700" letter-spacing="1.6" fill="#8a91ff">OUTPUT TOKENS</text>
+  <g font-family="ui-monospace, SFMono-Regular, Menlo, Consolas, 'Liberation Mono', monospace" font-size="12.4"><text x="56" y="310.5" fill="#d6deec" fill-opacity=".85">raw stdout</text><text x="56" y="343.5" fill="#8a91ff">compressed</text></g>
+  <rect x="174" y="298" width="950" height="16" rx="8" fill="#fff" fill-opacity=".10"/><rect x="174" y="331" width="342" height="16" rx="8" fill="url(#dsh-oc-tokens)" opacity=".85"/>
+  <text x="534" y="343.5" font-size="12" class="muted">spill keeps the original; recall hash brings it back</text>
+  <g font-size="12">
+    <g transform="translate(56 374)" color="#8a91ff"><use href="#dsh-oc-card"/><use href="#dsh-oc-terminal" x="23" y="19" width="18" height="18" class="icon"/><text x="60" y="33" font-size="14.5" class="strong">Command rewriting</text>
+      <text x="16" y="59" class="body">per-agent shadow of bash</text><text x="16" y="77" class="body">gated segments restore as-is</text><rect x="16" y="86" width="120" height="22" rx="11" class="pill"/><text x="76" y="101" class="pill-label">exit 0/3 accept</text></g>
+    <g transform="translate(418 374)" color="#38cfcf"><use href="#dsh-oc-card"/><use href="#dsh-oc-filter" x="23" y="19" width="18" height="18" class="icon"/><text x="60" y="33" font-size="14.5" class="strong">Filters &amp; retrieval</text>
+      <text x="16" y="59" class="body">strip · window · hook · rtk</text><text x="16" y="77" class="body">[+N hidden: rtk recall &lt;hash&gt;]</text><rect x="16" y="86" width="136" height="22" rx="11" class="pill"/><text x="84" y="101" class="pill-label">bypass skips both</text></g>
+    <g transform="translate(780 374)" color="#8a91ff"><use href="#dsh-oc-card"/><use href="#dsh-oc-check" x="23" y="19" width="18" height="18" class="icon"/><text x="60" y="33" font-size="14.5" class="strong">Readiness &amp; settings</text>
+      <text x="16" y="59" class="body">rtk ≥ 1.2.1 on PATH</text><text x="16" y="77" class="body">16 fields, 11 on the card</text><rect x="16" y="86" width="120" height="22" rx="11" class="pill"/><text x="76" y="101" class="pill-label">card edits live</text></g>
+    <g transform="translate(56 506)" color="#38cfcf"><use href="#dsh-oc-card"/><use href="#dsh-oc-gauge" x="23" y="19" width="18" height="18" class="icon"/><text x="60" y="33" font-size="14.5" class="strong">Insights &amp; reset</text>
+      <text x="16" y="59" class="body">rtkStats remote, ECharts page</text><text x="16" y="77" class="body">KPI: calls · rate · tokens · skips</text><rect x="16" y="86" width="152" height="22" rx="11" class="pill"/><text x="92" y="101" class="pill-label">7/30/90-day windows</text></g>
+    <g transform="translate(418 506)" color="#8a91ff"><use href="#dsh-oc-card"/><use href="#dsh-oc-book" x="23" y="19" width="18" height="18" class="icon"/><text x="60" y="33" font-size="14.5" class="strong">Model guidance</text>
+      <text x="16" y="59" class="body">rtk-usage section order 1565</text><text x="16" y="77" class="body">full rules as virtual skill rtk</text><rect x="16" y="86" width="104" height="22" rx="11" class="pill"/><text x="68" y="101" class="pill-label">3 rules only</text></g>
+    <g transform="translate(780 506)" color="#38cfcf"><use href="#dsh-oc-card"/><use href="#dsh-oc-database" x="23" y="19" width="18" height="18" class="icon"/><text x="60" y="33" font-size="14.5" class="strong">Private ledgers</text>
+      <text x="16" y="59" class="body">history.db · recall.db · hook.db</text><text x="16" y="77" class="body">no full commands stored</text><rect x="16" y="86" width="156" height="22" rx="11" class="pill"/><text x="94" y="101" class="pill-label">reset keeps recall.db</text></g>
+  </g>
+  <g transform="translate(56 638)"><rect width="1068" height="52" rx="14" class="soft"/><rect x="12" y="10" width="3" height="32" rx="1.5" fill="url(#dsh-oc-accent)"/><text x="30" y="31" font-size="13.5" class="body">The rtk binary is not bundled; private ledgers live under $DSH_HOME/rtk/ (history.db · recall.db · hook.db, 90-day retention).</text></g>
+</svg>

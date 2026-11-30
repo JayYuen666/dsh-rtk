@@ -15,6 +15,7 @@ import {
   startPrefixHost,
 } from "./integration/host-stack.ts";
 import type { RtkPaths } from "../lib/rtk-paths.ts";
+import { toolOrUndefined } from "../host.ts";
 import { unbuildableDir } from "./unbuildable.ts";
 
 const cleanups = makeCleanups();
@@ -22,6 +23,13 @@ const cleanups = makeCleanups();
 const CARGO_TEST = "cargo test";
 const RTK_CARGO_TEST = "rtk cargo test";
 const NPM_RUN_LINT = "npm run lint";
+const RTK_RECALL = "rtk recall abc1234";
+
+/** PTC 根唯一公开的工具定义；这里只要求满足宿主的最小可执行形状。 */
+const RUN_CODE = {
+  execute: () => Promise.resolve({ kind: "foreground", exitCode: 0, stdout: { text: "ok" } }),
+  output: { render: () => [] },
+};
 
 /** 干净回执：五条用例共用同一份「一行摘要 + marker」，重复写字面量会被 no-duplicate-string 判红。 */
 const CLEAN_TEXT = "test result: ok.\n[exit code: 0]";
@@ -62,6 +70,9 @@ const RECALL_FILE = "recall.db";
 const injectionOf = (paths: RtkPaths): string =>
   `RTK_DB_PATH='${paths.historyDb}' RTK_RECALL_DB='${paths.recallDb}'`;
 
+/** `rtk recall` pass-through 的注入形状：两个库变量与改写段同一对。 */
+const recallInjectionOf = (paths: RtkPaths): string => injectionOf(paths);
+
 const ledgerPathUnder = (root: string): RtkPaths => ({
   historyDb: path.join(root, LEDGER_DIR, LEDGER_FILE),
   recallDb: path.join(root, LEDGER_DIR, RECALL_FILE),
@@ -88,6 +99,24 @@ const asResult = (
   value: unknown,
 ): { readonly stdout: { readonly text: string }; readonly exitCode: number } =>
   value as { readonly stdout: { readonly text: string }; readonly exitCode: number };
+
+describe("工具探测的降级", () => {
+  it("根注册表缺席导致 get 抛错时按工具缺席处理", () => {
+    const agent = { id: "a" } as never;
+    const missing = toolOrUndefined(
+      {
+        get: () => {
+          throw new Error("TOOL_REGISTRY_UNAVAILABLE");
+        },
+      },
+      "bash",
+      agent,
+    );
+    assert.equal(missing, undefined);
+    const found = toolOrUndefined({ get: () => 42 }, "bash", agent);
+    assert.equal(found, 42);
+  });
+});
 
 /**
  * C 形态的装配与行为判据在三个平台都跑。
@@ -215,6 +244,53 @@ describe("c 形态", () => {
         rtk.restore();
       }
     });
+
+    it("ptc 根只暴露 run_code 时不装 prefix，并默认播报降级原因", async () => {
+      const rtk = installFakeRtk(cleanups.dirs, [{ exitCode: 3, stdout: RTK_CARGO_TEST }]);
+      const lines: string[] = [];
+      try {
+        const host = await startPrefixHost({
+          bash: null,
+          runCode: RUN_CODE,
+          warn: (line) => {
+            lines.push(line);
+          },
+        });
+        assert.equal(host.installed, true, "PTC 根下仍要保留事件监听，供后续 agent 使用");
+        assert.equal(host.registrations.length, 0, "PTC 根没有 bash，不能注册 prefix 遮蔽体");
+        assert.throws(() => host.withAgent(), /遮蔽层没有注册任何工具体/u);
+        assert.ok(
+          lines.some(
+            (line) => line.includes("PTC root") && line.includes("pipe remains available"),
+          ),
+          `默认播报必须点明 PTC 降级与 pipe 仍可用，实际：${lines.join("\n")}`,
+        );
+      } finally {
+        rtk.restore();
+      }
+    });
+
+    it("原生根同时暴露 run_code 时仍安装 bash 遮蔽", async () => {
+      const rtk = installFakeRtk(cleanups.dirs, [{ exitCode: 3, stdout: RTK_CARGO_TEST }]);
+      const lines: string[] = [];
+      try {
+        const host = await startPrefixHost({
+          runCode: RUN_CODE,
+          warn: (line) => {
+            lines.push(line);
+          },
+        });
+        await host.withAgent().execute({ command: CARGO_TEST }, exec());
+        assert.equal(rtk.spawned(), 1);
+        assert.deepEqual(host.fake.received, [RTK_CARGO_TEST]);
+        assert.equal(
+          lines.some((line) => line.includes("PTC root")),
+          false,
+        );
+      } finally {
+        rtk.restore();
+      }
+    });
   });
 
   describe("c 形态：改写与转调", () => {
@@ -311,6 +387,52 @@ describe("c 形态", () => {
         const result = asResult(await host.withAgent().execute({ command: CARGO_TEST }, exec()));
         assert.deepEqual(host.fake.received, [CARGO_TEST]);
         assert.equal(result.exitCode, 0);
+      } finally {
+        rtk.restore();
+      }
+    });
+
+    it("pass-through 的 rtk recall 补两个库变量，其它段不碰", async () => {
+      const paths = ledgerPathUnder(path.join(tmpdir(), "rtk-recall-paths"));
+      const rtk = installFakeRtk(cleanups.dirs, [{ exitCode: 0, stdout: "rtk 1.3.0\n" }]);
+      try {
+        const host = await startPrefixHost({ options: { ledgerPaths: paths } });
+        await host
+          .withAgent()
+          .execute({ command: RTK_RECALL }, exec({ arguments: { command: RTK_RECALL } }));
+        assert.deepEqual(host.fake.received, [`${recallInjectionOf(paths)} ${RTK_RECALL}`]);
+      } finally {
+        rtk.restore();
+      }
+    });
+
+    it("只开 pipe 形态时，裸 rtk recall 仍补两个库变量", async () => {
+      const paths = ledgerPathUnder(path.join(tmpdir(), "rtk-recall-pipe-only"));
+      const rtk = installFakeRtk(cleanups.dirs, [{ exitCode: 0, stdout: "rtk 1.3.0\n" }]);
+      try {
+        const host = await startPrefixHost({
+          options: { forms: () => ["pipe"], ledgerPaths: paths },
+        });
+        await host
+          .withAgent()
+          .execute({ command: RTK_RECALL }, exec({ arguments: { command: RTK_RECALL } }));
+        assert.deepEqual(host.fake.received, [`${recallInjectionOf(paths)} ${RTK_RECALL}`]);
+      } finally {
+        rtk.restore();
+      }
+    });
+
+    it("两种形态都关时原样转调，不注入 recall 库", async () => {
+      const paths = ledgerPathUnder(path.join(tmpdir(), "rtk-recall-forms-off"));
+      const rtk = installFakeRtk(cleanups.dirs, [{ exitCode: 0, stdout: "rtk 1.3.0\n" }]);
+      try {
+        const host = await startPrefixHost({
+          options: { forms: () => [], ledgerPaths: paths },
+        });
+        await host
+          .withAgent()
+          .execute({ command: RTK_RECALL }, exec({ arguments: { command: RTK_RECALL } }));
+        assert.deepEqual(host.fake.received, [RTK_RECALL]);
       } finally {
         rtk.restore();
       }
@@ -503,9 +625,9 @@ describe("c 形态", () => {
         assert.equal(subprocess.calls.length, 1);
         // 相对 workdir 是**原样追加**，不重写它内部的分隔符：宿主 `dsh-tool-bash` 的
         // `resolveWorkdir(modelWorkdir, sessionCwd)` 只有一句 `${sessionCwd}${sep}${modelWorkdir}`
-        // （`packages/shell/tool-bash/src/index.ts:177-183`），模型传 `pkgs/app` 它也只补中间那一个
+        // （宿主 `dsh-tool-bash` 的 `resolveWorkdir` 实现），模型传 `pkgs/app` 它也只补中间那一个
         // sep。早先这条断言写成了两个 sep 都被替换，于是**只在 Windows 上红**——POSIX 下 `/` 恰好
-        // 等于 sep，两种写法同形，把那处不一致盖住了（`test/post-execute.test.ts:664` 同一轮里
+        // 等于 sep，两种写法同形，把那处不一致盖住了（`test/post-execute.test.ts` 里同一轮
         // 已经踩过一次并修好，这里是第二处）。
         assert.equal(subprocess.calls[0]?.cwd, `${WORKSPACE_CWD}${path.sep}pkgs/app`);
       } finally {

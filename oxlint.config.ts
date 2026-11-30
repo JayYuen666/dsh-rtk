@@ -13,6 +13,10 @@ export default definePluginConfig({
       files: ["test/**"],
       apis: ["mkdirSync", "mkdtempSync", "rmSync", "writeFileSync", "chmodSync", "accessSync"],
     },
+    // 两条构建/门禁脚本都要同步 spawn：一条跑测试子进程，一条探测 PATH 上的二进制。
+    // 按文件点名，不把 spawnSync 抬成整个 scripts/ 的豁免。
+    { files: ["scripts/run-tests.mjs"], apis: ["spawnSync"] },
+    { files: ["scripts/model-visible.mjs"], apis: ["spawnSync"] },
     { files: ["lib/prefix-safety.ts"], apis: ["accessSync", "statSync"] },
     // lib/rtk-ledger.ts 的 ensureRtkDir：装配期要立刻知道「账本目录能不能用」，异步版本会让
     // 注册写许可与第一次 spawn 抢同一段时间窗。mkdirSync 建目录、lstatSync 判它是不是符号链接

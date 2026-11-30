@@ -515,6 +515,8 @@ function selfOf(
     readonly oversized: number;
     readonly recallEntries?: number;
     readonly recallBytes?: number;
+    readonly recallEvents?: number;
+    readonly recallTokens?: number;
   },
   prefix: Availability["prefix"] = "ok",
 ): {
@@ -526,12 +528,20 @@ function selfOf(
     readonly oversized: number;
     readonly recallEntries: number;
     readonly recallBytes: number;
+    readonly recallEvents: number;
+    readonly recallTokens: number;
   };
 } {
   return {
     form,
     availability: { ...OK_AVAILABILITY, prefix },
-    rtkSelf: { recallEntries: 0, recallBytes: 0, ...rtkSelf },
+    rtkSelf: {
+      recallEntries: 0,
+      recallBytes: 0,
+      recallEvents: 0,
+      recallTokens: 0,
+      ...rtkSelf,
+    },
   };
 }
 
@@ -623,7 +633,24 @@ describe("页脚的 rtk 自账对账", () => {
     );
   });
 
-  it("三种信号同时存在时按失败、超限、recall 的次序排", () => {
+  it("recall_events 按次数与 token 出（1.3.0 的取回成本）", () => {
+    const lines = rtkSelfLinesOf(
+      selfOf("prefix", {
+        parseFailures: 0,
+        recovered: 0,
+        oversized: 0,
+        recallEvents: 3,
+        recallTokens: 3456,
+      }),
+    );
+    assert.deepEqual(
+      lines.map((line) => line.messageKey),
+      ["rtkSelfAgree", "rtkSelfRecallEvents"],
+    );
+    assert.deepEqual(lines[1]?.values, { events: "3", tokens: "3.5k" });
+  });
+
+  it("四种信号同时存在时按失败、超限、recall、recall_events 的次序排", () => {
     const lines = rtkSelfLinesOf(
       selfOf("prefix", {
         parseFailures: 1,
@@ -631,11 +658,13 @@ describe("页脚的 rtk 自账对账", () => {
         oversized: 2,
         recallEntries: 3,
         recallBytes: 1024,
+        recallEvents: 4,
+        recallTokens: 2048,
       }),
     );
     assert.deepEqual(
       lines.map((line) => line.messageKey),
-      ["rtkSelfFailures", "rtkSelfOversized", "rtkSelfRecall"],
+      ["rtkSelfFailures", "rtkSelfOversized", "rtkSelfRecall", "rtkSelfRecallEvents"],
     );
   });
 

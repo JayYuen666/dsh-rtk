@@ -10,7 +10,7 @@
  * 这不是修复 rtk（插件改不了它），是**如实告知信息损失**。所以提示只在「确实没有警告」时加
  * ——有警告还加就是噪音，模型会以为提示本身是内容。
  */
-import { isRecord } from "@jayyuen66/dsh-plugin-shared/lib/record";
+import { isRecord } from "@jayyuen66/dsh-plugin-shared/tool";
 import { TOOL_BASH_MARKER } from "./stdout-extract.ts";
 
 const CARGO_TEST = /^cargo\s+test(?:\s|$)/u;

@@ -29,8 +29,8 @@ export const FLOORS: readonly Floor[] = [
   {
     file: "client.js",
     floor: 25_000,
-    budget: 111_039,
-    note: "client 半：设置卡 + Insights 页入口（不含 ECharts）；shared card-ui 由宿主行供应，不进这里",
+    budget: 160_095,
+    note: "client 半：设置卡 + Insights 页入口（不含 ECharts）；样式经宿主 meta.stylesheets 注册，实测 128076 B，预算按 ×1.25 留正常演进余量",
   },
   {
     file: "client.insights-echarts.js",

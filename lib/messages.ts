@@ -2,10 +2,10 @@
 // 插件只负责把它原样转交，不自己拼路径（v3.4 用 ref.path 拼过一次，那是硬错 1）。
 //
 // 查表**不在这里**：`messagesFor(catalog, locale)` 与 `MessagesCatalog` 由
-// `@jayyuen66/dsh-plugin-shared/lib/locale` 提供，语言归一（`en-US` → `en`、非法值回退
+// `@jayyuen66/dsh-plugin-shared/tool` 提供，语言归一（`en-US` → `en`、非法值回退
 // 默认语言）也在那边。本文件只声明键集与文案——抄一份二分派发会漏掉主标签归一，
 // 宿主哪天加第三门语言时还会静默取不到文案而编译通过。
-import type { MessagesCatalog } from "@jayyuen66/dsh-plugin-shared/lib/locale";
+import type { MessagesCatalog } from "@jayyuen66/dsh-plugin-shared/tool";
 
 /**
  * 本插件的消息键集。值域锁在 string 上由 `MessagesCatalog` 的同构映射保证。

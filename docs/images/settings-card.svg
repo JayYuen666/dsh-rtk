@@ -1,0 +1,71 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1180" height="720" viewBox="0 0 1180 720" role="img" aria-labelledby="dshsc-title" aria-describedby="dshsc-desc" xml:lang="en">
+  <title id="dshsc-title">DSH plugin · Settings card: eleven knobs and five restart values</title>
+  <desc id="dshsc-desc">The settings card exposes eleven volatile fields: enabled, enabledForms, denyCommands, enabledFilters, minBytes, minGainRatio, stdoutCapBytes, windowHeadLines, windowTailLines, warnHint, rewriteHostEnv. Five deployment values are read at assembly time: pipeTimeoutMs, rewriteTimeoutMs, rewriteCacheSize, vitestMaxMajor, logFilterMode; changing them needs a restart.</desc>
+  <defs>
+    <linearGradient id="dshsc-bg" x2="100%" y2="100%"><stop offset="0" stop-color="#0d0e19"/><stop offset="1" stop-color="#090a12"/></linearGradient>
+    <linearGradient id="dshsc-accent"><stop offset="0" stop-color="#8a91ff"/><stop offset="1" stop-color="#38cfcf"/></linearGradient>
+    <linearGradient id="dshsc-top"><stop offset="0" stop-color="#8a91ff" stop-opacity=".55"/><stop offset=".5" stop-color="#38cfcf" stop-opacity=".55"/><stop offset="1" stop-color="#8a91ff" stop-opacity=".55"/></linearGradient>
+    <linearGradient id="dshsc-pill"><stop offset="0" stop-color="#8a91ff" stop-opacity=".16"/><stop offset="1" stop-color="#38cfcf" stop-opacity=".10"/></linearGradient>
+    <linearGradient id="dshsc-tile" x2="100%" y2="100%"><stop offset="0" stop-color="#8a91ff" stop-opacity=".20"/><stop offset="1" stop-color="#5157c9" stop-opacity=".24"/></linearGradient>
+    <radialGradient id="dshsc-glow-a" gradientUnits="userSpaceOnUse" cx="1014.8" cy="0" r="330"><stop offset="0" stop-color="#8a91ff" stop-opacity=".22"/><stop offset="1" stop-color="#8a91ff" stop-opacity="0"/></radialGradient>
+    <radialGradient id="dshsc-glow-b" gradientUnits="userSpaceOnUse" cx="0" cy="720" r="300"><stop offset="0" stop-color="#38cfcf" stop-opacity=".14"/><stop offset="1" stop-color="#38cfcf" stop-opacity="0"/></radialGradient>
+    <pattern id="dshsc-grid" width="34" height="34" patternUnits="userSpaceOnUse"><path d="M.5 34V.5H34" fill="none" stroke="#fff" stroke-opacity=".05"/></pattern>
+  </defs>
+  <style type="text/css">
+    .dshsc-strong{fill:#f2f5fb;font-weight:700} .dshsc-mono{font-family:SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace}
+    .dshsc-copy{fill:#d6deec;fill-opacity:.82;font-size:12px} .dshsc-muted{fill:#94a0b6;fill-opacity:.85}
+    .dshsc-panel{fill:#fff;fill-opacity:.045;stroke:#fff;stroke-opacity:.10}
+    .dshsc-row,.dshsc-note{fill:#fff;fill-opacity:.03;stroke:#fff;stroke-opacity:.07} .dshsc-note{stroke:#8a91ff;stroke-opacity:.45;stroke-width:1.1}
+    .dshsc-chip{fill:#8a91ff;fill-opacity:.12;stroke:#8a91ff;stroke-opacity:.35} .dshsc-chip-cyan{fill:#38cfcf;fill-opacity:.10;stroke:#38cfcf;stroke-opacity:.35}
+    .dshsc-value,.dshsc-deploy{fill:#8a91ff;font-weight:700;text-anchor:middle} .dshsc-value{font-size:12px} .dshsc-deploy{font-size:16px}
+    .dshsc-tile{fill:url(#dshsc-tile);stroke:#8a91ff;stroke-opacity:.28} .dshsc-icon{fill:none;stroke:#8a91ff;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+  </style>
+  <rect width="1180" height="720" fill="url(#dshsc-bg)"/>
+  <rect width="1180" height="720" fill="url(#dshsc-glow-a)"/><rect width="1180" height="720" fill="url(#dshsc-glow-b)"/>
+  <rect width="1180" height="720" fill="url(#dshsc-grid)"/><rect width="1180" height="3" fill="url(#dshsc-top)" opacity=".9"/>
+  <g font-family="Inter,'Segoe UI',Arial,sans-serif" font-size="14">
+    <text x="56" y="48" font-size="12.5" font-weight="700" fill="url(#dshsc-accent) #8a91ff">DSH PLUGIN · SETTINGS CARD</text>
+    <text x="56" y="87" font-size="32" class="dshsc-strong">Eleven knobs, five restarts</text>
+    <text x="56" y="119" font-size="15" class="dshsc-muted">Card values apply on the next tool call; five deployment values need a restart.</text>
+    <rect x="870" y="45" width="190" height="30" rx="15" fill="url(#dshsc-pill)" stroke="#8a91ff" stroke-opacity=".4"/><circle cx="886" cy="60" r="3.5" fill="#8a91ff"/><text x="897" y="64" font-size="12.5" font-weight="700" fill="#8a91ff">11 card + 5 restart</text>
+    <rect x="1072" y="34" width="52" height="52" rx="16" class="dshsc-tile"/><path transform="translate(1086 48)" class="dshsc-icon" d="M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6"/>
+
+    <g transform="translate(56 144)">
+      <rect width="524" height="416" rx="20" class="dshsc-panel"/>
+      <rect x="12" y="12" width="32" height="32" rx="10" class="dshsc-tile"/><path transform="translate(19 19) scale(.75)" class="dshsc-icon" d="M22 3H2l8 9.46V19l4 2v-8.54z"/><text x="56" y="34" font-size="17" class="dshsc-strong">Forms &amp; lists</text>
+      <rect x="402" y="15" width="110" height="26" rx="13" class="dshsc-chip"/><text x="457" y="32" class="dshsc-value">4 fields</text>
+      <g transform="translate(12 56)"><rect width="500" height="60" rx="14" class="dshsc-row"/><rect x="390" y="8" width="96" height="24" rx="12" class="dshsc-chip"/><text x="14" y="24" class="dshsc-strong dshsc-mono">enabled</text><text x="438" y="24" class="dshsc-value">follows rtk</text><text x="14" y="44" class="dshsc-copy">Unset: defaults on once a supported rtk appears</text></g>
+      <g transform="translate(12 122)"><rect width="500" height="60" rx="14" class="dshsc-row"/><rect x="390" y="8" width="96" height="24" rx="12" class="dshsc-chip"/><text x="14" y="24" class="dshsc-strong dshsc-mono">enabledForms</text><text x="438" y="24" class="dshsc-value">prefix</text><text x="14" y="44" class="dshsc-copy">Three modes: prefix / prefix+pipe / pipe</text></g>
+      <g transform="translate(12 188)"><rect width="500" height="60" rx="14" class="dshsc-row"/><rect x="390" y="8" width="96" height="24" rx="12" class="dshsc-chip"/><text x="14" y="24" class="dshsc-strong dshsc-mono">denyCommands</text><text x="438" y="24" class="dshsc-value">empty</text><text x="14" y="44" class="dshsc-copy">Extra denied prefixes; built-ins only grow</text></g>
+      <g transform="translate(12 254)"><rect width="500" height="70" rx="14" class="dshsc-row"/><rect x="390" y="8" width="96" height="24" rx="12" class="dshsc-chip"/><text x="14" y="24" class="dshsc-strong dshsc-mono">enabledFilters</text><text x="438" y="24" class="dshsc-value">8 items</text><text x="14" y="44" class="dshsc-copy">Defaults: git-log · git-diff · git-status · grep</text><text x="14" y="59" class="dshsc-copy">find · vitest · window · hook</text></g>
+      <g transform="translate(12 330)"><rect width="500" height="74" rx="14" class="dshsc-note"/>
+        <text x="14" y="20" class="dshsc-copy">Needs rtk ≥ 1.3.0 on PATH; missing or too old still loads, fail-open.</text><text x="14" y="41" class="dshsc-copy">Switching <tspan class="dshsc-mono" fill="#8a91ff">enabled</tspan> by hand pins the choice.</text><text x="14" y="62" class="dshsc-copy">Top: today's summary + prefix / pipe bars; reset lives here too.</text>
+      </g>
+    </g>
+
+    <g transform="translate(600 144)">
+      <rect width="524" height="416" rx="20" class="dshsc-panel"/>
+      <rect x="12" y="12" width="32" height="32" rx="10" class="dshsc-tile"/><path transform="translate(19 19) scale(.75)" class="dshsc-icon" d="M12 14l4-4M3.34 19a10 10 0 1 1 17.32 0"/><text x="56" y="34" font-size="17" class="dshsc-strong">Thresholds &amp; details</text>
+      <rect x="402" y="15" width="110" height="26" rx="13" class="dshsc-chip-cyan"/><text x="457" y="32" text-anchor="middle" font-size="12" font-weight="700" fill="#38cfcf">7 fields</text>
+      <g transform="translate(12 56)"><rect width="500" height="48" rx="13" class="dshsc-row"/><rect x="390" y="7" width="96" height="20" rx="10" class="dshsc-chip"/><text x="14" y="21" class="dshsc-strong dshsc-mono">minBytes</text><text x="438" y="21" class="dshsc-value">256</text><text x="14" y="38" class="dshsc-copy">Skip compression below this; 0–1,048,576</text></g>
+      <g transform="translate(12 110)"><rect width="500" height="48" rx="13" class="dshsc-row"/><rect x="390" y="7" width="96" height="20" rx="10" class="dshsc-chip"/><text x="14" y="21" class="dshsc-strong dshsc-mono">minGainRatio</text><text x="438" y="21" class="dshsc-value">0.95</text><text x="14" y="38" class="dshsc-copy">Must beat 0.95 of input; range 0–1</text></g>
+      <g transform="translate(12 164)"><rect width="500" height="48" rx="13" class="dshsc-row"/><rect x="390" y="7" width="96" height="20" rx="10" class="dshsc-chip"/><text x="14" y="21" class="dshsc-strong dshsc-mono">stdoutCapBytes</text><text x="438" y="21" class="dshsc-value">64000</text><text x="14" y="38" class="dshsc-copy">Hard cap on compressed bytes; 1–10,485,760</text></g>
+      <g transform="translate(12 218)"><rect width="500" height="78" rx="13" class="dshsc-row"/>
+        <rect x="390" y="7" width="96" height="20" rx="10" class="dshsc-chip"/><text x="14" y="21" class="dshsc-strong dshsc-mono">windowHeadLines</text><text x="438" y="21" class="dshsc-value">head 50</text>
+        <rect x="390" y="30" width="96" height="20" rx="10" class="dshsc-chip"/><text x="14" y="44" class="dshsc-strong dshsc-mono">windowTailLines</text><text x="438" y="44" class="dshsc-value">tail 200</text><text x="14" y="66" class="dshsc-copy">Log lines kept at each end; 0–5000</text>
+      </g>
+      <g transform="translate(12 302)"><rect width="500" height="48" rx="13" class="dshsc-row"/><rect x="390" y="7" width="96" height="20" rx="10" class="dshsc-chip"/><text x="14" y="21" class="dshsc-strong dshsc-mono">warnHint</text><text x="438" y="21" class="dshsc-value">on</text><text x="14" y="38" class="dshsc-copy">Add a hint when cargo test drops warnings</text></g>
+      <g transform="translate(12 356)"><rect width="500" height="48" rx="13" class="dshsc-row"/><rect x="390" y="7" width="96" height="20" rx="10" class="dshsc-chip"/><text x="14" y="21" class="dshsc-strong dshsc-mono">rewriteHostEnv</text><text x="438" y="21" class="dshsc-value">empty</text><text x="14" y="38" class="dshsc-copy">Empty = unset; openclaw bypasses Claude rules</text></g>
+    </g>
+
+    <g transform="translate(56 576)" text-anchor="middle" font-size="12.5">
+      <rect width="1068" height="88" rx="18" class="dshsc-panel"/><path d="M222 14v60M430 14v60M638 14v60M846 14v60" fill="none" stroke="#fff" stroke-opacity=".08"/>
+      <g transform="translate(118)"><text y="24" class="dshsc-strong dshsc-mono">pipeTimeoutMs</text><text y="50" class="dshsc-deploy">3000</text><text y="70" class="dshsc-muted">pipe wait (ms)</text></g>
+      <g transform="translate(326)"><text y="24" class="dshsc-strong dshsc-mono">rewriteTimeoutMs</text><text y="50" class="dshsc-deploy">2000</text><text y="70" class="dshsc-muted">rewrite wait (ms)</text></g>
+      <g transform="translate(534)"><text y="24" class="dshsc-strong dshsc-mono">rewriteCacheSize</text><text y="50" class="dshsc-deploy">256</text><text y="70" class="dshsc-muted">rewrite cache entries</text></g>
+      <g transform="translate(742)"><text y="24" class="dshsc-strong dshsc-mono">vitestMaxMajor</text><text y="50" class="dshsc-deploy">5</text><text y="70" class="dshsc-muted">at or above: skip vitest</text></g>
+      <g transform="translate(950)"><text y="24" class="dshsc-strong dshsc-mono">logFilterMode</text><text y="50" class="dshsc-deploy">off</text><text y="70" class="dshsc-muted">off / on diagnostics</text></g>
+    </g>
+    <text x="590" y="692" text-anchor="middle" font-size="12.5" class="dshsc-muted">11 volatile fields apply on the next tool call; 5 read at assembly need a restart.</text>
+  </g>
+</svg>

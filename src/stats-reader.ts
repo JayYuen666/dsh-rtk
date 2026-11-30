@@ -16,9 +16,8 @@ import type {
   RemoteResult,
   TypertCodec,
 } from "@deepseek-ai/dsh-typert-protocol";
-import { isRecord } from "@jayyuen66/dsh-plugin-shared/client";
-import { isRemoteMounter } from "@jayyuen66/dsh-plugin-shared/lib/typert-client";
-import type { RemoteHost } from "@jayyuen66/dsh-plugin-shared/lib/typert-client";
+import { isRecord, parseOrThrow, remoteMounterOf } from "@jayyuen66/dsh-plugin-shared/client";
+import type { RemoteHost } from "@jayyuen66/dsh-plugin-shared/client";
 import { z } from "zod";
 
 import {
@@ -31,7 +30,6 @@ import { statsStatusSchema } from "../lib/stats-shape.ts";
 import type { StatsStatus } from "../lib/stats-shape.ts";
 /** 客户端上下文里本模块用到的那一位：显式读取一个可选服务（shared 收编的正主，
  *  isRemoteMounter 一并来自同一模块——本仓此前与它逐字同构，参数名 α-等价）。 */
-export type { RemoteHost } from "@jayyuen66/dsh-plugin-shared/lib/typert-client";
 
 /** 卡片所在 bundle 的包名：`$mount` 的 `package` 位与插槽键同源（见 src/client-entry.ts）。 */
 export const PACKAGE_NAME = "@jayyuen66/dsh-rtk";
@@ -44,20 +42,6 @@ const STATS_NAMESPACE = "rtkStats";
 const STATS_SERVICE_KEY = `remote.${STATS_NAMESPACE}`;
 
 /**
- * 线上回执逐字段过 schema 再交给卡片。
- *
- * 不做断言：这条数据跨进程、跨版本从网关来，`as StatsOverview` 只把「形状不对」这件事
- * 推迟到卡片渲染时炸成 `undefined.toFixed`。schema 是同一份 `lib/insights-shape.ts` 里的
- * 线上定义——真源一处，读面不为它再抄一份形状。
- */
-function parseOrThrow<Value>(schema: z.ZodType<Value>, value: unknown): Value {
-  const parsed = schema.safeParse(value);
-  if (!parsed.success) {
-    throw new TypeError(z.prettifyError(parsed.error));
-  }
-  return parsed.data;
-}
-
 /**
  * `insights` 的入参 codec。
  *
@@ -74,7 +58,7 @@ const INSIGHTS_CODEC: TypertCodec<InsightsRequest> = {
   typeSymbol: `${PACKAGE_NAME}#insights-request`,
   create: () => ({
     parse(value: unknown): InsightsRequest {
-      return parseOrThrow(InsightsRequestSchema, value);
+      return parseOrThrow(InsightsRequestSchema, value, z.prettifyError);
     },
   }),
 };
@@ -212,8 +196,8 @@ async function namespaceOf(
   mountedRef: { promise: Promise<unknown> | undefined },
 ): Promise<RemoteNamespace> {
   // remote 是未写进 inject 的可选服务，提供方不保证在卡片 apply 之前注册：每次调用现读。
-  const mounter = ctx.get?.("remote");
-  if (!isRemoteMounter(mounter)) {
+  const mounter = remoteMounterOf(ctx, true);
+  if (mounter === undefined) {
     throw new Error("remote channel is not available in this deployment");
   }
   try {
@@ -241,22 +225,22 @@ function buildStatsReader(ctx: RemoteHost): StatsReader {
     overview: async (): Promise<StatsOverview> => {
       const namespace = await namespaceOf(ctx, mountedRef);
       const value = await unwrapWire(callOf(namespace, "overview"));
-      return parseOrThrow(StatsOverviewSchema, value);
+      return parseOrThrow(StatsOverviewSchema, value, z.prettifyError);
     },
     insights: async (request: InsightsRequest): Promise<InsightsResponse> => {
       const namespace = await namespaceOf(ctx, mountedRef);
       const value = await unwrapWire(callOf(namespace, "insights", [request]));
-      return parseOrThrow(InsightsResponseSchema, value);
+      return parseOrThrow(InsightsResponseSchema, value, z.prettifyError);
     },
     status: async (): Promise<StatsStatus> => {
       const namespace = await namespaceOf(ctx, mountedRef);
       const value = await unwrapWire(callOf(namespace, "status"));
-      return parseOrThrow(statsStatusSchema, value);
+      return parseOrThrow(statsStatusSchema, value, z.prettifyError);
     },
     reset: async (): Promise<StatsOverview> => {
       const namespace = await namespaceOf(ctx, mountedRef);
       const value = await unwrapWire(callOf(namespace, "reset"));
-      return parseOrThrow(StatsOverviewSchema, value);
+      return parseOrThrow(StatsOverviewSchema, value, z.prettifyError);
     },
   };
 }

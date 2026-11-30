@@ -82,6 +82,19 @@ export interface RecallTally {
   readonly bytes: number;
 }
 
+/**
+ * rtk 1.3.0 的 `recall_events` 汇总（`history.db` 内、窗口内）。
+ *
+ * 与上面的 `RecallTally` 分开：那个是 `recall.db` 的体检数（整库、不是窗口），
+ * 这个是 rtk 自己量到的「取回输出」：每次 `rtk recall` 一条，`tokens` 是 rtk 按
+ * `emitted_bytes` 估算的 token。它是**取回成本**，不是节省量；页脚只把它当作
+ * 「这一屏的取回活动」展示，不参与节省率。
+ */
+export interface RecallEventTally {
+  readonly events: number;
+  readonly tokens: number;
+}
+
 /** 账本里最新的一行命令。只为「最近一次」补上 rtk 已经量到的节省量与耗时。 */
 export interface LedgerLastCommand {
   /** rtk 写下的 RFC3339 UTC 时间串（与 `commands.timestamp` 同形）。 */
@@ -124,6 +137,13 @@ export interface PrefixLedgerResult {
    * 库不存在或表不存在时给两个 0：那是「还没存过东西」，不是故障。
    */
   readonly recall: RecallTally;
+  /**
+   * `recall_events` 的窗口内汇总（rtk 1.3.0 起）。
+   *
+   * 表不存在（1.2.1 或更老）时给两个 0，不把整页拖红：那是「这个版本还没量」，
+   * 不是账本损坏。
+   */
+  readonly recallEvents: RecallEventTally;
 }
 
 /** 账本端口：读一份聚合、清一次账。 */
@@ -163,10 +183,11 @@ const BUSY_TIMEOUT_MS = 5000;
 const READ_BUSY_TIMEOUT_MS = 500;
 /**
  * 本插件已知的 rtk tracking 库版本（`PRAGMA user_version`）。rtk 1.2.1 的
- * `SchemaVersion` 是 Initial=1 / EngineTables=2 / InitialRecheck=3；只往上做加法时
+ * `SchemaVersion` 是 Initial=1 / EngineTables=2 / InitialRecheck=3；rtk 1.3.0 增加到
+ * RecallAccounting=4（`commands.invocation_id` + `recall_events`）。只往上做加法时
  * 旧列仍然读得到，所以这里只报「比我新」，不拒读。
  */
-const KNOWN_RTK_SCHEMA_VERSION = 3;
+const KNOWN_RTK_SCHEMA_VERSION = 4;
 /** 「表/列不存在」的错误串判据：rtk 还没建过表，或库来自更老的 schema。 */
 const NO_SUCH_THING = /no such (?:table|column)/u;
 /** SQLite 的错误码（本层只认这一个）。 */
@@ -192,6 +213,7 @@ function emptyResult(availability: PrefixLedgerResult["availability"]): PrefixLe
     failures: { total: 0, recovered: 0 },
     oversized: 0,
     recall: { entries: 0, bytes: 0 },
+    recallEvents: { events: 0, tokens: 0 },
   };
 }
 
@@ -304,6 +326,32 @@ function toRfc3339Utc(day: string): string {
 }
 
 /**
+ * 读 rtk 1.3.0 的 `recall_events` 窗口汇总。
+ *
+ * 表不存在（1.2.1 或更老）时给两个 0，不把整页拖红：那是「这个版本还没量」，
+ * 不是账本损坏。
+ * @param db - 已打开的 tracking 库
+ * @param start - 窗口起点的 RFC3339 UTC 串
+ * @returns 取回次数与 rtk 估算的输出 token
+ */
+function readRecallEvents(db: DatabaseFace, start: string): RecallEventTally {
+  let tally: RecallEventTally = { events: 0, tokens: 0 };
+  try {
+    const row = db
+      .prepare(
+        `SELECT COUNT(*) AS events, COALESCE(SUM(output_tokens), 0) AS tokens
+         FROM recall_events WHERE timestamp >= ?`,
+      )
+      .get<{ readonly events: number; readonly tokens: number }>(start);
+    /* v8 ignore next —— `COUNT(*)` 聚合恒有行；`row?.` 是类型位兜底，由空表用例走过 0 值。 */
+    tally = { events: row?.events ?? 0, tokens: row?.tokens ?? 0 };
+  } catch {
+    // 表不存在或列形状不对：留空，不把整页拖红。
+  }
+  return tally;
+}
+
+/**
  * 读 `recall.db` 的体检数：多少条、占多少字节。
  *
  * 三个「不是故障」的空档一起当成 0：库文件不存在（rtk 还没折叠过任何东西）、表不存在（老
@@ -395,8 +443,8 @@ export async function readPrefixLedger(
       return emptyResult("missing");
     }
     // rtk 1.2.1 起把自己的表版本写在 `PRAGMA user_version`（Initial=1 / EngineTables=2 /
-    // InitialRecheck=3）。本插件只读 `commands` 那一列面，列没变就能读；但版本继续往前时
-    // 列可能被改写，这里不猜、只把漂移说出来（读到旧列会静默少几列，比报错更难查）。
+    // InitialRecheck=3 / RecallAccounting=4）。本插件只读 `commands` 那一列面，列没变就能读；
+    // 但版本继续往前时列可能被改写，这里不猜、只把漂移说出来（读到旧列会静默少几列，比报错更难查）。
     warnOnSchemaDrift(db, warn);
     // 窗口起点先在 JS 里算成 rtk 写下的那种时间串（`2026-11-18T00:30:56.951789+00:00`），
     // 再用列上的普通比较。**不要写 `WHERE date(timestamp,'localtime') >= ?`**：那等于对每一行
@@ -456,6 +504,7 @@ export async function readPrefixLedger(
     } catch {
       // 表不存在：留空与 rtk 同口径。
     }
+    const recallEvents = readRecallEvents(db, start);
     // 超限行只数**窗口内**的：页脚解释的是「这一屏的汇总与 rtk gain 差在哪」，而 rtk gain
     // 那句话说的也是同一段窗口。
     /* v8 ignore next —— 同上的 `COUNT(*)` 聚合：恒有行，`?.` 与 `?? 0` 都是类型位的兜底，
@@ -474,6 +523,7 @@ export async function readPrefixLedger(
       failures,
       oversized,
       recall: await readRecallTally(recallDb),
+      recallEvents,
     };
   } catch (error) {
     const code = errorFieldOf(error, "code");
@@ -495,11 +545,12 @@ export async function readPrefixLedger(
 }
 
 /**
- * rtk 自己那几本账：`rtk gain --reset` 清的正是这四张（`src/core/tracking.rs:968` 的
- * `reset_all()`；`classifier_cache` 是缓存不是账，也一起清）。
+ * rtk 自己那几本账：1.2.1 的 `rtk gain --reset` 清五张（`reset_all()`；
+ * `classifier_cache` 是缓存不是账，也一起清）；1.3.0 增加 `recall_events`，共六张。
  *
  * 我们不清 `parse_failures` 之外的内部表就会留下「清零之后 total 是 0、故障数还是 306」这种
- * 自相矛盾的页面，所以照它的清单来。
+ * 自相矛盾的页面，所以照它的清单来。`recall_events` 在 1.2.1 不存在，逐表 DELETE 的 catch
+ * 会跳过它；1.3.0 上则与 `rtk gain --reset` 对齐。
  */
 const RTK_TABLES = [
   "commands",
@@ -507,13 +558,15 @@ const RTK_TABLES = [
   "hook_decisions",
   "engine_attribution",
   "classifier_cache",
+  "recall_events",
 ] as const;
 
 /**
  * 清空 rtk 账本。
  *
- * **这是不可撤销的删除**，调用它的 UI 必须已经做过二次确认。删的是 rtk 自己的那五张表；
- * 插件的 `dsh_*` 表由 store 的 `reset()` 清（两边各管自己那张纸，谁都不猜对方有哪些表）。
+ * **这是不可撤销的删除**，调用它的 UI 必须已经做过二次确认。删的是 rtk 自己的表：
+ * 1.2.1 五张，1.3.0 起六张（多 `recall_events`）；插件的 `dsh_*` 表由 store 的 `reset()` 清
+ * （两边各管自己那张纸，谁都不猜对方有哪些表）。
  *
  * 表可能不存在（rtk 从没跑过、或版本更老），所以逐张尝试 DELETE 再统一提交——**同一个
  * 事务里**：半清的状态（`commands` 空了、`engine_attribution` 还在）比彻底失败更难解释，
@@ -570,9 +623,9 @@ export async function clearRtkCommands(
  *
  * `clear` **不碰 `recall.db`**：那个库存的是已经发给模型（可能还在上下文里）的
  * `[+N hidden: rtk recall <hash>]` 指针所指向的原文。清掉它等于让历史轮次里的取回指引全部
- * 失效，而用户点「清零」要清的是统计计数。rtk 自己的 `gain --reset` 也只清
+ * 失效，而用户点「清零」要清的是统计计数。rtk 自己的 `gain --reset` 只清
  * `commands`/`parse_failures`/`hook_decisions`/`engine_attribution`/`classifier_cache`
- * 这五张，`recall.db` 是另一个文件、不在此列。
+ * （1.3.0 起再加 `recall_events`），`recall.db` 是另一个文件、不在此列。
  * @param dbPath - `history.db` 的路径
  * @param recallDb - `recall.db` 的路径（只用于读体检数）
  * @param warn - 读失败时的诊断口（透传给 `readPrefixLedger`）

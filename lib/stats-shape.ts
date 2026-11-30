@@ -2,7 +2,8 @@
 //
 // 这个文件曾经装着旧累计账本的落盘形状（`statsAccumulatorSchema`）与它的投影
 // （`statsSummarySchema` / `summarize` / `TOP_FILTERS`）。Insights 上线之后那两套被
-// **插件自己的账本 + 同库里的 `dsh_*` 表**取代（`lib/rtk-ledger.ts` 读 rtk 那五张表、
+// **插件自己的账本 + 同库里的 `dsh_*` 表**取代（`lib/rtk-ledger.ts` 读 rtk 自己的表
+// （1.2.1 五张、1.3.0 起六张）、
 // `lib/insights-store.ts` 写自己的表，经 `lib/insights-service.ts` 汇总），旧形状只剩「迁移输入」这一种用途，因此搬去了
 // `lib/legacy-stats.ts`——那份一经写出就不跟着新统计面演进，下一次改形状不会连带改掉迁移语义。
 import { z } from "zod";

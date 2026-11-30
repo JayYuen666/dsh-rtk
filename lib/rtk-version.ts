@@ -14,6 +14,8 @@
  * 变成「做了一半」。停手必须在插件这一侧。
  */
 
+import { versionAtLeast as sharedVersionAtLeast } from "@jayyuen66/dsh-plugin-shared/tool";
+
 /** 三段版本号。 */
 export interface RtkVersion {
   major: number;
@@ -27,11 +29,12 @@ export function formatRtkVersion(version: RtkVersion): string {
 }
 
 /**
- * 支持面的下限。rtk 1.2.1 是本仓全部结论的实测基线，也是 CI 精确钉住的那一版。
+ * 支持面的下限。rtk 1.2.1 是 floor，1.2.1 与 1.3.0 都是本仓结论的实测基线，CI 精确钉住这两档。
  *
  * `rewrite` / `pipe` 虽然 1.0.0 就已成形，但 1.0.0–1.2.0 没有被任何门禁覆盖：1.2.0 与
  * 1.2.1 在 cargo 的 toolchain / 全局前缀改写上已有实测差异，账本 schema 在 1.2.1 上
- * 也带 `user_version` 档位。低于 1.2.1 时两层保持停手，而不是带着未验证行为工作。
+ * 也带 `user_version` 档位；1.3.0 又把它抬到 4 并加了 `recall_events`。低于 1.2.1 时
+ * 两层保持停手，而不是带着未验证行为工作。
  *
  * 三段拆开写、字符串由 {@link formatRtkVersion} 生成，两者**不可能不同源**：把下限
  * 写成字符串再由代码 parse 回来，那条 parse 失败的分支在真实运行中永远走不到
@@ -82,15 +85,9 @@ export function parseRtkVersion(raw: string): RtkVersion | undefined {
   return componentsOf(raw);
 }
 
-/** 三段比较：主版本不同比主版本，次版本不同比次版本，否则比补丁。 */
+/** 三段比较的实现在 shared（`versionAtLeast`）；本仓保留语义化导出名。 */
 export function isRtkVersionSupported(version: RtkVersion): boolean {
-  if (version.major !== MIN_SUPPORTED.major) {
-    return version.major > MIN_SUPPORTED.major;
-  }
-  if (version.minor !== MIN_SUPPORTED.minor) {
-    return version.minor > MIN_SUPPORTED.minor;
-  }
-  return version.patch >= MIN_SUPPORTED.patch;
+  return sharedVersionAtLeast(version, MIN_SUPPORTED);
 }
 
 /** 一次探测的结果：原始回执 + 解析 + 是否达下限。 */

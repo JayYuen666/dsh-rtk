@@ -387,6 +387,7 @@ const AVAILABILITY_KEYS: Readonly<Record<AvailabilityReason, keyof UiMessages>> 
   prefixMissing: "availPrefixMissing",
   prefixUnreadable: "availPrefixUnreadable",
   prefixSchema: "availPrefixSchema",
+  prefixPtc: "availPrefixPtc",
   pipeUnavailable: "availPipeUnavailable",
 };
 

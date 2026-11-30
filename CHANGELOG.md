@@ -4,6 +4,16 @@ All notable changes to this package are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.2.7
+
+Moved to the shared 0.3.1 runtime entry points (`./tool` / `./client`) and rebuilt the host through `toolImportTransform` (the client still externalises `/client`); `versionAtLeast` now comes from shared while `isRtkVersionSupported` keeps its name. `buildClient()` builds the complete client artifact set (entry plus the `client.insights-echarts.js` chunk) before returning the entry text, so the `require.async` reference is checked against a real chunk. The stats reader uses shared `parseOrThrow` / `remoteMounterOf`; `@deepseek-ai/dsh-fs-patch` and `@rolldown/plugin-transform-imports` were added to devDependencies (peer window kept in step). Hook behaviour and the prefix table are unchanged; the Insights data shape only gains the optional rtk 1.3.0 recall-events line.
+
+- 客户端的样式注入迁到 `meta.stylesheets`，客户端不再自行追加 `<style>` 节点；发布面不再随包发 `types/` 声明。
+- **rtk 1.3.0 账本**：`KNOWN_RTK_SCHEMA_VERSION` 从 3 抬到 4（`RecallAccounting`），`RTK_TABLES` 增加 `recall_events`；清零口径改为 1.2.1 五张、1.3.0 起六张，仍只动 `$DSH_HOME/rtk/history.db`，不碰 `recall.db`。
+- **裸 `rtk recall` 取回**：prefix 的 pass-through 分支（以及只开 pipe 形态时）只给真正的 `rtk recall` 段注入 `RTK_RECALL_DB` 与 `RTK_DB_PATH`，不把同一复合命令里的 `rtk gain` 等段引到 dsh 账本；`rtk` 按可执行文件识别，绝对路径、Windows `.exe/.cmd` 与 `rtk -v recall` 都认，透明 wrapper 可识别，`sudo` / `timeout` 等改变执行语义的 wrapper 不注入。两个库路径必须成对：dsh 宿主保证 `historyDb` 非空，缺任一条就整段不注入，避免 1.3.0 的 `recall_events` 落回全局 tracking 库。
+- **可选增强**：guard 识别 rtk tee 的 `[full output: ...]` / `[see remaining: ...]` 取回标记；命令家族补 `terraform` / `tofu` / `nix`；Insights 页脚增加 rtk 1.3.0 `recall_events` 的取回次数与 token 计量。
+- 文档与 CI 同步到 1.3.0 实测线；1.2.1 仍是 `>=` floor。
+
 ## 0.2.6
 
 宿主基线切到 `dsh 0.2.3-alpha.2`（Node `^24.22.3 || >=26.13.1`），shared 经 catalog 抬到 `^0.2.13`。设置卡随 shared v3 视觉层更新；Insights 按设计稿 v3 重排（860px 内容列、六格 KPI 与容器查询、ECharts 饼图与宿主语义色、粘性表头、页级/表内空态、`RtkPanelSection` 与侧栏 `RtkTrailing`）。测试入口改为子进程 `scripts/run-tests.mjs`，以 `NODE_OPTIONS=--disable-warning=ExperimentalWarning` 吸收 `node:sqlite` 的 Worker 警告；对账文案与判据同步。另按 rtk 1.2.1 复核了工具级前缀（`cargo +nightly test` / `git --no-pager log`）的真 CLI 回路，并把取回口径写清：`rtk recall <hash>` 默认只回被省略的中段，整份输出要加 `--full`。

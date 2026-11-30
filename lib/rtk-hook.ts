@@ -43,7 +43,7 @@
  * 换的是不可逆的损失。
  */
 // 取一层对象字段经 shared 的正主（isFieldBag/fieldOf 此前是本文件私有副本，逐字同构）。
-import { fieldOf } from "@jayyuen66/dsh-plugin-shared/lib/record";
+import { fieldOf } from "@jayyuen66/dsh-plugin-shared/tool";
 
 const HOOK_CHAIN: readonly string[] = ["ansi", "progress", "dedup"];
 

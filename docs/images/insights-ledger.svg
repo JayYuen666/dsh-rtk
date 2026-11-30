@@ -1,0 +1,64 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1180" height="720" viewBox="0 0 1180 720" preserveAspectRatio="xMidYMid meet" role="img" aria-labelledby="dsh-rki-title" aria-describedby="dsh-rki-desc" xml:lang="en" font-family="Inter, 'Segoe UI', Arial, sans-serif">
+  <title id="dsh-rki-title">DSH plugin · Insights and ledgers: two forms counted apart, one private ledger</title>
+  <desc id="dsh-rki-desc">The rtk Insights page keeps prefix rewrites and pipe compression separate, supports 7, 30 and 90 day windows with day, week and month grains, and shows KPIs, saving or coverage charts, skip reasons, command and filter and workdir detail, plus suggestions. Private ledgers live under $DSH_HOME/rtk/: history.db, recall.db, config/pipeline.toml; rtk hook has its own hook.db. Reset needs a second confirmation and clears only rtk's five tables and dsh_* tables in history.db, never global rtk gain or recall.db.</desc>
+  <defs>
+    <linearGradient id="dsh-rki-bg" x2="100%" y2="100%"><stop offset="0" stop-color="#0d0e19"/><stop offset="1" stop-color="#090a12"/></linearGradient>
+    <linearGradient id="dsh-rki-accent"><stop offset="0" stop-color="#8a91ff"/><stop offset="1" stop-color="#38cfcf"/></linearGradient>
+    <linearGradient id="dsh-rki-top"><stop offset="0" stop-color="#8a91ff" stop-opacity=".55"/><stop offset=".5" stop-color="#38cfcf" stop-opacity=".55"/><stop offset="1" stop-color="#8a91ff" stop-opacity=".55"/></linearGradient>
+    <linearGradient id="dsh-rki-pill"><stop offset="0" stop-color="#8a91ff" stop-opacity=".16"/><stop offset="1" stop-color="#38cfcf" stop-opacity=".10"/></linearGradient>
+    <linearGradient id="dsh-rki-tile" x2="100%" y2="100%"><stop offset="0" stop-color="#8a91ff" stop-opacity=".20"/><stop offset="1" stop-color="#5157c9" stop-opacity=".24"/></linearGradient>
+    <radialGradient id="dsh-rki-glow-a" gradientUnits="userSpaceOnUse" cx="1015" cy="0" r="330"><stop offset="0" stop-color="#8a91ff" stop-opacity=".22"/><stop offset="1" stop-color="#8a91ff" stop-opacity="0"/></radialGradient>
+    <radialGradient id="dsh-rki-glow-b" gradientUnits="userSpaceOnUse" cx="0" cy="720" r="300"><stop offset="0" stop-color="#38cfcf" stop-opacity=".14"/><stop offset="1" stop-color="#38cfcf" stop-opacity="0"/></radialGradient>
+    <pattern id="dsh-rki-grid" width="34" height="34" patternUnits="userSpaceOnUse"><path d="M.5 34V.5H34" fill="none" stroke="#fff" stroke-opacity=".05"/></pattern>
+  </defs>
+  <style type="text/css">
+    .rki-strong{fill:#f2f5fb;font-weight:700} .rki-body{fill:#d6deec;fill-opacity:.92;font-size:13px} .rki-muted{fill:#94a0b6}
+    .rki-mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,'Liberation Mono',monospace}
+    .rki-panel{fill:#fff;fill-opacity:.045;stroke:#fff;stroke-opacity:.10} .rki-divider{fill:none;stroke:#fff;stroke-opacity:.08}
+    .rki-reset{fill:#fff;fill-opacity:.03;stroke:#8a91ff;stroke-opacity:.45} .rki-privacy{fill:#38cfcf;fill-opacity:.045;stroke:#38cfcf;stroke-opacity:.35}
+    .rki-chip{fill:#8a91ff;fill-opacity:.12;stroke:#8a91ff;stroke-opacity:.35} .rki-chip-cyan{fill:#38cfcf;fill-opacity:.10;stroke:#38cfcf;stroke-opacity:.35}
+    .rki-label{fill:#8a91ff;font-size:11.5px;font-weight:600;text-anchor:middle} .rki-label-cyan{fill:#38cfcf}
+    .rki-tile{fill:url(#dsh-rki-tile);stroke:#8a91ff;stroke-opacity:.28} .rki-icon{fill:none;stroke:#8a91ff;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+  </style>
+  <rect width="1180" height="720" fill="url(#dsh-rki-bg)"/><rect width="1180" height="720" fill="url(#dsh-rki-glow-a)"/><rect width="1180" height="720" fill="url(#dsh-rki-glow-b)"/>
+  <rect width="1180" height="720" fill="url(#dsh-rki-grid)"/><rect width="1180" height="3" fill="url(#dsh-rki-top)" opacity=".9"/>
+  <text x="56" y="45" font-size="12.5" font-weight="700" fill="url(#dsh-rki-accent)">DSH PLUGIN · INSIGHTS &amp; LEDGERS</text>
+  <text x="56" y="84" font-size="32" class="rki-strong">Two forms, one private ledger</text>
+  <text x="56" y="115" font-size="15" class="rki-muted">Prefix and pipe stats stay separate; reset clears only DSH tables, never global rtk gain.</text>
+  <rect x="900" y="43" width="160" height="30" rx="15" fill="url(#dsh-rki-pill)" stroke="#38cfcf" stroke-opacity=".4"/><circle cx="923" cy="58" r="3.5" fill="#38cfcf"/><text x="934" y="62.5" font-size="12.5" font-weight="600" fill="#38cfcf">90 days · private</text>
+  <rect x="1072" y="32" width="52" height="52" rx="8" class="rki-tile"/><path d="M3 3v18h18M7 14l4-4 4 3 5-6" transform="translate(1086 46)" class="rki-icon"/>
+  <g transform="translate(56 144)">
+    <rect width="524" height="280" rx="8" class="rki-panel"/><path d="M16 56.5H508 M16 112.5H508 M16 168.5H508 M16 224.5H508" class="rki-divider"/>
+    <rect x="16" y="12" width="32" height="32" rx="8" class="rki-tile"/><path d="M3 3v18h18M7 14l4-4 4 3 5-6" transform="translate(22 18) scale(.833333)" class="rki-icon"/><text x="60" y="34" font-size="17" class="rki-strong">rtk Insights</text>
+    <rect x="396" y="15" width="112" height="26" rx="13" class="rki-chip"/><text x="452" y="32" class="rki-label">sidebar</text>
+    <g transform="translate(0 56)"><text x="16" y="22" font-size="14" class="rki-strong">Rewrite · prefix</text><text x="16" y="42" class="rki-body">Commands rewritten, tokens saved</text><rect x="396" y="6" width="112" height="24" rx="12" class="rki-chip"/><text x="452" y="22" class="rki-label">prefix</text></g>
+    <g transform="translate(0 112)"><text x="16" y="22" font-size="14" class="rki-strong">Compress · pipe</text><text x="16" y="42" class="rki-body">Results compressed, tokens saved</text><rect x="396" y="6" width="112" height="24" rx="12" class="rki-chip-cyan"/><text x="452" y="22" class="rki-label rki-label-cyan">pipe</text></g>
+    <g transform="translate(0 168)"><text x="16" y="22" font-size="14" class="rki-strong">Window · grain</text><text x="16" y="42" class="rki-body">Day / week / month; KPI, saving or coverage</text><rect x="396" y="6" width="112" height="24" rx="12" class="rki-chip"/><text x="452" y="22" class="rki-label">7 / 30 / 90d</text></g>
+    <g transform="translate(0 224)"><text x="16" y="22" font-size="14" class="rki-strong">Charts · detail · tips</text><text x="16" y="42" class="rki-body">Lazy-loaded; detail tables + skip reasons</text><rect x="396" y="6" width="112" height="24" rx="12" class="rki-chip"/><text x="452" y="22" class="rki-label">ECharts</text></g>
+  </g>
+  <g transform="translate(600 144)">
+    <rect width="524" height="280" rx="8" class="rki-panel"/><path d="M16 56.5H508 M16 112.5H508 M16 168.5H508 M16 224.5H508" class="rki-divider"/>
+    <rect x="16" y="12" width="32" height="32" rx="8" class="rki-tile"/><g transform="translate(22 18) scale(.833333)" class="rki-icon"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v14c0 1.7 3.6 3 8 3s8-1.3 8-3V5M4 12c0 1.7 3.6 3 8 3s8-1.3 8-3"/></g><text x="60" y="34" font-size="17" class="rki-strong">Private ledgers</text>
+    <rect x="396" y="15" width="112" height="26" rx="13" class="rki-chip-cyan"/><text x="452" y="32" class="rki-label rki-label-cyan">not copied</text>
+    <g transform="translate(0 56)"><text x="16" y="22" font-size="14" class="rki-strong rki-mono">history.db</text><text x="16" y="42" class="rki-body">$DSH_HOME/rtk/history.db; dsh_* kept 90 days</text><rect x="396" y="6" width="112" height="24" rx="12" class="rki-chip"/><text x="452" y="22" class="rki-label">rtk 5 + dsh_*</text></g>
+    <g transform="translate(0 112)"><text x="16" y="22" font-size="14" class="rki-strong rki-mono">recall.db</text><text x="16" y="42" class="rki-body">Folded middle; pointers stay valid, not in Insights</text><rect x="396" y="6" width="112" height="24" rx="12" class="rki-chip-cyan"/><text x="452" y="22" class="rki-label rki-label-cyan">pointer</text></g>
+    <g transform="translate(0 168)"><text x="16" y="22" font-size="14" class="rki-strong rki-mono">pipeline.toml</text><text x="16" y="42" class="rki-body">$DSH_HOME/rtk/config/pipeline.toml</text><rect x="396" y="6" width="112" height="24" rx="12" class="rki-chip"/><text x="452" y="22" class="rki-label">generated</text></g>
+    <g transform="translate(0 224)"><text x="16" y="22" font-size="14" class="rki-strong rki-mono">hook.db</text><text x="16" y="42" class="rki-body">rtk hook only; not merged into Insights</text><rect x="396" y="6" width="112" height="24" rx="12" class="rki-chip"/><text x="452" y="22" class="rki-label">separate</text></g>
+  </g>
+  <g transform="translate(56 438)">
+    <rect width="524" height="116" rx="8" class="rki-reset"/><text x="16" y="27" font-size="14" class="rki-strong">Reset</text>
+    <rect x="396" y="10" width="112" height="24" rx="12" class="rki-chip-cyan"/><text x="452" y="26" class="rki-label rki-label-cyan">confirm twice</text>
+    <text class="rki-body"><tspan x="16" y="48">Clears rtk's five tables + dsh_* in history.db;</tspan> <tspan x="16" y="66">old rtk_stats migrates once.</tspan> <tspan x="16" y="84">Global rtk gain stays; recall.db stays.</tspan> <tspan x="16" y="102">If SQLite cannot open, only stats are lost; compression keeps working.</tspan></text>
+  </g>
+  <g transform="translate(600 438)">
+    <rect width="524" height="116" rx="8" class="rki-privacy"/><text x="16" y="27" font-size="14" class="rki-strong">Minimised</text><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10zM9 12l2 2 4-4" transform="translate(486 11) scale(.9)" class="rki-icon"/>
+    <text class="rki-body"><tspan x="16" y="48">Projects families only; no full commands, args or output.</tspan> <tspan x="16" y="66">rtk's own table has original_cmd;</tspan> <tspan x="16" y="84">the plugin does not copy it.</tspan> <tspan x="16" y="102">The plugin makes no network requests.</tspan></text>
+  </g>
+  <g transform="translate(56 568)">
+    <rect width="1068" height="86" rx="8" class="rki-panel"/><path d="M356.5 14V72 M712.5 14V72" class="rki-divider"/>
+    <g transform="translate(16 0)"><text y="26" font-size="13" class="rki-strong rki-mono">read-only</text><text class="rki-body"><tspan x="0" y="50">prefix savings unavailable</tspan> <tspan x="0" y="68">rewrite counts and pipe stats still work</tspan></text></g>
+    <g transform="translate(372 0)"><text y="26" font-size="13" class="rki-strong rki-mono">workspace-write</text><text class="rki-body"><tspan x="0" y="50">$DSH_HOME/rtk/ becomes a</tspan> <tspan x="0" y="68">session writable root</tspan></text></g>
+    <g transform="translate(728 0)"><text y="26" font-size="13" class="rki-strong rki-mono">danger-full-access</text><text y="50" class="rki-body">No extra restrictions</text></g>
+  </g>
+  <text x="590" y="683" text-anchor="middle" font-size="12.5" class="rki-muted">Windows hook state redirection is best-effort; that path is not verified on real Windows.</text>
+</svg>

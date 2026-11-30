@@ -11,7 +11,7 @@
 import { createUserMessage } from "@deepseek-ai/dsh-llm";
 import type { UserMessage } from "@deepseek-ai/dsh-llm";
 
-import { hasMethods } from "@jayyuen66/dsh-plugin-shared/lib/record";
+import { hasMethods } from "@jayyuen66/dsh-plugin-shared/tool";
 
 /** 把一段文本折成 token 数。纯函数性质：同文本同结果，不抛错。 */
 export type TokenPricer = (text: string) => number;

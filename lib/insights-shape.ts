@@ -193,9 +193,10 @@ export type SuggestionParams = z.infer<typeof SuggestionParamsSchema>;
 /**
  * 各形态的可用性。
  *
- * `prefix` 有五种状态而不是布尔：`missing`（没有 dsh 账本 = 这个 host 从没跑过 prefix）、
+ * `prefix` 有六种状态而不是布尔：`missing`（没有 dsh 账本 = 这个 host 从没跑过 prefix）、
  * `unreadable`（文件在但打不开）、`schema`（能开但表/列不对，通常是 rtk 大版本变了）、
- * `readonly`（沙箱只读，拿不到 prefix 节省）、`ok`。合成一个布尔就把「怎么修」丢掉了。
+ * `readonly`（沙箱只读，拿不到 prefix 节省）、`ptc`（agent 使用 PTC 根，只暴露
+ * `run_code`，没有可遮蔽的 bash）、`ok`。合成一个布尔就把「怎么修」丢掉了。
  */
 /**
  * 不可用的原因码。
@@ -208,12 +209,13 @@ export const AvailabilityReasonSchema = z.enum([
   "prefixMissing",
   "prefixUnreadable",
   "prefixSchema",
+  "prefixPtc",
   "pipeUnavailable",
 ]);
 export type AvailabilityReason = z.infer<typeof AvailabilityReasonSchema>;
 
 const AvailabilitySchema = z.object({
-  prefix: z.enum(["ok", "missing", "unreadable", "schema", "readonly"]),
+  prefix: z.enum(["ok", "missing", "unreadable", "schema", "readonly", "ptc"]),
   pipe: z.enum(["ok", "unavailable"]),
   /** 空表 = 两个形态都可用（界面据此不显示提示行）。 */
   reasons: z.array(AvailabilityReasonSchema),
@@ -258,6 +260,8 @@ export type LegacySnapshot = z.infer<typeof LegacySnapshotSchema>;
  *   保留天数与条数上限整库淘汰）。它是**取回通道**：被折叠的中段存在那里，输出尾巴留
  *   `[+N hidden: rtk recall <hash>]`。显示它只为一件事——让人知道有个库在悄悄长大、去哪个
  *   目录找它。字节数取文件大小，不是 `SUM(byte_size)`（后者是压缩前长度）。
+ * - `recallEvents` / `recallTokens`：rtk 1.3.0 的 `recall_events` 窗口内汇总（每次
+ *   `rtk recall` 一条，token 由 rtk 按取回字节估算）。它是取回成本，不参与节省率。
  */
 export const RtkSelfSchema = z.object({
   parseFailures: z.int().nonnegative(),
@@ -265,6 +269,8 @@ export const RtkSelfSchema = z.object({
   oversized: z.int().nonnegative(),
   recallEntries: z.int().nonnegative(),
   recallBytes: z.int().nonnegative(),
+  recallEvents: z.int().nonnegative(),
+  recallTokens: z.int().nonnegative(),
 });
 export type RtkSelf = z.infer<typeof RtkSelfSchema>;
 

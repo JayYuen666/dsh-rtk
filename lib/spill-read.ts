@@ -11,7 +11,7 @@
  * `isRecord` 用 shared 的（非 null 对象且非数组），不自带一份：本包原本两处各抄过一遍，
  * 抄的那版还把数组算成记录。
  */
-import { isRecord } from "@jayyuen66/dsh-plugin-shared/lib/record";
+import { isRecord } from "@jayyuen66/dsh-plugin-shared/tool";
 
 /** 单条回执最多读回 10MiB：超过说明这段输出不该整个进上下文。 */
 const MAX_SPILL_READ = 10 * 1024 * 1024;

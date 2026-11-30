@@ -63,6 +63,7 @@ describe("commandFamilyOf", () => {
 
   it("只按斜杠取文件名对 Windows 路径不够：反斜杠也要切", () => {
     assert.equal(commandFamilyOf(String.raw`C:\tools\rg.exe pattern`), "rg");
+    assert.equal(commandFamilyOf(String.raw`"C:\Program Files\Git\bin\rg.exe" pattern`), "rg");
     assert.equal(commandFamilyOf("/usr/local/bin/rg pattern"), "rg");
   });
 
@@ -101,6 +102,16 @@ describe("commandFamilyOf", () => {
 
   it("不认识的取值 flag 按一个词跳：宁可多切也不吞掉子命令", () => {
     assert.equal(commandFamilyOf("cargo --future-flag test"), CARGO_TEST);
+  });
+
+  it("基础设施工具的第二个词是子命令", () => {
+    assert.equal(commandFamilyOf("terraform plan -out tf.plan"), "terraform plan");
+    assert.equal(commandFamilyOf("tofu plan"), "tofu plan");
+    // rtk 1.3.0 只过滤 `nix search`；`nix build` 不会被改写，但家族名仍应保留动作。
+    assert.equal(commandFamilyOf("nix search nixpkgs jq"), "nix search");
+    assert.equal(commandFamilyOf("nix build .#pkg"), "nix build");
+    // `ansible-playbook` 的第二个词是文件路径，只取首词——别把 playbook 文件名带进账本。
+    assert.equal(commandFamilyOf("ansible-playbook site.yml"), "ansible-playbook");
   });
 
   it("复合命令只看首段", () => {
@@ -185,6 +196,29 @@ describe("rtkFrontOf", () => {
     assert.equal(hasRtkFront("rtk "), false);
   });
 
+  it("路径、Windows 盘符、大小写与可执行扩展名都按同一颗 rtk 认", () => {
+    for (const command of [
+      "/opt/homebrew/bin/rtk recall abc",
+      String.raw`C:\tools\rtk.exe recall abc`,
+      "./rtk recall abc",
+      "RTK.EXE recall abc",
+      "rtk.cmd recall abc",
+    ]) {
+      assert.deepEqual(rtkFrontOf(command), { prefix: "", rest: "recall abc" });
+      assert.equal(hasRtkFront(command), true);
+    }
+    assert.equal(rtkFrontOf(String.raw`C:\tools\rtk.exe`), undefined);
+  });
+
+  it("引号里的带空格 Windows 路径也作为一颗词识别", () => {
+    const command = String.raw`env FOO=1 "C:\Program Files\rtk\rtk.exe" recall abc`;
+    assert.deepEqual(rtkFrontOf(command), {
+      prefix: "env FOO=1 ",
+      rest: "recall abc",
+    });
+    assert.equal(hasRtkFront(command), true);
+  });
+
   it("rtkRemainder 交出 rtk 之后那段，非前插时是 undefined", () => {
     assert.equal(rtkRemainder(RTK_GIT_LOG), GIT_LOG);
     assert.equal(rtkRemainder(ENV_RTK_GIT_LOG), GIT_LOG);
@@ -196,6 +230,7 @@ describe("rtkFrontOf", () => {
     assert.equal(isTransparentPrefix(""), true);
     assert.equal(isTransparentPrefix("env FOO=1 "), true);
     assert.equal(isTransparentPrefix("env -u FOO "), true);
+    assert.equal(isTransparentPrefix('env -u "FOO BAR" '), true);
     assert.equal(isTransparentPrefix("FOO=1 BAR=2 "), true);
     assert.equal(isTransparentPrefix("sudo "), false);
     assert.equal(isTransparentPrefix("xargs "), false);

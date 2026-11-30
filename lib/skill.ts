@@ -8,7 +8,7 @@
 //   · 全文注册成 skill `rtk`，模型按名加载（`skill({ name: "rtk" })`）。
 //
 // 与 dsh-zvec-grep / dsh-scrapling 同构，注册动作本身收在 shared：
-// `@jayyuen66/dsh-plugin-shared/lib/skill` 的 `registerSkill(ctx, spec)` 承担「取可选服务 →
+// `@jayyuen66/dsh-plugin-shared/tool` 的 `registerSkill(ctx, spec)` 承担「取可选服务 →
 // 判形状 → register → 回布尔」的全过程（含「正文为空不注册」与「撤销权交给调用方 fiber」）。
 // 本文件只剩本仓自己的两样：skill 名，与把三份文本收成 spec 的那一层。
 //
@@ -20,8 +20,7 @@
 // 名字用 kebab-case（宿主 `isSkillName` 的语法）。这里取 `rtk` 而不是 `dsh-rtk`：模型看到的是
 // 工具名与插件名的混合目录，`rtk` 与命令前缀 `rtk `、与洞察页那栏「rtk 统计」同名，最省一次
 // 心智映射。
-import { registerSkill } from "@jayyuen66/dsh-plugin-shared/lib/skill";
-import type { SkillRegistryContext } from "@jayyuen66/dsh-plugin-shared/lib/skill";
+import { registerSkill, type SkillRegistryContext } from "@jayyuen66/dsh-plugin-shared/tool";
 
 /** skill 名：kebab-case，也是模型用 skill 工具加载时的入参。 */
 export const SKILL_NAME = "rtk";

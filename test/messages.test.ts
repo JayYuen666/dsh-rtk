@@ -4,7 +4,7 @@
 // 插件自己拼路径正是 v3.4 那个硬错（拿 ref.path 拼，宿主根本没有那个字段）。
 import { describe, it } from "vitest";
 import assert from "node:assert/strict";
-import { messagesFor } from "@jayyuen66/dsh-plugin-shared/lib/locale";
+import { messagesFor } from "@jayyuen66/dsh-plugin-shared/tool";
 import { MESSAGES } from "../lib/messages.ts";
 
 // 写死的期望键集，**不从 MESSAGES 自己取键**：从被测对象推期望值，删掉一个键两边一起少，

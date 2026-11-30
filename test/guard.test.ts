@@ -224,7 +224,7 @@ describe("listing 类查折叠标记", () => {
     });
   });
 
-  // 九族折叠标记逐条打：这张表是数据，不逐条验一遍的话，少写一条正则没有任何门会红
+  // 十二族折叠标记逐条打：这张表是数据，不逐条验一遍的话，少写一条正则没有任何门会红
   // ——而它的失效形态正是「rtk 换了一种折叠写法，护栏静默放行」。输入刻意只有 3 个非空行
   // （低于塌缩判据的下限 20），所以这一格只可能由标记命中，不会被行数判据兜住。
   // 输入要够长（绕过 low-gain），但非空行数要低于塌缩判据的 20 行下限——
@@ -237,12 +237,15 @@ describe("listing 类查折叠标记", () => {
     ["... (12 filtered)", "... (12 filtered)"],
     ["... (9 more, 3 filtered)", "... (9 more, 3 filtered)"],
     ["[+150 hidden: ...]", "[+150 hidden: rtk recall 9f2c1d]"],
+    ["[full output: ...]", "[full output: /tmp/rtk/tee.log]"],
+    ["[see remaining: ...]", "[see remaining: tail -n +11 /tmp/rtk/tee.log]"],
     ["... +40 more files", "... +40 more files"],
     ["[+56 lines omitted]", "[+56 lines omitted]"],
     ["[9 more lines]", "[9 more lines]"],
+    ["[x200]", "[x200]"],
   ];
 
-  it.each(LISTING_MARKS)("九族折叠标记 %s 判拒", (_name, marker) => {
+  it.each(LISTING_MARKS)("十二族折叠标记 %s 判拒", (_name, marker) => {
     assert.deepEqual(guardCompressed(opts(SHORT_INPUT, `./a\n${marker}`, "find")), {
       ok: false,
       reason: FOLDED,

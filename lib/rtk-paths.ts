@@ -19,7 +19,7 @@ import path from "node:path";
 
 import { resolveDshHome } from "@deepseek-ai/dsh-home-paths";
 
-import { hasRtkFront } from "./command-family.ts";
+import { hasRtkFront, isTransparentPrefix, rtkFrontOf } from "./command-family.ts";
 import { splitCommand } from "./command-segments.ts";
 
 /** 本插件账本的文件名。与 rtk 的 `HISTORY_DB` 同名，因为它就是同一个程序写的同一个 schema。 */
@@ -37,13 +37,28 @@ const RECALL_DB = "recall.db";
 const LEDGER_DIR = "rtk";
 
 /**
+ * `rtk recall` 子命令名（后接空白或结束，避免把 `recallx` 当成 recall）。
+ *
+ * `rtk` 的全局选项只在子命令前生效：`-v` / `-vv` / `--verbose` / `--skip-env` 与选项终止符
+ * `--` 都可以排在 `recall` 前面（实测 `rtk -v recall` 可用）。这里按词表跳过去，不把
+ * `rtk -v recall` 误判成“不是 recall”。
+ */
+const RECALL_SUBCOMMAND = /^(?:(?:-v+|--verbose|--skip-env|--)\s+)*recall(?:\s|$)/u;
+
+/**
  * 账本位置。
  *
  * 两个文件同目录（`path.dirname(historyDb)`），所以目录不必再存一份——多一个来源就多一处与
  * 库文件不同步的可能。沙箱登记要的就是目录，调用点自己取一次即可。
  */
 export interface RtkPaths {
-  /** `history.db`；插件的 `dsh_*` 表也在这个文件里。 */
+  /**
+   * `history.db`；插件的 `dsh_*` 表也在这个文件里。
+   *
+   * dsh 宿主必须给出非空值（`resolveLedgerPaths()` 总是给）；空串只是测试/显式禁用哨兵，
+   * 到 `withRecallDbEnv` 那一层会连同 recall 注入一起跳过，绝不出现只注入 `RTK_RECALL_DB`
+   * 的半状态——1.3.0 的 `recall_events` 会因此落回用户全局 tracking 库。
+   */
   readonly historyDb: string;
   /**
    * `recall.db`：rtk 把被折叠的中段存在这里，输出尾巴留 `[+N hidden: rtk recall <hash>]`。
@@ -128,6 +143,57 @@ export function withRtkLedgerEnv(command: string, paths: RtkPaths): string {
       // `sudo` / `uv run` / `timeout` 这些不注入——它们改变的执行语义不该被这里一并接受。
       const isRtk = hasRtkFront(segment.text);
       return isRtk ? `${segment.sep}${prefix} ${segment.text}` : `${segment.sep}${segment.text}`;
+    })
+    .join("");
+}
+
+/**
+ * 这一段是不是真正落到 `rtk recall` 的调用。
+ *
+ * `rtkFrontOf` 只剥透明前缀（环境变量赋值、`env` / `command` / `time` / `nohup`），
+ * 与 `withRtkLedgerEnv` 的 `hasRtkFront` 同一口径；`sudo rtk recall` 这种会改变执行
+ * 语义的 wrapper 不认，宁可让用户自己带 `RTK_RECALL_DB`。`rtk` 本身按可执行文件识别，
+ * 因此绝对路径、Windows `.exe` 与 `rtk -v recall` 这类全局选项前缀也能落到这里。
+ * @param segment - 一段命令原文
+ * @returns 是 `rtk recall` 就 `true`
+ */
+function isRtkRecallSegment(segment: string): boolean {
+  const front = rtkFrontOf(segment);
+  if (front === undefined || !isTransparentPrefix(front.prefix)) {
+    return false;
+  }
+  return RECALL_SUBCOMMAND.test(front.rest);
+}
+
+/**
+ * 给 pass-through 的 `rtk recall` 段注入取回库与 tracking 库路径。
+ *
+ * 为什么单独一条而不是复用 `withRtkLedgerEnv`：`rtk recall` 需要 `RTK_RECALL_DB` 取回
+ * 被折叠的中段，1.3.0 起还会把每次取回作为 `recall_events` 记进 `RTK_DB_PATH` 指向的
+ * tracking 库；但这两个变量只应作用于**这一段**，不能把同一条复合命令里的 `rtk gain` 等
+ * 其它段引到 dsh 账本。其它段逐字不动。
+ *
+ * 与 `withRtkLedgerEnv` 一样，拆不开的命令整条原样返回；**两个库路径必须成对**：
+ * 1.3.0 的 `recall_events` 要写进 `RTK_DB_PATH` 指向的 tracking 库，只给 `RTK_RECALL_DB`
+ * 会让取回记录落回用户的全局库，和不注入 tracking 路径不是同一个语义。dsh 宿主由
+ * `resolveLedgerPaths()` 保证 `historyDb` 非空；空串只保留给测试/显式禁用，此时整段原样返回。
+ * @param command - 要被原样执行的命令
+ * @param paths - 两个库路径
+ * @returns 注入后的命令
+ */
+export function withRecallDbEnv(command: string, paths: RtkPaths): string {
+  if (paths.historyDb === "" || paths.recallDb === "") {
+    return command;
+  }
+  const segments = splitCommand(command);
+  if (segments === undefined) {
+    return command;
+  }
+  const prefix = `RTK_DB_PATH=${shellQuote(paths.historyDb)} RTK_RECALL_DB=${shellQuote(paths.recallDb)}`;
+  return segments
+    .map((segment) => {
+      const isRecall = isRtkRecallSegment(segment.text);
+      return isRecall ? `${segment.sep}${prefix} ${segment.text}` : `${segment.sep}${segment.text}`;
     })
     .join("");
 }

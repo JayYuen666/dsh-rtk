@@ -112,7 +112,11 @@ describe("发布形态", () => {
   });
 
   it("包根的每一份 .md 都在发布名单里（npm 只自动带 README 与 LICENSE）", () => {
-    const docs = readdirSync(pkgDir).filter((name) => name.endsWith(".md"));
+    // SECURITY.md 是仓库治理文件（GitHub 从仓库根读取），刻意不随包发布——npm 也不自动
+    // 附带它，进 tarball 只会多一份冗余；哪天要随包发，写进 files 即可回到这条判据。
+    const docs = readdirSync(pkgDir).filter(
+      (name) => name.endsWith(".md") && name !== "SECURITY.md",
+    );
     assert.ok(
       docs.length >= 3,
       `包根至少该有中英 README 与 CHANGELOG 三份 .md，实际 ${docs.length}`,
@@ -153,7 +157,7 @@ describe("宿主依赖的版本形状（升级防线）", () => {
     const dshDev = Object.entries(manifest.devDependencies ?? {}).filter(([name]) =>
       name.startsWith("@deepseek-ai/dsh"),
     );
-    // 九枚 `@deepseek-ai/dsh*`（cordis 与 schemastery 不以 dsh 开头，落不进这个过滤）。
+    // 每一枚 `@deepseek-ai/dsh*`（cordis 与 schemastery 不以 dsh 开头，落不进这个过滤）。
     // 写成「至少九枚」而不是「等于九枚」：新增一枚宿主 devDependency 是正常演进，
     // 而少一枚意味着某个 `import type` 失去了版本约束。
     assert.ok(dshDev.length >= 9, `至少要钉住九枚 dsh-* 开发依赖，实际 ${dshDev.length}`);

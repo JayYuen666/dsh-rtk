@@ -1,0 +1,62 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" id="dsh-diagram" width="1180" height="720" viewBox="0 0 1180 720" xml:lang="zh-CN" role="img" aria-labelledby="dsh-title" aria-describedby="dsh-desc">
+  <title id="dsh-title">DSH 插件 · 输出压缩 — 一条会收缩输出的管道</title>
+  <desc id="dsh-desc">按 agent 遮蔽 bash 加 rtk 前缀；执行结果压缩返回，且留有取回通道。</desc>
+  <defs>
+    <linearGradient id="dsh-bg" x2="100%" y2="100%"><stop offset="0" stop-color="#0d0e19"/><stop offset="1" stop-color="#090a12"/></linearGradient>
+    <linearGradient id="dsh-accent"><stop offset="0" stop-color="#8a91ff"/><stop offset="1" stop-color="#38cfcf"/></linearGradient>
+    <linearGradient id="dsh-top"><stop offset="0" stop-color="#8a91ff" stop-opacity=".55"/><stop offset=".5" stop-color="#38cfcf" stop-opacity=".55"/><stop offset="1" stop-color="#8a91ff" stop-opacity=".55"/></linearGradient>
+    <linearGradient id="dsh-chip"><stop offset="0" stop-color="#8a91ff" stop-opacity=".16"/><stop offset="1" stop-color="#38cfcf" stop-opacity=".10"/></linearGradient>
+    <linearGradient id="dsh-tile" x2="100%" y2="100%"><stop offset="0" stop-color="#8a91ff" stop-opacity=".20"/><stop offset="1" stop-color="#5157c9" stop-opacity=".24"/></linearGradient>
+    <linearGradient id="dsh-bar" x2="0%" y2="100%"><stop offset="0" stop-color="#8a91ff"/><stop offset="1" stop-color="#5157c9"/></linearGradient>
+    <linearGradient id="dsh-spine" x2="0%" y2="100%" xlink:href="#dsh-accent"/>
+    <radialGradient id="dsh-glow-top" gradientUnits="userSpaceOnUse" cx="1014.8" cy="0" r="330"><stop offset="0" stop-color="#8a91ff" stop-opacity=".22"/><stop offset="1" stop-color="#8a91ff" stop-opacity="0"/></radialGradient>
+    <radialGradient id="dsh-glow-bottom" gradientUnits="userSpaceOnUse" cx="0" cy="720" r="300"><stop offset="0" stop-color="#38cfcf" stop-opacity=".14"/><stop offset="1" stop-color="#38cfcf" stop-opacity="0"/></radialGradient>
+    <pattern id="dsh-grid" width="34" height="34" patternUnits="userSpaceOnUse"><path d="M34 .5H.5V34" fill="none" stroke="#fff" stroke-opacity=".05" stroke-width="1"/></pattern>
+    <marker id="dsh-arrow" viewBox="0 0 10 10" markerWidth="10" markerHeight="10" markerUnits="userSpaceOnUse" refX="10" refY="5" orient="auto"><path d="M0 0 10 5 0 10Z" fill="#8a91ff" fill-opacity=".85"/></marker>
+    <rect id="dsh-step-tile" x="14" y="14" width="30" height="30" rx="9" fill="url(#dsh-tile)" stroke="#8a91ff" stroke-opacity=".28"/>
+    <g id="dsh-detail-frame"><rect width="344" height="120" rx="18" fill="#fff" fill-opacity=".045" stroke="#fff" stroke-opacity=".10"/><rect x="16" y="14" width="32" height="32" rx="10" fill="url(#dsh-tile)" stroke="#8a91ff" stroke-opacity=".28"/></g>
+    <symbol id="dsh-i-wand" viewBox="0 0 24 24"><path d="m15 4 5 5L7 22l-5-5z M14 7l3 3 M9 2h2 M19 12h2 M2 9h2"/></symbol>
+    <symbol id="dsh-i-play" viewBox="0 0 24 24"><path d="m6 3 14 9-14 9z"/></symbol>
+    <symbol id="dsh-i-filter" viewBox="0 0 24 24"><path d="M22 3H2l8 9.46V19l4 2v-8.54z"/></symbol>
+    <symbol id="dsh-i-package" viewBox="0 0 24 24"><path d="m7.5 4.27 9 5.15 M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z M3.3 7 12 12l8.7-5 M12 22V12"/></symbol>
+    <symbol id="dsh-i-terminal" viewBox="0 0 24 24"><path d="m4 17 6-6-6-6 M12 19h8"/></symbol>
+    <symbol id="dsh-i-check" viewBox="0 0 24 24"><path d="M20 6 9 17l-5-5"/></symbol>
+    <symbol id="dsh-i-gauge" viewBox="0 0 24 24"><path d="m12 14 4-4 M3.34 19a10 10 0 1 1 17.32 0"/></symbol>
+    <symbol id="dsh-i-book" viewBox="0 0 24 24"><path d="M12 7v14 M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/></symbol>
+    <symbol id="dsh-i-database" viewBox="0 0 24 24"><ellipse cx="12" cy="5" rx="9" ry="3"/><path d="M3 5v14a9 3 0 0 0 18 0V5 M3 12a9 3 0 0 0 18 0"/></symbol>
+  </defs>
+  <style>
+    #dsh-diagram { font-family: Inter, system-ui, -apple-system, 'Segoe UI', 'PingFang SC', 'Microsoft YaHei', 'Noto Sans CJK SC', sans-serif; }
+    #dsh-diagram .heading { fill: #f2f5fb; font-weight: 700; } #dsh-diagram .copy { fill: #d6deec; fill-opacity: .82; } #dsh-diagram .muted { fill: #94a0b6; fill-opacity: .85; }
+    #dsh-diagram .panel { fill: #fff; fill-opacity: .045; stroke: #fff; stroke-opacity: .10; } #dsh-diagram .emph { stroke: #8a91ff; stroke-opacity: .45; stroke-width: 1.1; }
+    #dsh-diagram .icon { fill: none; stroke: #8a91ff; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+    #dsh-diagram .step, #dsh-diagram .detail { font-size: 13px; } #dsh-diagram .step .heading, #dsh-diagram .detail .heading { font-size: 15px; }
+    #dsh-diagram .tag { fill: url(#dsh-chip); stroke-opacity: .35; } #dsh-diagram .tag-label { font-size: 11.5px; font-weight: 600; text-anchor: middle; }
+  </style>
+  <g aria-hidden="true"><rect width="1180" height="720" fill="url(#dsh-bg)"/><rect width="1180" height="720" fill="url(#dsh-glow-top)"/><rect width="1180" height="720" fill="url(#dsh-glow-bottom)"/><rect width="1180" height="720" fill="url(#dsh-grid)"/><rect width="1180" height="3" fill="url(#dsh-top)" opacity=".9"/></g>
+  <g transform="translate(56 0)"><text y="46" font-size="13" font-weight="700" fill="url(#dsh-accent)">DSH 插件 · 输出压缩</text><text y="87" font-size="32" class="heading">一条会收缩输出的管道</text><text y="120" font-size="15" class="muted">按 agent 遮蔽 bash 加 rtk 前缀；执行结果压缩返回，且留有取回通道。</text></g>
+  <g transform="translate(916 45)"><rect width="140" height="30" rx="15" fill="url(#dsh-chip)" stroke="#8a91ff" stroke-opacity=".4"/><circle cx="16" cy="15" r="3.5" fill="#8a91ff"/><text x="28" y="19.5" font-size="13" font-weight="600" fill="#8a91ff">prefix + pipe</text></g>
+  <g transform="translate(1072 34)"><rect width="52" height="52" rx="16" fill="url(#dsh-tile)" stroke="#8a91ff" stroke-opacity=".28"/><use class="icon" xlink:href="#dsh-i-filter" x="14" y="14" width="24" height="24"/></g>
+  <g class="step" transform="translate(56 154)"><rect width="274" height="96" rx="14" class="panel emph"/><use xlink:href="#dsh-step-tile"/><use class="icon" xlink:href="#dsh-i-wand" x="21" y="21" width="16" height="16"/><text x="56" y="35" class="heading">改写</text><text x="16" y="74" class="muted">rtk rewrite &lt;cmd&gt;，P1–P4 校验</text></g>
+  <g class="step" transform="translate(360 154)"><rect width="254" height="96" rx="14" class="panel"/><use xlink:href="#dsh-step-tile"/><use class="icon" xlink:href="#dsh-i-play" x="21" y="21" width="16" height="16"/><text x="56" y="35" class="heading">执行</text><text x="16" y="74" class="muted">原 bash 原样跑，不经插件</text></g>
+  <g class="step" transform="translate(644 154)"><rect width="234" height="96" rx="14" class="panel"/><use xlink:href="#dsh-step-tile"/><use class="icon" xlink:href="#dsh-i-filter" x="21" y="21" width="16" height="16"/><text x="56" y="35" class="heading">过滤</text><text x="16" y="74" class="muted">26 行 pipe 表 + window/hook</text></g>
+  <g class="step" transform="translate(908 154)"><rect width="216" height="96" rx="14" class="panel"/><use xlink:href="#dsh-step-tile"/><use class="icon" xlink:href="#dsh-i-package" x="21" y="21" width="16" height="16"/><text x="56" y="35" class="heading">紧凑</text><text x="16" y="74" class="muted">rtk pipe -f &lt;filter&gt;</text></g>
+  <g fill="none" stroke="#8a91ff" stroke-opacity=".75" stroke-width="1.6"><path d="M335 202H354" marker-end="url(#dsh-arrow)"/><path d="M619 202H638" marker-end="url(#dsh-arrow)"/><path d="M883 202H902" marker-end="url(#dsh-arrow)"/></g>
+  <g transform="translate(56 266)" font-size="13"><text y="12" font-weight="700" fill="#8a91ff">输出 token</text>
+    <text y="40" class="copy">原始 stdout</text><rect x="118" y="29" width="950" height="14" rx="7" fill="#fff" fill-opacity=".10"/>
+    <text y="67" fill="#8a91ff">压缩后</text><rect x="118" y="56" width="950" height="14" rx="7" fill="#fff" fill-opacity=".045"/><rect x="118" y="56" width="342" height="14" rx="7" fill="url(#dsh-bar)" opacity=".85"/>
+    <text x="118" y="91" font-size="12.5" class="muted">原文先落盘；recall hash 随时取回</text></g>
+  <g class="detail" transform="translate(56 380)"><use xlink:href="#dsh-detail-frame"/><use class="icon" xlink:href="#dsh-i-terminal" x="23" y="21" width="18" height="18"/><text x="58" y="35" class="heading">命令改写</text>
+    <text x="16" y="61" class="copy">按 agent 遮蔽同名 bash</text><text x="16" y="80" class="copy">被 gate 的段原样还原</text><rect x="16" y="88" width="120" height="22" rx="11" class="tag" stroke="#8a91ff"/><text x="76" y="103" class="tag-label" fill="#8a91ff">退出码 0/3 接受</text></g>
+  <g class="detail" transform="translate(418 380)"><use xlink:href="#dsh-detail-frame"/><use class="icon" xlink:href="#dsh-i-filter" x="23" y="21" width="18" height="18"/><text x="58" y="35" class="heading">过滤与取回</text>
+    <text x="16" y="61" class="copy">strip · window · hook · rtk 四档</text><text x="16" y="80" class="copy">[+N hidden: rtk recall &lt;hash&gt;]</text><rect x="16" y="88" width="140" height="22" rx="11" class="tag" stroke="#38cfcf"/><text x="86" y="103" class="tag-label" fill="#38cfcf">bypass 两层都跳过</text></g>
+  <g class="detail" transform="translate(780 380)"><use xlink:href="#dsh-detail-frame"/><use class="icon" xlink:href="#dsh-i-check" x="23" y="21" width="18" height="18"/><text x="58" y="35" class="heading">就绪与设置</text>
+    <text x="16" y="61" class="copy">PATH 上 rtk ≥ 1.2.1</text><text x="16" y="80" class="copy">16 个字段，11 个在卡片上</text><rect x="16" y="88" width="120" height="22" rx="11" class="tag" stroke="#8a91ff"/><text x="76" y="103" class="tag-label" fill="#8a91ff">卡片改动即时生效</text></g>
+  <g class="detail" transform="translate(56 516)"><use xlink:href="#dsh-detail-frame"/><use class="icon" xlink:href="#dsh-i-gauge" x="23" y="21" width="18" height="18"/><text x="58" y="35" class="heading">Insights 与清零</text>
+    <text x="16" y="61" class="copy">rtkStats remote + ECharts 页</text><text x="16" y="80" class="copy">六格 KPI：次数/触发率/节省/耗时</text><rect x="16" y="88" width="120" height="22" rx="11" class="tag" stroke="#38cfcf"/><text x="76" y="103" class="tag-label" fill="#38cfcf">7/30/90 天窗口</text></g>
+  <g class="detail" transform="translate(418 516)"><use xlink:href="#dsh-detail-frame"/><use class="icon" xlink:href="#dsh-i-book" x="23" y="21" width="18" height="18"/><text x="58" y="35" class="heading">模型说明</text>
+    <text x="16" y="61" class="copy">rtk-usage 常驻段 order 1565</text><text x="16" y="80" class="copy">全文口径注册为虚拟 skill rtk</text><rect x="16" y="88" width="100" height="22" rx="11" class="tag" stroke="#8a91ff"/><text x="66" y="103" class="tag-label" fill="#8a91ff">只写三条规则</text></g>
+  <g class="detail" transform="translate(780 516)"><use xlink:href="#dsh-detail-frame"/><use class="icon" xlink:href="#dsh-i-database" x="23" y="21" width="18" height="18"/><text x="58" y="35" class="heading">私有账本</text>
+    <text x="16" y="61" class="copy">history.db · recall.db · hook.db</text><text x="16" y="80" class="copy">不存完整命令与输出</text><rect x="16" y="88" width="144" height="22" rx="11" class="tag" stroke="#38cfcf"/><text x="88" y="103" class="tag-label" fill="#38cfcf">清零不动 recall.db</text></g>
+  <g transform="translate(56 652)"><rect width="1068" height="44" rx="14" fill="#fff" fill-opacity=".03" stroke="#fff" stroke-opacity=".07"/><rect width="3" height="44" rx="1.5" fill="url(#dsh-spine)"/><text x="24" y="27" font-size="13.5" class="copy">不捆绑 rtk 本体；私有账本落 $DSH_HOME/rtk/（history.db · recall.db · hook.db，保留 90 天）。</text></g>
+</svg>

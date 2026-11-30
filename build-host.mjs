@@ -3,7 +3,7 @@
 /// <reference types="node" />
 // 构建 host.js：rolldown 把 host.ts 及其 `./lib/*` 依赖打成单文件 ESM，落在**包根**
 // （与源码同目录，故 `import.meta.dirname` 的语义与源码态完全一致）。
-// 编排（依赖段外部化、输出守卫、region 路径规范化、moduleIds 结构性判据）统一实现在
+// 编排（依赖段外部化、输出守卫、moduleIds 结构性判据）统一实现在
 // @jayyuen66/dsh-plugin-shared/lib/build-host，一处可改；本文件只声明本仓的入口、产物
 // 与生成头。为什么必须有打包这一步（Node 对 node_modules 里的 .ts 直接抛
 // ERR_UNSUPPORTED_NODE_MODULES_TYPE_STRIPPING）、为什么外部化按包名段判——见 shared
@@ -12,7 +12,10 @@
 import path from "node:path";
 import { createRequire } from "node:module";
 import { rolldown } from "rolldown";
+import transformImports from "@rolldown/plugin-transform-imports";
+import { parseAst } from "rolldown/parseAst";
 import { buildHostEntries } from "@jayyuen66/dsh-plugin-shared/lib/build-host";
+import { toolImportTransform } from "@jayyuen66/dsh-plugin-shared/lib/build-tool-imports";
 import { invokedDirectly, writeArtifact } from "@jayyuen66/dsh-plugin-shared/lib/build-artifacts";
 import { rolldownDecorators } from "@jayyuen66/dsh-plugin-shared/lib/decorator-lowering";
 
@@ -24,6 +27,11 @@ const tscEntry = path.join(
   "tsc",
 );
 
+/** 装饰器门槛用的解析器：注入本仓的 rolldown parseAst（shared 不声明 rolldown 依赖，
+ *  与 tscEntry 同一条纪律）。
+ *  @type {import("@jayyuen66/dsh-plugin-shared/lib/decorator-lowering").ParseSourceAst} */
+const parseSource = (code, id) => parseAst(code, { lang: "ts" }, id);
+
 // 测试按「脚本自己导出它用的工具」这一规则从本模块导入 singleEntryChunk。
 export { singleEntryChunk } from "@jayyuen66/dsh-plugin-shared/lib/build-artifacts";
 
@@ -34,9 +42,19 @@ export async function buildHost() {
   const artifacts = await buildHostEntries({
     root,
     rolldown,
+    // 宿主产物开 mangle，但把 Remote 方法的形参名留在原名上：Typert 在没有 strict 定义时
+    // 按 `Function.prototype.toString` 读形参名当 wire 名，名字被压就每次调用都
+    // `gateway/arguments-invalid`，而构建与其余门禁全绿。`test/build-host.test.ts` 钉住这条。
+    minify: { compress: true, mangle: { reserved: ["request", "_request"] } },
+    // `/tool` 不内联：shared helper 先收窄 type-only，再由官方 transform 拆成
+    // internal/tool/<module> 的具名外部导入；各插件不再各自打包 shared，
+    // 同一版本时 Node 只加载一次。
     // 标准装饰器在任何解析器里都不降级：不接这一步，rolldown 会把 `@Remote("summary")`
     // 原样写进 host.js（非法 JS），而构建照样报成功。
-    plugins: [rolldownDecorators({ tscEntry })],
+    plugins: [
+      rolldownDecorators({ tscEntry, parseAst: parseSource }),
+      ...toolImportTransform({ transformImports, parseAst }),
+    ],
     entries: [
       {
         source: "host.ts",

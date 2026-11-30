@@ -41,6 +41,14 @@ const TWO_WORD = new Set([
   "pest",
   "rspec",
   "rake",
+  // rtk 1.3.0 的基础设施过滤器：`terraform plan` / `tofu fmt|init|plan|validate` /
+  // `nix search` 的第二个词也是动作；`nix build`、`nix eval`、`nix flake show` 虽然不会被
+  // rtk 改写（rtk 只过滤 `nix search`），但家族名仍按第二个词保留，页面才分得清在跑什么。
+  // `ansible-playbook` 刻意不登记：它的第二个词是 playbook 路径，登记了会把文件名带进家族，
+  // 而只取首词已经足够说明「在跑什么」。
+  "terraform",
+  "tofu",
+  "nix",
 ]);
 
 /** 包管理器：`run <script>` 里第三词才是真正的动作，`pnpm run build` 与 `pnpm test` 该分开。 */
@@ -319,11 +327,54 @@ const ASSIGNMENT = /^[A-Za-z_]\w*=/u;
 /** 子命令形态：裸词、无路径分隔、无扩展名（`tests/x.py` 与 `test_foo.py` 都不是子命令）。 */
 const SUBCOMMAND = /^[A-Za-z][\w:-]*$/u;
 
-/** 可执行文件的扩展名：`rg.exe` 与 `rg` 是同一个家族。 */
+/** 可执行文件的扩展名：`rg.exe`、`rtk.cmd` 与 `rg` 是同一个家族。 */
 const EXECUTABLE_EXT = /\.(?:exe|cmd|bat|ps1)$/iu;
 
-/** 段内取词；连续空白与制表符都当分隔。 */
-const WHITESPACE = /\s+/u;
+/** 去掉包在整颗词外面的引号（`"C:\\Program Files\\rtk\\rtk.exe"`）。 */
+const OUTER_QUOTES = /^(?<quote>["'])(?<value>.*)\k<quote>$/u;
+
+/**
+ * 词法切分：空白分隔，但引号里的空白属于同一个词。
+ *
+ * `rtkFrontOf` 不能直接用 `\S+`：Windows 上 `"C:\Program Files\rtk\rtk.exe"` 会被空格切开，
+ * 于是路径一截就被当成命令、后一截被当成子命令，`rtk recall` 永远认不出来。这里只做
+ * 「空白 / 单双引号」这一层，不实现 shell 的转义语义——插件只判前端是不是 rtk，
+ * 命令最终仍由真正的 shell 解释。
+ */
+const WORD = /"[^"]*"|'[^']*'|\S+/gu;
+
+interface WordMatch {
+  readonly text: string;
+  readonly start: number;
+  readonly end: number;
+}
+
+/**
+ * 按 shell 词法切出一段命令里的词，返回原词与它在段内的位置。
+ * @param segment - 一段命令原文
+ * @returns 词表（含引号原文与起止偏移）
+ */
+function wordsOf(segment: string): readonly WordMatch[] {
+  return Array.from(segment.matchAll(WORD), (match) => ({
+    text: match[0],
+    start: match.index,
+    end: match.index + match[0].length,
+  }));
+}
+
+/**
+ * 从一颗命令词里取可执行文件名：去引号、去目录、去 Windows 扩展名。
+ *
+ * 同时认 `/` 与 `\`：前者是 POSIX/Git-Bash，后者是 Windows；`.EXE` 按不区分大小写处理。
+ * @param word - 命令词（可能带引号与目录）
+ * @returns 可执行文件名
+ */
+function executableName(word: string): string {
+  const unquoted = word.replace(OUTER_QUOTES, "$<value>");
+  return unquoted
+    .slice(Math.max(unquoted.lastIndexOf("/"), unquoted.lastIndexOf("\\")) + 1)
+    .replace(EXECUTABLE_EXT, "");
+}
 
 /**
  * 跳过包装器自己的一串选项。
@@ -378,15 +429,13 @@ function firstRealWord(tokens: readonly string[]): number {
  * @returns 家族词（可能为空表）
  */
 function familyWords(segment: string): readonly string[] {
-  const tokens = segment.trim().split(WHITESPACE).filter(Boolean);
+  const tokens = wordsOf(segment).map((word) => word.text);
   const start = firstRealWord(tokens);
   const head = tokens[start] ?? "";
-  // 可执行文件写成路径时只留文件名：`/usr/bin/rg` 与 `rg` 是同一个家族。
-  // **两个分隔符都要认**：只切 `/` 的话，Windows 上 `C:\\tools\\rg.exe` 会整条成为家族名——
+  // 可执行文件写成路径时只留文件名：`/usr/bin/rg`、`C:\\tools\\rg.exe` 与 `rg` 是同一个家族。
+  // **两个分隔符都认**：只切 `/` 的话，Windows 上 `C:\\tools\\rg.exe` 会整条成为家族名——
   // 那是把路径写进了统计（隐私）而且每个目录都成一个新家族。
-  const first = head
-    .slice(Math.max(head.lastIndexOf("/"), head.lastIndexOf("\\")) + 1)
-    .replace(EXECUTABLE_EXT, "");
+  const first = executableName(head);
   // 工具级前缀（`cargo +nightly`、`git -C /repo`）不是子命令：跳过它们再取第二词。
   const afterHead = skipToolOptions(tokens, start + 1, first);
   const words = tokens.slice(afterHead);
@@ -444,24 +493,22 @@ interface RtkFront {
  * 不用 `startsWith("rtk ")`：那样会把 `env FOO=1 rtk git log` 判成「不是 rtk 前插」，
  * 并对它做一次多余的回退。词边界按 `firstRealWord` 判，所以前面的赋值与包装器都按插件
  * 已有的口径剥掉。
+ *
+ * `rtk` 这一颗词按**可执行文件**认，不按字面量：`/opt/homebrew/bin/rtk`、
+ * `C:\\tools\\rtk.exe`、`rtk` 与 `RTK.EXE` 都算；带空格的 Windows 安装路径用引号包住
+ * 时也按一颗词处理（`wordsOf` 不按引号里的空格切）。这覆盖 macOS/Linux 的绝对路径与
+ * Windows 的盘符、反斜杠和 `.exe/.cmd/.bat/.ps1` 形态。
  * @param segment - 一段命令原文
  * @returns 前插形态；`rtk` 不在命令里、或它后面没东西时 `undefined`
  */
 export function rtkFrontOf(segment: string): RtkFront | undefined {
-  const words: string[] = [];
-  const starts: number[] = [];
-  const ends: number[] = [];
-  for (const match of segment.matchAll(/\S+/gu)) {
-    words.push(match[0]);
-    starts.push(match.index);
-    ends.push(match.index + match[0].length);
-  }
-  const start = firstRealWord(words);
-  const startOffset = starts[start] ?? 0;
-  const end = ends[start] ?? segment.length;
-  const isRtkFront = words[start] === "rtk" && end < segment.length;
-  return isRtkFront
-    ? { prefix: segment.slice(0, startOffset), rest: segment.slice(end).trimStart() }
+  const words = wordsOf(segment);
+  const start = firstRealWord(words.map((word) => word.text));
+  const word = words[start];
+  return word !== undefined &&
+    executableName(word.text).toLowerCase() === "rtk" &&
+    word.end < segment.length
+    ? { prefix: segment.slice(0, word.start), rest: segment.slice(word.end).trimStart() }
     : undefined;
 }
 
@@ -484,7 +531,7 @@ export function rtkRemainder(segment: string): string | undefined {
  * @returns 是透明前缀就 `true`
  */
 export function isTransparentPrefix(prefix: string): boolean {
-  const tokens = prefix.trim().split(WHITESPACE).filter(Boolean);
+  const tokens = wordsOf(prefix).map((word) => word.text);
   let index = 0;
   while (index < tokens.length) {
     /* v8 ignore next —— 循环条件保证在范围内；`?? ""` 只为 noUncheckedIndexedAccess 成立。 */

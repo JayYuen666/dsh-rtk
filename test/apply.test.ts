@@ -31,7 +31,7 @@ import type { HostServices } from "../host.ts";
 import { DEFAULT_ENABLED_FILTERS } from "../lib/command-filter.ts";
 import { RTK_STATS_SERVICE_KEY } from "../lib/stats-remote.ts";
 import type { LegacyStatsDomain } from "../lib/stats-store.ts";
-import type { StatsOverview } from "../lib/insights-shape.ts";
+import type { InsightsResponse, StatsOverview } from "../lib/insights-shape.ts";
 import { unbuildableDir } from "./unbuildable.ts";
 
 interface Recorded {
@@ -59,12 +59,16 @@ const FILTER_CARGO = "cargo-test";
 
 /** 开库失败那句 warn 的锚点（三处断言共用，别各写一份）。 */
 const OPEN_FAILED = "cannot open the stats tables";
+/** 延迟统计库打开后的 effect 标签（装配与读面用例共用）。 */
+const INSIGHTS_STORE_EFFECT = "rtk: insights store";
 
 const POST_EXECUTE = "tools/post-execute";
 /** hook 用例的输入行：40 个字符，40 行刚好过 `minBytes` 的默认 256。 */
 const LONG_LINE = "line of build output, padded to forty chars\n";
 /** 假 hook 的产出：行数与输入相同（不触发折叠判据）、每行更短（真省了字节）。 */
 const CLEANED = "clean\n".repeat(40);
+/** 通过形态的 cargo 摘要：pipe 回执与写路径断言共用同一份期望。 */
+const PASSED_TEST_RESULT = "test result: ok. 1 passed; 0 failed";
 
 /** `agent/created` 的事件名（C 形态的判据）。 */
 const AGENT_CREATED = "agent/created";
@@ -222,7 +226,7 @@ function makeHost(
       // 单文件跑永远漏不出来）。
       await eventually(
         () =>
-          seen.effects.includes("rtk: insights store") ||
+          seen.effects.includes(INSIGHTS_STORE_EFFECT) ||
           warnLines(seen).some((line) => line.includes(OPEN_FAILED)),
       );
       await disposeAll(seen.disposers);
@@ -869,6 +873,125 @@ describe("apply 的装配动作", () => {
     assert.equal(before.today.prefix.commands, 0);
   });
 
+  it("ptc 根只暴露 run_code 时 prefix 明确降级，pipe 与 Insights 照常", async () => {
+    withRtkOnPath();
+    const piped: string[] = [];
+    const { host, seen } = makeHost({
+      spawn: (spec: SpawnSpec) => {
+        if (spec.argv[1] === "pipe") {
+          const { stdin } = spec.stdio;
+          piped.push(typeof stdin === "object" ? (stdin.data ?? "") : "");
+          return {
+            done: Promise.resolve({ exitCode: 0, signal: null }),
+            collected: {
+              stdout: {
+                readFrom: () => ({
+                  text: PASSED_TEST_RESULT,
+                  nextOffset: 0,
+                  lossy: false,
+                }),
+              },
+            },
+            terminate: noop,
+          };
+        }
+        return {
+          done: Promise.resolve({ exitCode: 0, signal: null }),
+          collected: {
+            stdout: { readFrom: () => ({ text: "rtk 1.2.1", nextOffset: 9, lossy: false }) },
+          },
+          terminate: noop,
+        };
+      },
+    });
+    const runCode = { execute: noop, output: { render: () => [] } };
+    const registrations: unknown[] = [];
+    const agent = {
+      id: "ptc-agent",
+      ctx: {
+        tools: {
+          register: (tool: unknown): (() => void) => {
+            registrations.push(tool);
+            return noop;
+          },
+        },
+      },
+    };
+    let listener:
+      | ((exec: unknown, result: unknown, next: () => Promise<unknown>) => Promise<unknown>)
+      | undefined;
+    const wrapped = {
+      ...host,
+      tools: { get: (name: string): unknown => (name === "run_code" ? runCode : undefined) },
+      get: (name: string): unknown =>
+        name === "agents" ? { list: () => [agent] } : host.get(name),
+      on: (name: string, handler: never): void => {
+        if (name === POST_EXECUTE) {
+          listener = handler as typeof listener;
+        }
+      },
+    };
+    applyTo(
+      wrapped as unknown as HostServices,
+      configSchema({
+        enabled: true,
+        enabledForms: ["prefix", "pipe"],
+        enabledFilters: [FILTER_CARGO],
+      }),
+    );
+    assert.equal(registrations.length, 0, "PTC 根没有 bash，不能注册 prefix 遮蔽体");
+    assert.ok(
+      warnLines(seen).some(
+        (line) => line.includes("PTC root") && line.includes("pipe remains available"),
+      ),
+      `默认警告必须点明 PTC 降级与 pipe 仍可用，实际：${warnLines(seen).join("\n")}`,
+    );
+
+    await eventually(() => seen.effects.includes(INSIGHTS_STORE_EFFECT));
+    const service = seen.registered.get(RTK_STATS_SERVICE_KEY) as {
+      readonly overview: () => Promise<StatsOverview>;
+      readonly insights: (request: {
+        readonly form: "pipe";
+        readonly rangeDays: 7;
+        readonly granularity: "day";
+      }) => Promise<InsightsResponse>;
+    };
+    const overview = await service.overview();
+    assert.equal(overview.availability.prefix, "ptc");
+    assert.equal(overview.availability.pipe, "ok");
+    assert.deepEqual(overview.availability.reasons, ["prefixPtc"]);
+    const page = await service.insights({ form: "pipe", rangeDays: 7, granularity: "day" });
+    assert.equal(page.availability.prefix, "ptc");
+    assert.equal(page.availability.pipe, "ok");
+    assert.deepEqual(page.availability.reasons, ["prefixPtc"]);
+
+    assert.ok(listener !== undefined, "PTC 根下 pipe 监听器仍必须注册");
+    const body = `running 1 test\ntest result: ok. 1 passed; 0 failed\n${"log line\n".repeat(40)}[exit code: 0]`;
+    const decision = await listener(
+      {
+        callId: "ptc-pipe-call",
+        name: "bash",
+        arguments: { command: "cargo test" },
+        agent,
+        signal: new AbortController().signal,
+      },
+      {
+        isError: false,
+        content: [],
+        value: {
+          kind: "foreground",
+          exitCode: 0,
+          stdout: { text: body, truncated: false },
+          stderr: { text: "" },
+        },
+      },
+      () => Promise.resolve({ kind: "accept" }),
+    );
+    assert.equal(piped.length, 1, "PTC 根下 pipe 仍应真正调用 rtk pipe");
+    const accepted = decision as { readonly kind?: string };
+    assert.equal(accepted.kind, "accept");
+  });
+
   it("pipe 页在库打开后会去读现配的 enabledFilters（不是装配时的快照）", async () => {
     // 这条专门压 apply 里那个 `enabledFilters: () => [...withDefault(...)]` 闭包：
     // 它是「用户改了 filter 名单，页面建议跟着变」的唯一通路。写成装配期算好的数组
@@ -877,7 +1000,7 @@ describe("apply 的装配动作", () => {
     applyTo(host, configSchema({ enabledFilters: [FILTER_CARGO] }));
     // 等库真的开出来：`insights.load()` 是 fire-and-forget，`store()` 在它落地前恒为 undefined，
     // 而 undefined 会让 availability.pipe 报 unavailable——固定等一小段就是在赌它跑得完。
-    await eventually(() => seen.effects.includes("rtk: insights store"));
+    await eventually(() => seen.effects.includes(INSIGHTS_STORE_EFFECT));
     const service = seen.registered.get(RTK_STATS_SERVICE_KEY) as {
       readonly insights: (request: { form: "pipe"; rangeDays: 7; granularity: "day" }) => Promise<{
         readonly availability: { readonly pipe: string };
@@ -1171,7 +1294,7 @@ describe("b 形态的走线（经 apply 装配之后才拿得到的那一份依�
             collected: {
               stdout: {
                 readFrom: () => ({
-                  text: "test result: ok. 1 passed; 0 failed",
+                  text: PASSED_TEST_RESULT,
                   nextOffset: 0,
                   lossy: false,
                 }),
@@ -1240,7 +1363,7 @@ describe("b 形态的走线（经 apply 装配之后才拿得到的那一份依�
       readonly value?: { readonly stdout?: { readonly text?: string } };
     };
     assert.equal(accepted.kind, "accept");
-    assert.equal(accepted.value?.stdout?.text, "test result: ok. 1 passed; 0 failed");
+    assert.equal(accepted.value?.stdout?.text, PASSED_TEST_RESULT);
     rmSync(dir, { recursive: true, force: true });
   });
 

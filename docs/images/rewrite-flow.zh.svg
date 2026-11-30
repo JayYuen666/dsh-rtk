@@ -1,0 +1,184 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1180" height="720" viewBox="0 0 1180 720" role="img" aria-labelledby="title desc">
+  <title id="title">DSH 插件 · 管线 — 六个阶段，处处 fail-open</title>
+  <desc id="desc">任何拿不准都退回原始输出 —— 压缩从不无声地捏造或丢失。</desc>
+
+  <defs>
+    <!-- 图标 -->
+    <symbol id="ic-terminal" viewBox="0 0 24 24"><path d="m4 17 6-6-6-6"/><path d="M12 19h8"/></symbol>
+    <symbol id="ic-wand" viewBox="0 0 24 24"><path d="m15 4 5 5L7 22l-5-5z"/><path d="m14 7 3 3"/><path d="M9 2h2"/><path d="M19 12h2"/><path d="M2 9h2"/></symbol>
+    <symbol id="ic-play" viewBox="0 0 24 24"><path d="m6 3 14 9-14 9z"/></symbol>
+    <symbol id="ic-filter" viewBox="0 0 24 24"><path d="M22 3H2l8 9.46V19l4 2v-8.54z"/></symbol>
+    <symbol id="ic-package" viewBox="0 0 24 24"><path d="m7.5 4.27 9 5.15"/><path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="M3.3 7 12 12l8.7-5"/><path d="M12 22V12"/></symbol>
+    <symbol id="ic-gauge" viewBox="0 0 24 24"><path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/></symbol>
+
+    <!-- 渐变 -->
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#0d0e19"/>
+      <stop offset="1" stop-color="#090a12"/>
+    </linearGradient>
+    <linearGradient id="gn-29" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#8a91ff"/>
+      <stop offset="1" stop-color="#5157c9"/>
+    </linearGradient>
+    <linearGradient id="gc-30" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#8a91ff" stop-opacity=".16"/>
+      <stop offset="1" stop-color="#38cfcf" stop-opacity=".10"/>
+    </linearGradient>
+    <linearGradient id="gi-34" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#8a91ff" stop-opacity=".20"/>
+      <stop offset="1" stop-color="#5157c9" stop-opacity=".24"/>
+    </linearGradient>
+    <linearGradient id="gb-33" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#8a91ff" stop-opacity=".55"/>
+      <stop offset="0.5" stop-color="#38cfcf" stop-opacity=".55"/>
+      <stop offset="1" stop-color="#8a91ff" stop-opacity=".55"/>
+    </linearGradient>
+    <linearGradient id="gh-35" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#8a91ff"/>
+      <stop offset="1" stop-color="#38cfcf"/>
+    </linearGradient>
+    <radialGradient id="gl-31" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#8a91ff" stop-opacity=".22"/>
+      <stop offset="1" stop-color="#8a91ff" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="gl2-32" cx="0.5" cy="0.5" r="0.5">
+      <stop offset="0" stop-color="#38cfcf" stop-opacity=".14"/>
+      <stop offset="1" stop-color="#38cfcf" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- 背景网格 -->
+    <pattern id="grid" width="34" height="34" patternUnits="userSpaceOnUse">
+      <path d="M34 0H0V34" fill="none" stroke="#ffffff" stroke-opacity=".05" stroke-width="1"/>
+    </pattern>
+
+    <!-- 底部说明条裁剪（让左侧强调条跟随圆角） -->
+    <clipPath id="footer-clip"><rect x="56" y="620" width="1068" height="52" rx="14"/></clipPath>
+
+    <!-- 箭头：按用户空间尺寸，不随线宽缩放 -->
+    <marker id="arrowhead" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="8" refX="7.5" refY="4" orient="auto">
+      <path d="M0,0 L8,4 L0,8 z" fill="#8a91ff" fill-opacity=".85"/>
+    </marker>
+    <marker id="arrowhead-dim" markerUnits="userSpaceOnUse" markerWidth="9" markerHeight="8" refX="7.5" refY="4" orient="auto">
+      <path d="M0,0 L8,4 L0,8 z" fill="#94a0b6" fill-opacity=".8"/>
+    </marker>
+  </defs>
+
+  <style>
+    text { font-family: Inter,ui-sans-serif,-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif; }
+    .t1 { fill: #f2f5fb; font-weight: 700; }
+    .t2 { fill: #d6deec; fill-opacity: .82; }
+    .t3 { fill: #94a0b6; fill-opacity: .85; }
+    .t4 { fill: #78849b; fill-opacity: .75; }
+    .panel { fill: #ffffff; fill-opacity: .045; stroke: #ffffff; stroke-opacity: .10; stroke-width: 1; }
+    .panel-soft { fill: #ffffff; fill-opacity: .03; stroke: #ffffff; stroke-opacity: .07; stroke-width: 1; }
+    .ic { fill: none; stroke: #8a91ff; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
+    .flow { fill: none; stroke: #8a91ff; stroke-opacity: .75; stroke-width: 1.6; }
+    .fall { fill: none; stroke: #94a0b6; stroke-opacity: .55; stroke-width: 1.3; stroke-dasharray: 4 4; }
+  </style>
+
+  <!-- 背景 -->
+  <rect width="1180" height="720" fill="url(#bg)"/>
+  <circle cx="1014.8" cy="0" r="330" fill="url(#gl-31)"/>
+  <circle cx="0" cy="720" r="300" fill="url(#gl2-32)"/>
+  <rect width="1180" height="720" fill="url(#grid)"/>
+  <rect x="0" y="0" width="1180" height="3" fill="url(#gb-33)" opacity=".9"/>
+
+  <!-- 页眉 -->
+  <text x="56" y="48" font-size="12.5" font-weight="700" letter-spacing="2.4" fill="url(#gh-35)">DSH 插件 · 管线</text>
+  <text x="56" y="86" font-size="31" class="t1" letter-spacing="-0.4">六个阶段，处处 fail-open</text>
+  <text x="56" y="120" font-size="15" class="t3">任何拿不准都退回原始输出 —— 压缩从不无声地捏造或丢失。</text>
+
+  <rect x="943" y="45" width="113" height="30" rx="15" fill="url(#gc-30)" stroke="#8a91ff" stroke-opacity=".4"/>
+  <circle cx="959" cy="60" r="3.5" fill="#8a91ff"/>
+  <text x="970" y="64.5" font-size="12.5" font-weight="600" fill="#8a91ff">11 处回退</text>
+
+  <rect x="1072" y="34" width="52" height="52" rx="16" fill="url(#gi-34)" stroke="#8a91ff" stroke-opacity=".28"/>
+  <use href="#ic-terminal" xlink:href="#ic-terminal" x="1086" y="48" width="24" height="24" class="ic"/>
+
+  <!-- ============ 第一行 ============ -->
+  <!-- 1 -->
+  <rect x="56" y="150" width="340" height="112" rx="18" class="panel"/>
+  <circle cx="92" cy="185" r="14" fill="url(#gn-29)" opacity=".92"/>
+  <text x="92" y="190" text-anchor="middle" font-size="13.5" font-weight="700" fill="#0b0d12">1</text>
+  <rect x="116" y="166" width="38" height="38" rx="11" fill="url(#gi-34)" stroke="#8a91ff" stroke-opacity=".28"/>
+  <use href="#ic-terminal" xlink:href="#ic-terminal" x="124.5" y="174.5" width="21" height="21" class="ic"/>
+  <text x="168" y="190" font-size="16.5" class="t1">以 bash 进入</text>
+  <text x="78" y="220" font-size="13.2" class="t2">审批看到的仍是原始命令</text>
+  <text x="78" y="247" font-size="11.4" class="t4">↩ rtk 关 → 原样执行</text>
+
+  <path d="M400,206 H416" class="flow" marker-end="url(#arrowhead)"/>
+
+  <!-- 2 -->
+  <rect x="420" y="150" width="340" height="112" rx="18" class="panel"/>
+  <circle cx="456" cy="185" r="14" fill="url(#gn-29)" opacity=".92"/>
+  <text x="456" y="190" text-anchor="middle" font-size="13.5" font-weight="700" fill="#0b0d12">2</text>
+  <rect x="480" y="166" width="38" height="38" rx="11" fill="url(#gi-34)" stroke="#8a91ff" stroke-opacity=".28"/>
+  <use href="#ic-wand" xlink:href="#ic-wand" x="488.5" y="174.5" width="21" height="21" class="ic"/>
+  <text x="532" y="190" font-size="16.5" class="t1">改写与分段</text>
+  <text x="442" y="220" font-size="13.2" class="t2">结构判据 · 拒绝表 · 版本门</text>
+  <text x="442" y="247" font-size="11.4" class="t4">↩ 拆不开 → 原样</text>
+
+  <path d="M764,206 H780" class="flow" marker-end="url(#arrowhead)"/>
+
+  <!-- 3 -->
+  <rect x="784" y="150" width="340" height="112" rx="18" class="panel"/>
+  <circle cx="820" cy="185" r="14" fill="url(#gn-29)" opacity=".92"/>
+  <text x="820" y="190" text-anchor="middle" font-size="13.5" font-weight="700" fill="#0b0d12">3</text>
+  <rect x="844" y="166" width="38" height="38" rx="11" fill="url(#gi-34)" stroke="#8a91ff" stroke-opacity=".28"/>
+  <use href="#ic-play" xlink:href="#ic-play" x="852.5" y="174.5" width="21" height="21" class="ic"/>
+  <text x="896" y="190" font-size="16.5" class="t1">执行（原实现）</text>
+  <text x="806" y="220" font-size="13.2" class="t2">原生退出码与 marker 保留</text>
+  <text x="806" y="247" font-size="11.4" class="t4">↩ 命令失败 → 原生失败</text>
+
+  <!-- 3 → 4 换行连接线 -->
+  <path d="M954,262 V272 Q954,278 948,278 H232 Q226,278 226,284 V293" fill="none" stroke="#94a0b6" stroke-opacity=".55" stroke-width="1.4" marker-end="url(#arrowhead-dim)"/>
+
+  <!-- ============ 第二行 ============ -->
+  <!-- 4 -->
+  <rect x="56" y="294" width="340" height="112" rx="18" class="panel"/>
+  <circle cx="92" cy="329" r="14" fill="url(#gn-29)" opacity=".92"/>
+  <text x="92" y="334" text-anchor="middle" font-size="13.5" font-weight="700" fill="#0b0d12">4</text>
+  <rect x="116" y="310" width="38" height="38" rx="11" fill="url(#gi-34)" stroke="#8a91ff" stroke-opacity=".28"/>
+  <use href="#ic-filter" xlink:href="#ic-filter" x="124.5" y="318.5" width="21" height="21" class="ic"/>
+  <text x="168" y="334" font-size="16.5" class="t1">过滤与提取</text>
+  <text x="78" y="364" font-size="13.2" class="t2">pipe 表 + window/hook，形态预检</text>
+  <text x="78" y="391" font-size="11.4" class="t4">↩ 无安全收益 → 原文</text>
+
+  <path d="M400,350 H416" class="flow" marker-end="url(#arrowhead)"/>
+
+  <!-- 5 -->
+  <rect x="420" y="294" width="340" height="112" rx="18" class="panel"/>
+  <circle cx="456" cy="329" r="14" fill="url(#gn-29)" opacity=".92"/>
+  <text x="456" y="334" text-anchor="middle" font-size="13.5" font-weight="700" fill="#0b0d12">5</text>
+  <rect x="480" y="310" width="38" height="38" rx="11" fill="url(#gi-34)" stroke="#8a91ff" stroke-opacity=".28"/>
+  <use href="#ic-package" xlink:href="#ic-package" x="488.5" y="318.5" width="21" height="21" class="ic"/>
+  <text x="532" y="334" font-size="16.5" class="t1">紧凑或落盘</text>
+  <text x="442" y="364" font-size="13.2" class="t2">六道护栏；有损先要落盘</text>
+  <text x="442" y="391" font-size="11.4" class="t4">↩ 无落盘 → 放弃压缩</text>
+
+  <path d="M764,350 H780" class="flow" marker-end="url(#arrowhead)"/>
+
+  <!-- 6 -->
+  <rect x="784" y="294" width="340" height="112" rx="18" class="panel"/>
+  <circle cx="820" cy="329" r="14" fill="url(#gn-29)" opacity=".92"/>
+  <text x="820" y="334" text-anchor="middle" font-size="13.5" font-weight="700" fill="#0b0d12">6</text>
+  <rect x="844" y="310" width="38" height="38" rx="11" fill="url(#gi-34)" stroke="#8a91ff" stroke-opacity=".28"/>
+  <use href="#ic-gauge" xlink:href="#ic-gauge" x="852.5" y="318.5" width="21" height="21" class="ic"/>
+  <text x="896" y="334" font-size="16.5" class="t1">统计与洞察</text>
+  <text x="806" y="364" font-size="13.2" class="t2">prefix/pipe 不合并；账本 90 天</text>
+  <text x="806" y="391" font-size="11.4" class="t4">↩ 库打不开 → 只丢统计</text>
+
+  <!-- 回退虚线（均位于卡片中心线） -->
+  <path d="M226,406 V533" class="fall" marker-end="url(#arrowhead-dim)"/>
+  <path d="M590,406 V533" class="fall" marker-end="url(#arrowhead-dim)"/>
+  <path d="M954,406 V533" class="fall" marker-end="url(#arrowhead-dim)"/>
+
+  <!-- 回退基线 -->
+  <rect x="56" y="536" width="1068" height="44" rx="12" fill="#ffffff" fill-opacity=".04" stroke="#ffffff" stroke-opacity=".10"/>
+  <text x="590" y="563" text-anchor="middle" font-size="12.6" class="t2">回退基线 —— 原始输出原样交给模型</text>
+
+  <!-- 页脚说明 -->
+  <rect x="56" y="620" width="1068" height="52" rx="14" class="panel-soft"/>
+  <rect x="56" y="620" width="3" height="52" fill="url(#gh-35)" clip-path="url(#footer-clip)"/>
+  <text x="80" y="651" font-size="13.5" class="t2">不捆绑 rtk 本体；私有账本落 $DSH_HOME/rtk/（history.db · recall.db · hook.db，保留 90 天）。</text>
+</svg>

@@ -2,8 +2,8 @@
 //
 // 键集合与 `lib/card-logic.ts` 的字段一一对应：漏一个键会在 client-entry 把 Translate
 // 传给卡片的那个位置编译期红（`LocaleDictOf<typeof NS>` 要求每语键集等于本接口）。
-import type { TranslateNS as OfficialTranslateNS } from "@deepseek-ai/dsh-client-ui-slots";
-import type { MessagesCatalog } from "@jayyuen66/dsh-plugin-shared/lib/locale";
+import type { TranslateNS as OfficialTranslateNS } from "@deepseek-ai/dsh-client-ui-slots/client";
+import type { MessagesCatalog } from "@jayyuen66/dsh-plugin-shared/client";
 
 export interface UiMessages {
   readonly cardTitle: string;
@@ -249,11 +249,12 @@ export interface UiMessages {
   readonly suggestUnusedFilter: string;
   readonly suggestPotentialFilter: string;
   readonly suggestLowYieldCommand: string;
-  /** 账本/统计不可用的五个原因码。空数组时整行不出现（两个形态都可用）。 */
+  /** 账本/统计不可用的六个原因码。空数组时整行不出现（两个形态都可用）。 */
   readonly availPrefixReadonly: string;
   readonly availPrefixMissing: string;
   readonly availPrefixUnreadable: string;
   readonly availPrefixSchema: string;
+  readonly availPrefixPtc: string;
   readonly availPipeUnavailable: string;
   /** rtk 自己那本账的对账信号（只在改写形态、账本可读、且数不为 0 时出现）。
    *  `{failures}`/`{recovered}`/`{rate}` 是解析失败数与回收率；`{oversized}` 是被 `rtk gain`
@@ -261,7 +262,8 @@ export interface UiMessages {
   readonly rtkSelfFailures: string;
   readonly rtkSelfOversized: string;
   readonly rtkSelfRecall: string;
-  /** 这三个位全 0 时给设计稿那一句「对账一致」，而不是让页脚缺一段。 */
+  readonly rtkSelfRecallEvents: string;
+  /** 这四个位全 0 时给设计稿那一句「对账一致」，而不是让页脚缺一段。 */
   readonly rtkSelfAgree: string;
 }
 
@@ -271,7 +273,7 @@ export type LocaleNs = typeof LOCALE_NS_KEY;
 export type Translate = OfficialTranslateNS<typeof LOCALE_NS_KEY>;
 
 // 把命名空间与键集合注册进官方的 locale 类型表：`ctx.locale.bind("rtk")` 因此能拿到键提示。
-declare module "@deepseek-ai/dsh-client-ui-slots" {
+declare module "@deepseek-ai/dsh-client-ui-slots/client" {
   interface LocaleNamespaceMap {
     rtk: keyof UiMessages;
   }
@@ -292,7 +294,7 @@ export const UI_MESSAGES: MessagesCatalog<UiMessages> = {
     resetStats: "清零统计",
     resetConfirmTitle: "清零统计？",
     resetConfirmDescription:
-      "会清掉 dsh 自己的账本（$DSH_HOME/rtk/history.db）里 commands 等五张表的全部记录，以及插件写在同一文件里的 dsh_* 统计表。这里只影响 dsh 会话的统计，你在自己终端里跑的 rtk 与它的全局账本不受影响；此操作不可撤销。",
+      "会清掉 dsh 自己的账本（$DSH_HOME/rtk/history.db）里 commands 等 rtk 自己的表的全部记录，以及插件写在同一文件里的 dsh_* 统计表。这里只影响 dsh 会话的统计，你在自己终端里跑的 rtk 与它的全局账本不受影响；此操作不可撤销。",
     resetConfirmAcknowledge: "我知道这会清掉 dsh 会话的全部统计，且不可撤销",
     resetConfirmAction: "清零",
     resetCancel: "取消",
@@ -477,6 +479,8 @@ export const UI_MESSAGES: MessagesCatalog<UiMessages> = {
     availPrefixMissing: "还没有 dsh 的 rtk 账本：这个 host 里还没有发生过一次成功的命令改写。",
     availPrefixUnreadable: "dsh 的 rtk 账本存在但读不出来（权限、损坏，或另一个进程正占着它）。",
     availPrefixSchema: "dsh 的 rtk 账本形状不认识（rtk 大版本变了？）。",
+    availPrefixPtc:
+      "当前 agent 使用 PTC 根，只暴露 run_code，没有可遮蔽的 bash：prefix 未安装；pipe 仍可用。需要命令改写时请切换到原生工具根。",
     availPipeUnavailable:
       "统计库打不开（node:sqlite 不可用或文件损坏）：压缩统计不可用，压缩本身不受影响。",
     rtkSelfFailures:
@@ -485,6 +489,7 @@ export const UI_MESSAGES: MessagesCatalog<UiMessages> = {
       "另有 {oversized} 次输入超过 rtk 的汇总上限（7500 token），`rtk gain` 会把这些整行排除在本页之外；本页不排除。",
     rtkSelfRecall:
       "被折叠的输出另存了 {entries} 条在 dsh 自己的 recall 库里（占 {size}），尾部指针指向那里。",
+    rtkSelfRecallEvents: "rtk 另外量到 {events} 次取回，共 {tokens} token。",
     rtkSelfAgree: "与 rtk gain 对账一致。",
   },
   en: {
@@ -501,7 +506,7 @@ export const UI_MESSAGES: MessagesCatalog<UiMessages> = {
     resetStats: "Reset stats",
     resetConfirmTitle: "Reset the statistics?",
     resetConfirmDescription:
-      "This deletes every row from the five rtk tables in dsh's own ledger ($DSH_HOME/rtk/history.db — commands and its siblings), plus the dsh_* tables the plugin keeps in the same file. Only dsh sessions are affected: the rtk you run in your own terminal and its global ledger are untouched. There is no undo.",
+      "This deletes every row from rtk's own tables in dsh's ledger ($DSH_HOME/rtk/history.db — commands and its siblings), plus the dsh_* tables the plugin keeps in the same file. Only dsh sessions are affected: the rtk you run in your own terminal and its global ledger are untouched. There is no undo.",
     resetConfirmAcknowledge: "I understand this clears all dsh session statistics, with no undo",
     resetConfirmAction: "Reset",
     resetCancel: "Cancel",
@@ -700,6 +705,8 @@ export const UI_MESSAGES: MessagesCatalog<UiMessages> = {
     availPrefixUnreadable:
       "The rtk ledger for dsh exists but cannot be read (permissions, corruption, or another process holding it).",
     availPrefixSchema: "The rtk ledger for dsh has an unrecognised shape (did rtk change majors?).",
+    availPrefixPtc:
+      "This agent uses a PTC root that exposes run_code without bash, so the prefix shadow is not installed; pipe remains available. Switch to a native tool root to enable command rewriting.",
     availPipeUnavailable:
       "The stats database cannot be opened (node:sqlite missing or file corrupt): compression stats are unavailable, compression itself is unaffected.",
     rtkSelfFailures:
@@ -708,6 +715,7 @@ export const UI_MESSAGES: MessagesCatalog<UiMessages> = {
       "Another {oversized} calls had inputs above rtk's summary cap (7500 tokens); `rtk gain` excludes those rows entirely, this page does not.",
     rtkSelfRecall:
       "Folded output is kept in dsh's own recall database: {entries} entries, {size} on disk. The trailing pointers refer to it.",
+    rtkSelfRecallEvents: "rtk measured {events} recall emissions, {tokens} tokens in total.",
     rtkSelfAgree: "Reconciled with rtk gain.",
   },
 };
