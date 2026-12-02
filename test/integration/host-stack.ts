@@ -47,6 +47,7 @@ import { installPostExecuteListener, installPrefixShadow } from "../../host.ts";
 import type { RewrittenCalls } from "../../lib/dedup.ts";
 import { createRewrittenCalls } from "../../lib/dedup.ts";
 import type { PipeRecord, PrefixRecord } from "../../lib/insights-shape.ts";
+import type { PrefixMountState } from "../../lib/prefix-health.ts";
 import type { Messages } from "../../lib/messages.ts";
 import { createRewriteCache } from "../../lib/rewrite-cache.ts";
 
@@ -659,6 +660,8 @@ interface PrefixHostOverrides {
   readonly bash?: unknown;
   /** PTC 根暴露的 run_code 定义；缺省表示这个根没有它。 */
   readonly runCode?: unknown;
+  /** 该 profile 的 pwsh 定义（Windows 形状：tool-bash disabled、只有 pwsh）。 */
+  readonly pwsh?: unknown;
   readonly log?: ((line: string) => void) | undefined;
   readonly warn?: ((line: string) => void) | undefined;
   /** 装配瞬间就存在的 agent（走真 agent/created 之前的那条 readLiveAgents 路）。 */
@@ -679,9 +682,11 @@ export interface PrefixHost {
   readonly fake: FakeBash;
   readonly installed: boolean;
   readonly deps: PrefixDeps;
+  /** 遮蔽层安装记录（`PrefixDeps.health` 的同一份引用）；用例用它断言两条失败路径都置位。 */
+  readonly health: PrefixMountState;
   readonly subprocess: SubprocessFace;
   readonly registrations: readonly { readonly agentId: string; readonly definition: ShadedTool }[];
-  withAgent: (id?: string) => ShadedTool;
+  withAgent: (id?: string, toolName?: string) => ShadedTool;
   readonly prefixRecords: readonly PrefixRecord[];
   disposeFiber: () => Promise<void>;
   visibleShadows: () => readonly ShadedTool[];
@@ -754,6 +759,7 @@ export async function startPrefixHost(overrides: PrefixHostOverrides = {}): Prom
     messages: (): Messages => messages,
     rewriteCache: createRewriteCache(16),
     rewrittenCalls: createRewrittenCalls(16),
+    health: { installed: false, failed: false },
     insights: overrides.insights ?? {
       recordPrefix: (input: PrefixRecord) => {
         prefixRecords.push(input);
@@ -783,6 +789,14 @@ export async function startPrefixHost(overrides: PrefixHostOverrides = {}): Prom
     if (name === "run_code") {
       return overrides.runCode;
     }
+    if (name === "pwsh") {
+      if (overrides.pwsh === null) {
+        return getTool("__rtk:no-pwsh", scope);
+      }
+      // 顺序与 bash 那一支相反：真 registry 里装上的遮蔽体优先，没有再落回用例给的基线。
+      // 否则「装完自检」永远读到基线，遮蔽层会被判成没装上。
+      return getTool(name, scope) ?? overrides.pwsh;
+    }
     if (name !== "bash") {
       return getTool(name, scope);
     }
@@ -794,6 +808,7 @@ export async function startPrefixHost(overrides: PrefixHostOverrides = {}): Prom
     return overrides.bash ?? getTool(name, scope);
   };
   const baseline = toolsGet("bash");
+  const baselineOf = (name: string): unknown => toolsGet(name);
   const registrations: { readonly agentId: string; readonly definition: ShadedTool }[] = [];
   const listenerNames: string[] = [];
   let agentCreated: ((payload: { agent: unknown }) => void) | undefined;
@@ -886,26 +901,26 @@ export async function startPrefixHost(overrides: PrefixHostOverrides = {}): Prom
     }
     return first.result.isError ? first.result : first.result.value;
   };
-  const withAgent = (id = "s1"): ShadedTool => {
+  const withAgent = (id = "s1", toolName = "bash"): ShadedTool => {
     const agent = agentsById.get(id) ?? makeAgent(id);
     const scope = scopesById.get(id);
-    const before = toolsGet("bash", agent);
+    const before = toolsGet(toolName, agent);
     if (scope === undefined) {
       throw new Error("真装配没有为 agent 留下作用域");
     }
     (scope.ctx.emit as unknown as (name: string, payload: unknown) => void)(AGENT_CREATED, {
       agent,
     });
-    let resolved = toolsGet("bash", agent);
-    if (resolved === before && before === baseline) {
+    let resolved = toolsGet(toolName, agent);
+    if (resolved === before && before === baselineOf(toolName)) {
       // cordis 的事件本轮已进 waterfall 链，但监听器可能因为门禁没注册；直调那份补一刀，
       // 这样「该装却没装」只会表现为「没有工具体」，不会静默变成「原生 bash 也能跑」。
       agentCreated?.({ agent });
-      resolved = toolsGet("bash", agent);
+      resolved = toolsGet(toolName, agent);
     }
     // 判据是「这一格看到的已经不是装配前那份原生 bash」。让路那条用例把遮蔽体本身当
     // `baseline` 传进来，于是这里仍判成「没注册」——与插件自己的让路分支同一口径。
-    if (resolved === undefined || resolved === baseline) {
+    if (resolved === undefined || resolved === baselineOf(toolName)) {
       throw new Error("遮蔽层没有注册任何工具体");
     }
     const tool = resolved as ShadedTool & Record<string, unknown>;
@@ -938,6 +953,7 @@ export async function startPrefixHost(overrides: PrefixHostOverrides = {}): Prom
     fake: { definition: baseline as Record<string, unknown>, received: rig.shell.received },
     installed: listenerNames.includes(AGENT_CREATED),
     deps,
+    health: deps.health,
     subprocess,
     registrations,
     withAgent,

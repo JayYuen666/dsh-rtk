@@ -89,6 +89,7 @@ describe("设置卡双语字典", () => {
       workdirDetails: ["total"],
       filterDetails: ["total"],
       pieTotal: ["total"],
+      pieAria: ["label", "total", "count"],
       // 饼图 hover：原因、次数、占比三个位。design 原句是中文全角分隔，英文用两个半角空格。
       pieTooltip: ["name", "value", "percent"],
       loadFailed: ["reason"],

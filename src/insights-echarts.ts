@@ -22,7 +22,7 @@
 // 按需加载在这里是两层：
 //   1. **按需下载**——整块代码不在入口产物里，用户没打开 Insights 页就一个字节都不下载；
 //   2. **按需装配**——只 `import` 要用的三个图（bar / line / pie）、四个组件（grid /
-//      tooltip / legend）与 canvas 渲染器，`echarts/core` 之外的东西一概不进包。
+//      tooltip / legend）与 SVG 渲染器，`echarts/core` 之外的东西一概不进包。
 //
 // 关于写法：从 `echarts/core` 取 `use`/`init` 是官方 ESM 按需入口；`echarts/charts` 这类
 // 再导出表必须**按名字**取（`import { BarChart } from "echarts/charts"`），写成
@@ -33,7 +33,7 @@
 // `THIRD_PARTY_NOTICES.md`。
 // 别名不是风格问题：`use` 这个名字会被 `react-hooks` 那条规则当成 React Hook，
 // 在模块顶层调用就判「Hook 不能在组件外调用」。改名即绕过，语义一个字没变。
-import { init as echartsInit, use as echartsUse } from "echarts/core";
+import { getInstanceByDom, init as echartsInit, use as echartsUse } from "echarts/core";
 import { BarChart, LineChart, PieChart } from "echarts/charts";
 import {
   GridComponent,
@@ -41,7 +41,8 @@ import {
   LegendScrollComponent,
   TooltipComponent,
 } from "echarts/components";
-import { CanvasRenderer } from "echarts/renderers";
+import { SVGRenderer } from "echarts/renderers";
+import type { EChartsType } from "echarts/core";
 
 import type {
   ChartHandle,
@@ -59,7 +60,7 @@ echartsUse([
   LegendComponent,
   LegendScrollComponent,
   TooltipComponent,
-  CanvasRenderer,
+  SVGRenderer,
 ]);
 
 /** 坐标轴文字与分割线：颜色全从 `spec` 来，chunk 不认识本包的 CSS 变量。 */
@@ -68,13 +69,110 @@ interface AxisStyle {
   readonly gridColor: string;
 }
 
+/**
+ * ECharts 的渐变是画布对象，不认 CSS `color-mix()`。这里把主题色拆成通道再交给它；
+ * 只处理 `#rgb` / `#rrggbb`，其余原样返回（调用方的图表色当前都是 hex）。
+ */
+const HEX_COLOR = /^#(?<hex>[0-9a-f]{3}|[0-9a-f]{6})$/iu;
+/** 中性遮罩：轴指示器与 loading 共用，深浅主题都不偏色。 */
+const MUTED_WASH = "rgba(127,127,127,.12)";
+
+interface Rgb {
+  readonly red: number;
+  readonly green: number;
+  readonly blue: number;
+}
+
+function rgbOf(color: string): Rgb | null {
+  const match = HEX_COLOR.exec(color.trim());
+  if (match === null) {
+    return null;
+  }
+  const raw = match.groups?.["hex"] ?? "";
+  const hex =
+    raw.length === 3
+      ? raw
+          .split("")
+          .map((part) => part + part)
+          .join("")
+      : raw;
+  return {
+    red: Number.parseInt(hex.slice(0, 2), 16),
+    green: Number.parseInt(hex.slice(2, 4), 16),
+    blue: Number.parseInt(hex.slice(4, 6), 16),
+  };
+}
+
+function alphaColor(color: string, alpha: number): string {
+  const rgb = rgbOf(color);
+  if (rgb === null) {
+    return color;
+  }
+  return `rgba(${String(rgb.red)}, ${String(rgb.green)}, ${String(rgb.blue)}, ${String(alpha)})`;
+}
+
+/** 与白色混合，得到同一色相的浅端；非 hex 原样返回（宁可不渐变也不猜色）。 */
+function lightenColor(color: string, amount: number): string {
+  const rgb = rgbOf(color);
+  if (rgb === null) {
+    return color;
+  }
+  const mix = (channel: number): number => Math.round(channel + (255 - channel) * amount);
+  return `rgb(${String(mix(rgb.red))}, ${String(mix(rgb.green))}, ${String(mix(rgb.blue))})`;
+}
+
+/** 浅端到主色的线性渐变；`x2` / `y2` 取 1 表示沿该轴铺满。 */
+function gradientOf(
+  color: string,
+  x2: number,
+  y2: number,
+  lighten: number,
+): Record<string, unknown> {
+  return {
+    type: "linear",
+    x: 0,
+    y: 0,
+    x2,
+    y2,
+    colorStops: [
+      { offset: 0, color: lightenColor(color, lighten) },
+      { offset: 1, color },
+    ],
+  };
+}
+
+/** 从主题色淡出到透明；面积填充用，避免浅端变成一块实色。 */
+function fadeOf(
+  color: string,
+  x2: number,
+  y2: number,
+  fromAlpha: number,
+  toAlpha: number,
+): Record<string, unknown> {
+  return {
+    type: "linear",
+    x: 0,
+    y: 0,
+    x2,
+    y2,
+    colorStops: [
+      { offset: 0, color: alphaColor(color, fromAlpha) },
+      { offset: 1, color: alphaColor(color, toAlpha) },
+    ],
+  };
+}
+
 /** 柱序列；`combo` 下它是左轴那根。 */
 function barSeriesOf(spec: ChartSpec): Record<string, unknown> {
   return {
     name: spec.bar.name,
     type: "bar",
     data: [...spec.bar.values],
-    itemStyle: { color: spec.colors[0], borderRadius: [4, 4, 0, 0] },
+    itemStyle: {
+      // 柱顶浅、柱脚实：浅→深的明暗方向与表格量条一致。
+      color: gradientOf(spec.colors[0], 0, 1, 0.38),
+      borderRadius: [4, 4, 0, 0],
+    },
     barWidth: spec.compact === true ? 20 : 14,
     yAxisIndex: 0,
     emphasis: { focus: "series" },
@@ -90,8 +188,13 @@ function lineSeriesOf(
     name: line.name,
     type: "line",
     data: [...line.values],
-    lineStyle: { color: spec.colors[1], width: 2 },
+    lineStyle: {
+      // 2px 的线本身很细，沿横轴做一段从浅到深的同色渐变；面积淡出负责让渐变更容易读。
+      color: gradientOf(spec.colors[1], 1, 0, 0.32),
+      width: 2,
+    },
     itemStyle: { color: spec.colors[1] },
+    areaStyle: { color: fadeOf(spec.colors[1], 0, 1, 0.18, 0) },
     symbol: "circle",
     symbolSize: 6,
     smooth: false,
@@ -138,13 +241,33 @@ function pctAxisOf(style: AxisStyle, name: string): Record<string, unknown> {
   };
 }
 
+/** `matchMedia` 在无 DOM 环境不存在；只问一次，不把 option 构造打掉。 */
+function prefersReducedMotion(): boolean {
+  let result = false;
+  const matchMedia = Reflect.get(globalThis, "matchMedia");
+  if (typeof matchMedia === "function") {
+    try {
+      const media: unknown = Reflect.apply(matchMedia, globalThis, [
+        "(prefers-reduced-motion: reduce)",
+      ]);
+      if (typeof media === "object" && media !== null) {
+        const matches: unknown = Reflect.get(media, "matches");
+        result = matches === true;
+      }
+    } catch {
+      result = false;
+    }
+  }
+  return result;
+}
+
 /**
  * 拼 option。
  *
- * `animation: false` 不是省事，是取舍：这张图每 5 秒可能被 `update` 重画一次，动画会让
- * 数据更新看起来像「图表在跳」，而读它的人要的是「这一周哪天省得多」。
+ * 只有**首次挂载**开 240ms 进场动画；后续更新一律关。这张图会被窗口/刷新反复替换，
+ * 跨窗口时桶数会变，补间只会把折线拉成一条错线，而读它的人要的是「这一周哪天省得多」。
  */
-function optionOf(spec: ChartSpec): Record<string, unknown> {
+function optionOf(spec: ChartSpec, animate = false): Record<string, unknown> {
   const style: AxisStyle = { textColor: spec.textColor, gridColor: spec.gridColor };
   const compact = spec.compact === true;
   const series: Record<string, unknown>[] = [barSeriesOf(spec)];
@@ -158,12 +281,11 @@ function optionOf(spec: ChartSpec): Record<string, unknown> {
   const grid = compact
     ? { top: 24, right: 8, bottom: 26, left: 26 }
     : { top: 26, right: 46, bottom: 28, left: 46 };
-  const reduceMotion =
-    typeof globalThis.matchMedia === "function" &&
-    globalThis.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const reduceMotion = prefersReducedMotion();
   return {
-    animation: !reduceMotion,
+    animation: animate && !reduceMotion,
     animationDuration: reduceMotion ? 0 : 240,
+    animationDurationUpdate: 0,
     grid,
     tooltip: {
       trigger: "axis",
@@ -172,7 +294,7 @@ function optionOf(spec: ChartSpec): Record<string, unknown> {
       backgroundColor: spec.tooltipBg,
       borderColor: spec.gridColor,
       textStyle: { color: spec.tooltipText, fontSize: 12 },
-      axisPointer: { type: "shadow", shadowStyle: { color: "rgba(127,127,127,.12)" } },
+      axisPointer: { type: "shadow", shadowStyle: { color: MUTED_WASH } },
     },
     // 图例由卡片头那一行承担（设计稿 `.chart-card .c-head .legend`）。ECharts 自己也画一份
     // 时同一个「压缩次数/节省率」会出现两次，而且画布内那份会把 grid 顶部吃掉 28px。
@@ -197,13 +319,11 @@ function optionOf(spec: ChartSpec): Record<string, unknown> {
  * 饼图 option：逐字对设计稿 `renderPie()`。
  *
  * 五个承重点：实心 `radius:'55%'`（不是环）、`center:['40%','50%']` 给右图例让位、
- * 只有前 6 大片显示外置标签、`labelLayout` 防叠、图例 `type:'scroll'` 竖排并带次数。
+ * 所有片都显示外置标签、`labelLayout` 防叠、图例 `type:'scroll'` 竖排并带次数。
  * 扇区之间 1px 缝取卡片底色；强调阴影是设计稿写死的 10px。
  */
 function optionOfPie(spec: PieSpec): Record<string, unknown> {
-  const reduceMotion =
-    typeof globalThis.matchMedia === "function" &&
-    globalThis.matchMedia("(prefers-reduced-motion: reduce)").matches;
+  const reduceMotion = prefersReducedMotion();
   return {
     animation: !reduceMotion,
     animationDuration: reduceMotion ? 0 : 240,
@@ -245,22 +365,108 @@ function optionOfPie(spec: PieSpec): Record<string, unknown> {
         type: "pie",
         radius: "55%",
         center: ["40%", "50%"],
-        data: spec.slices.map((slice, index) => ({
+        data: spec.slices.map((slice) => ({
           name: slice.name,
           value: slice.value,
-          label: { show: index < 6 },
-          itemStyle: slice.muted === true ? { color: spec.mutedColor } : {},
         })),
-        label: { color: spec.labelColor, fontSize: 12 },
+        label: { show: true, color: spec.labelColor, fontSize: 12 },
         labelLine: { lineStyle: { color: spec.lineColor } },
         labelLayout: { hideOverlap: true, moveOverlap: "shiftY" },
         itemStyle: { borderColor: spec.cardColor, borderWidth: 1 },
         emphasis: {
+          // 悬停时只让当前扇区保持完整，其余扇区淡出：分类多时不用再靠加标签找目标。
+          focus: "self",
+          label: { show: true, fontWeight: 600 },
           itemStyle: { shadowBlur: 10, shadowOffsetX: 0, shadowColor: "rgba(0, 0, 0, 0.5)" },
+        },
+        blur: {
+          itemStyle: { opacity: 0.3 },
+          label: { opacity: 0.3 },
+          labelLine: { lineStyle: { opacity: 0.3 } },
         },
       },
     ],
   };
+}
+
+/**
+ * 只在真实浏览器上挂 window resize；测试/无 DOM 环境没有 `addEventListener` 时不能因此
+ * 把整次挂载打掉。返回的 detach 必须幂等：成功路径与失败路径都会调用它。
+ */
+function attachResize(chart: EChartsType): () => void {
+  const addEventListener = Reflect.get(globalThis, "addEventListener");
+  const removeEventListener = Reflect.get(globalThis, "removeEventListener");
+  const onResize = (): void => {
+    chart.resize();
+  };
+  let listening = false;
+  if (typeof addEventListener === "function") {
+    // 先置位再注册：注册器即使「加了一半再抛」，detach 也有机会把可能的残留移掉。
+    listening = true;
+    try {
+      Reflect.apply(addEventListener, globalThis, ["resize", onResize]);
+    } catch {
+      // 注册失败不影响挂载；detach 仍会尽力清理。
+    }
+  }
+  return (): void => {
+    if (!listening) {
+      return;
+    }
+    listening = false;
+    if (typeof removeEventListener !== "function") {
+      return;
+    }
+    try {
+      Reflect.apply(removeEventListener, globalThis, ["resize", onResize]);
+    } catch {
+      // 没有 removeEventListener 的环境不该掩盖真正的 init/setOption 错误。
+    }
+  };
+}
+
+/** 尽力拆掉半成品；拆失败只留一行诊断，不覆盖原错。 */
+function disposeChart(chart: EChartsType): void {
+  try {
+    chart.dispose();
+  } catch (error) {
+    console.warn("[rtk] cannot dispose a half-built chart", error);
+  }
+}
+
+/**
+ * `echarts.init` 的失败兜底。
+ *
+ * 构造函数在注册实例之前抛错时，`getInstanceByDom` 查不到东西；但源码在 `new ECharts`
+ * 之后、`afterinit` 之前还有 `setAttribute` / `enableConnect` 几步，极端环境下可能在
+ * 注册之后才抛。此时容器上已经留下 `_echarts_instance_`，入口又拿不到句柄，只能在这里
+ * 按 DOM 反查并拆掉。
+ */
+function initChart(container: HTMLElement): EChartsType {
+  let before: EChartsType | undefined;
+  let beforeKnown = false;
+  try {
+    before = getInstanceByDom(container);
+    beforeKnown = true;
+  } catch {
+    // 假容器没有 getAttribute：没有基线就不敢在失败时按容器清理。
+  }
+  try {
+    return echartsInit(container, undefined, { renderer: "svg" });
+  } catch (error) {
+    if (beforeKnown) {
+      try {
+        const current = getInstanceByDom(container);
+        // 只拆本次 init 新建的那一个：before 已存在说明容器原本就有图，不能顺手毁掉。
+        if (current !== undefined && current !== before) {
+          current.dispose();
+        }
+      } catch {
+        // 回收失败时保留原始 init 错误。
+      }
+    }
+    throw error;
+  }
 }
 
 /**
@@ -270,27 +476,47 @@ function optionOfPie(spec: PieSpec): Record<string, unknown> {
  * 画布叠罗汉。尺寸变化走 `resize`——重建会丢掉 tooltip 的开合状态。
  */
 function mountChart(container: HTMLElement, spec: ChartSpec): ChartHandle {
-  const chart = echartsInit(container, undefined, { renderer: "canvas" });
-  chart.setOption(optionOf(spec), true);
-  // 尺寸自适应走两条腿：window resize（真实窗口拉伸）+ 入口侧的容器 ResizeObserver
-  // （侧栏收起、面板分栏这类不动窗口的布局变化）。两条腿对同一帧各调一次 resize 是
-  // 幂等的，缺哪条哪类变化就没人接——实测嵌入环境里 ResizeObserver 回调可能不派发，
-  // window 那条是兜底。
-  const onResize = (): void => {
-    chart.resize();
-  };
-  globalThis.addEventListener("resize", onResize);
+  const chart = initChart(container);
+  const detach = attachResize(chart);
+  try {
+    chart.setOption(optionOf(spec, true), true);
+  } catch (error) {
+    // init 已经把实例登记在容器的 `_echarts_instance_` 上；不 dispose 的话，下一次
+    // init 会把这个半成品原样交回来，而它的 option 从未装配成功。先拆干净再抛原错。
+    detach();
+    disposeChart(chart);
+    throw error;
+  }
+  let disposed = false;
+  let current = spec;
   return {
     update: (next: ChartInput) => {
       if (next.kind !== "pie") {
-        chart.setOption(optionOf(next), true);
+        current = next;
+        chart.setOption(optionOf(next), { replaceMerge: ["series"] });
       }
     },
     resize: () => {
       chart.resize();
     },
+    showLoading: () => {
+      chart.showLoading({
+        text: "",
+        color: current.colors[0],
+        maskColor: MUTED_WASH,
+        spinnerRadius: 12,
+        lineWidth: 3,
+      });
+    },
+    hideLoading: () => {
+      chart.hideLoading();
+    },
     dispose: () => {
-      globalThis.removeEventListener("resize", onResize);
+      if (disposed) {
+        return;
+      }
+      disposed = true;
+      detach();
       chart.dispose();
     },
   };
@@ -298,23 +524,45 @@ function mountChart(container: HTMLElement, spec: ChartSpec): ChartHandle {
 
 /** 饼图挂载：与柱图共用 `init` 与 window resize 兜底；更新走 merge，保留图例点击后的选中态。 */
 function mountPie(container: HTMLElement, spec: PieSpec): ChartHandle {
-  const chart = echartsInit(container, undefined, { renderer: "canvas" });
-  chart.setOption(optionOfPie(spec), true);
-  const onResize = (): void => {
-    chart.resize();
-  };
-  globalThis.addEventListener("resize", onResize);
+  const chart = initChart(container);
+  const detach = attachResize(chart);
+  try {
+    chart.setOption(optionOfPie(spec), true);
+  } catch (error) {
+    detach();
+    disposeChart(chart);
+    throw error;
+  }
+  let disposed = false;
+  let current = spec;
   return {
     update: (next: ChartInput) => {
       if (next.kind === "pie") {
+        current = next;
         chart.setOption(optionOfPie(next));
       }
     },
     resize: () => {
       chart.resize();
     },
+    showLoading: () => {
+      chart.showLoading({
+        text: "",
+        color: current.colors[0],
+        maskColor: MUTED_WASH,
+        spinnerRadius: 12,
+        lineWidth: 3,
+      });
+    },
+    hideLoading: () => {
+      chart.hideLoading();
+    },
     dispose: () => {
-      globalThis.removeEventListener("resize", onResize);
+      if (disposed) {
+        return;
+      }
+      disposed = true;
+      detach();
       chart.dispose();
     },
   };

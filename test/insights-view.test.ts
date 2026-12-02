@@ -269,6 +269,12 @@ describe("格式化", () => {
     assert.equal(formatPct(33.333), "33.3%");
   });
 
+  it("百分比：非有限值写破折号，不把 NaN/Infinity 当数字展示", () => {
+    assert.equal(formatPct(Number.NaN), "—");
+    assert.equal(formatPct(Number.POSITIVE_INFINITY), "—");
+    assert.equal(formatPct(Number.NEGATIVE_INFINITY), "—");
+  });
+
   it("字节：1024 进制，B 不带小数、KB/MB 各留一位", () => {
     // 与 `formatTokens` 的 1000 进制故意不同：这里说的是磁盘上的文件，读法要与 `ls -lh` 一致。
     assert.equal(formatBytes(0), "0 B");

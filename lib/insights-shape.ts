@@ -193,10 +193,11 @@ export type SuggestionParams = z.infer<typeof SuggestionParamsSchema>;
 /**
  * 各形态的可用性。
  *
- * `prefix` 有六种状态而不是布尔：`missing`（没有 dsh 账本 = 这个 host 从没跑过 prefix）、
+ * `prefix` 有八种状态而不是布尔：`missing`（没有 dsh 账本 = 这个 host 从没跑过 prefix）、
  * `unreadable`（文件在但打不开）、`schema`（能开但表/列不对，通常是 rtk 大版本变了）、
  * `readonly`（沙箱只读，拿不到 prefix 节省）、`ptc`（agent 使用 PTC 根，只暴露
- * `run_code`，没有可遮蔽的 bash）、`ok`。合成一个布尔就把「怎么修」丢掉了。
+ * `run_code`，没有可遮蔽的 bash）、`off`（配置关掉了命令改写）、`unmounted`（配置开着，
+ * 但遮蔽层一次都没装上）、`ok`。合成一个布尔就把「怎么修」丢掉了。
  */
 /**
  * 不可用的原因码。
@@ -210,12 +211,14 @@ export const AvailabilityReasonSchema = z.enum([
   "prefixUnreadable",
   "prefixSchema",
   "prefixPtc",
+  "prefixOff",
+  "prefixUnmounted",
   "pipeUnavailable",
 ]);
 export type AvailabilityReason = z.infer<typeof AvailabilityReasonSchema>;
 
 const AvailabilitySchema = z.object({
-  prefix: z.enum(["ok", "missing", "unreadable", "schema", "readonly", "ptc"]),
+  prefix: z.enum(["ok", "missing", "unreadable", "schema", "readonly", "ptc", "off", "unmounted"]),
   pipe: z.enum(["ok", "unavailable"]),
   /** 空表 = 两个形态都可用（界面据此不显示提示行）。 */
   reasons: z.array(AvailabilityReasonSchema),

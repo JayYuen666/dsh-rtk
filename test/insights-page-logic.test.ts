@@ -45,6 +45,8 @@ import {
   rtkSelfLinesOf,
   savedValuesOf,
   savingsValuesOf,
+  showCoverage,
+  shownStateOf,
   suggestionLineOf,
   suggestionLinesOf,
   withForm,
@@ -125,6 +127,23 @@ describe("页面状态", () => {
       rangeDays: 30,
       granularity: "week",
     });
+  });
+
+  it("回执还没回来时，内容仍留在上一份回执的窗口里", () => {
+    const requested = withRange(INITIAL_STATE, 30);
+    const shown = shownStateOf(requested, {
+      form: "prefix",
+      rangeDays: 7,
+      granularity: "day",
+    });
+    // 控件已经是 30 天，但内容还是 7 天那份；否则图会先按 30 天补零，等回执到再重画。
+    assert.deepEqual(shown, { form: "prefix", rangeDays: 7, granularity: "day" });
+    assert.deepEqual(requestOf(requested), { form: "prefix", rangeDays: 30, granularity: "day" });
+  });
+
+  it("还没有回执时沿用请求态", () => {
+    const requested = withGranularity(withForm(INITIAL_STATE, "pipe"), "week");
+    assert.deepEqual(shownStateOf(requested, undefined), requested);
   });
 
   it("三档窗口与三种粒度的取值就是 schema 里那几条", () => {
@@ -838,8 +857,22 @@ describe("建议", () => {
   it("一组建议保持原顺序，不重排", () => {
     assert.deepEqual(
       suggestionLinesOf([INFO, WARN]).map((line) => line.key),
-      [INFO.key, WARN.key],
+      [`${INFO.kind}:${INFO.key}`, `${WARN.kind}:${WARN.key}`],
     );
+  });
+
+  it("同一个 filter 的低收益与 potential 建议得到不同的行键", () => {
+    const lowYield = { ...WARN, key: "shared-filter" };
+    const potential = { ...INFO, key: "shared-filter" };
+    assert.notEqual(suggestionLineOf(lowYield).key, suggestionLineOf(potential).key);
+  });
+
+  it("覆盖率列只属于 pipe 形态", () => {
+    const row = { commands: 12, savedTokens: 4000, savingsPct: 80, coveragePct: 50 };
+    assert.equal(showCoverage("pipe"), true);
+    assert.equal(showCoverage("prefix"), false);
+    assert.equal(cellsOf(row, "prefix").coverage, undefined);
+    assert.equal(cellsOf(row, "pipe").coverage, "50%");
   });
 });
 

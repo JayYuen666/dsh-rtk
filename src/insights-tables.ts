@@ -7,9 +7,10 @@
 //      而不是画一列 0%。「没有」与「是 0」在界面上必须是两件事。
 //   2. **空表怎么说**——空表最容易写成一张只有表头的空壳，读它的人会以为是渲染坏了。
 //
-// 数值列带一条细量条：一屏十几行数字里，横着比长度比竖着比大小快得多。量条只表示**同一列
-// 内部的相对大小**（对列内最大值归一），不是绝对刻度——所以它是装饰，不是图表。
-import { createElement, useMemo, useState } from "react";
+// 数值列带一条细量条：一屏十几行数字里，横着比长度比竖着比大小快得多。次数与 token 按
+// **同一列内的最大值**归一；节省率按 100% 归一（它本身就是份额，不是可加量）。量条是装饰，
+// 不是图表。
+import { createElement, useId, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 
 import type {
@@ -19,7 +20,7 @@ import type {
   SkipReasonRow,
   WorkdirRow,
 } from "../lib/insights-shape.ts";
-import { cellsOf } from "../lib/insights-page-logic.ts";
+import { cellsOf, showCoverage } from "../lib/insights-page-logic.ts";
 import type { SuggestionLine } from "../lib/insights-page-logic.ts";
 import { formatPct } from "../lib/insights-view.ts";
 import { Callout, DataTable, EmptyState, Meter } from "@jayyuen66/dsh-plugin-shared/client";
@@ -58,13 +59,17 @@ interface Column {
   readonly meter?: boolean;
   /** 命令/路径这类标识列用等宽字（设计稿 `mono-cell`）。 */
   readonly mono?: boolean;
+  /** 列宽（px）；身份列不写，fixed 布局下由它吃剩余宽度。 */
+  readonly width?: number;
 }
 
-/** 列内最大值；没有行时返回 0，量条宽度按 0 处理（不画）。 */
+/** 列内最大值；没有行时返回 0，量条宽度按 0 处理（不画）。非有限值不参与比较。 */
 function peakOf(values: readonly number[]): number {
   let peak = 0;
   for (const value of values) {
-    peak = Math.max(peak, value);
+    if (Number.isFinite(value)) {
+      peak = Math.max(peak, value);
+    }
   }
   return peak;
 }
@@ -77,13 +82,13 @@ function peakOf(values: readonly number[]): number {
  * 量条看起来「没画」而旁边的数字是负的，读者只能猜。
  */
 function ratioOf(value: number, peak: number): number {
-  if (peak <= 0 || value <= 0) {
+  if (!Number.isFinite(value) || !Number.isFinite(peak) || peak <= 0 || value <= 0) {
     return 0;
   }
   return Math.min(value / peak, 1);
 }
 
-/** 数值格的量条 + 数值本身（shared Meter：track + 右对齐数值）。`ratio` 为 0 时只剩数值。 */
+/** 数值格的量条 + 数值本身（shared Meter：track + 右对齐数值）。轨道始终占位，`ratio<=0` 时填充为 0。 */
 function meterOf(text: string, ratio: number): ReactNode {
   return createElement(Meter, { ratio, label: text });
 }
@@ -104,6 +109,7 @@ function dataTableOf(props: {
     mono: column.mono === true,
     strong: !column.numeric,
     ellipsis: index === 0,
+    ...(column.width === undefined ? {} : { width: column.width }),
   }));
   const rows = props.rows.map((row, index) => ({
     key: `${props.rowKeys[index] ?? ""}#${index}`,
@@ -134,6 +140,8 @@ function hbarCard(props: {
   readonly detailKeys: readonly string[];
   readonly detailFoot?: string;
   readonly detailCaption?: string;
+  /** 明细表底注：负数这类需要解释的数值。 */
+  readonly detailNote?: string;
 }): ReactNode {
   if (props.bars.length === 0) {
     return createElement(
@@ -184,6 +192,9 @@ function hbarCard(props: {
     title,
     createElement("div", { className: "rtkc-hbars" }, ...bars),
     details,
+    ...(props.detailNote === undefined
+      ? []
+      : [createElement("p", { className: `${NOTE} rtkc-tableNote` }, props.detailNote)]),
   );
 }
 
@@ -200,11 +211,14 @@ function TableBlock(props: {
   readonly expandable?: boolean;
   /** 表格上方的图或说明（跳过原因的环图走这一位）。 */
   readonly leading?: ReactNode;
+  /** 读屏用的表名；空表不画（没有表可命名）。 */
+  readonly caption?: string;
   /** 表底注：只在有负数这类「数值本身需要解释」的表上出现。 */
   readonly note?: string;
 }): ReactNode {
   const title = createElement("h3", { className: SECTION_TITLE }, props.title);
   const [expanded, setExpanded] = useState(false);
+  const tableRegionId = useId();
   if (props.rows.length === 0) {
     // 空表不画空壳：只有表头的表格读起来像渲染坏了。
     return createElement(
@@ -216,7 +230,7 @@ function TableBlock(props: {
   }
   // 列与行交给 shared DataTable：身份列加粗并冻结在左（横向滚动时「这是哪一行」
   // 不跟着数字滚走），数值列右对齐，量条列的格子是 shared Meter 元素。
-  // 身份列（第一列）单行省略：workdir 路径可能很长，悬停 title 看全文。
+  // 身份列（第一列）单行省略：workdir 路径可能很长，悬停/键盘聚焦看全文（shared 的浮层）。
   const columns = props.columns.map((column, index) => ({
     key: column.key,
     label: column.label,
@@ -224,10 +238,11 @@ function TableBlock(props: {
     mono: column.mono === true,
     strong: !column.numeric,
     ellipsis: index === 0,
+    ...(column.width === undefined ? {} : { width: column.width }),
   }));
   const allRows = props.rows.map((row, index) => ({
-    // 行键用「第一格的值 + 序号」：同一张表里第一列就是身份，但它可能重复
-    // （两个 path 只差尾斜杠），序号兜住重复。
+    // 行键用「第一格的值 + 序号」：第一列是身份，但展示值可能重复（例如规范化前的路径），
+    // 序号兜住重复；加序号也让身份列本身不承担 key 的唯一性。
     key: `${props.rowKeys[index] ?? ""}#${index}`,
     cells: row.map((cell, cellIndex) =>
       props.columns[cellIndex]?.meter === true ? meterOf(cell.text, cell.ratio ?? 0) : cell.text,
@@ -255,6 +270,8 @@ function TableBlock(props: {
             {
               type: "button",
               className: "rtkc-expand",
+              "aria-expanded": expanded,
+              "aria-controls": tableRegionId,
               onClick: () => {
                 setExpanded((prev) => !prev);
               },
@@ -273,7 +290,18 @@ function TableBlock(props: {
     { className: `${BLOCK} rtkc-card` },
     title,
     ...(props.leading === undefined ? [] : [props.leading]),
-    createElement(DataTable, { columns, rows, stickyFirst: true, foot }),
+    // `aria-controls` 指向这层 wrapper：DataTable 自己不长 id，按钮仍能关联到表体。
+    createElement(
+      "div",
+      { id: tableRegionId },
+      createElement(DataTable, {
+        columns,
+        rows,
+        stickyFirst: true,
+        foot,
+        ...(props.caption === undefined ? {} : { caption: props.caption }),
+      }),
+    ),
     ...(props.note === undefined
       ? []
       : [createElement("p", { className: `${NOTE} rtkc-tableNote` }, props.note)]),
@@ -289,15 +317,25 @@ function TableBlock(props: {
 function metricColumnsOf(
   t: Translate,
   form: InsightsForm,
+  /** 只在命令族表把「节省率」画成量条；其余表默认不画（比率不是可加量）。 */
   savingsMeter = false,
 ): readonly Column[] {
   const columns: Column[] = [
-    { key: "commands", label: t("colCommands"), numeric: true },
-    { key: "saved", label: t("colSaved"), numeric: true },
-    { key: "savings", label: t("colSavings"), numeric: true, meter: savingsMeter },
+    // 数值列定宽：身份列不写宽度，fixed 布局把剩余宽度给它（路径/命令名需要那点空间），
+    // 否则 stickyFirst 的 `width:100%` 会全压到最后一个数值列，表头与数字被推到最右。
+    { key: "commands", label: t("colCommands"), numeric: true, width: 80 },
+    { key: "saved", label: t("colSaved"), numeric: true, width: 96 },
+    // 带量条的列要容下 64px 轨道 + 8px 间距 + 最窄 38px 数值 + 24px 单元格 padding。
+    {
+      key: "savings",
+      label: t("colSavings"),
+      numeric: true,
+      meter: savingsMeter,
+      width: savingsMeter ? 134 : 88,
+    },
   ];
-  if (form === "pipe") {
-    columns.push({ key: "coverage", label: t("colCoverage"), numeric: true });
+  if (showCoverage(form)) {
+    columns.push({ key: "coverage", label: t("colCoverage"), numeric: true, width: 96 });
   }
   return columns;
 }
@@ -325,8 +363,9 @@ function cellsRow(
     { text: cells.saved, ratio: ratioOf(row.savedTokens, peaks.saved) },
     { text: cells.savings, ratio: ratioOf(row.savingsPct, 100) },
   ];
-  if (cells.coverage !== undefined) {
-    rowCells.push({ text: cells.coverage });
+  if (showCoverage(form)) {
+    // 列与单元格共用 `showCoverage`：形态判定只有一条，不会出现「列画了、格没画」。
+    rowCells.push({ text: cells.coverage ?? "—" });
   }
   return rowCells;
 }
@@ -334,13 +373,15 @@ function cellsRow(
 /** 按 filter 的明细。只有压缩形态有这一层。图按次数排名，表给全量精确值。 */
 export function FilterTable(props: {
   readonly t: Translate;
+  readonly form: InsightsForm;
   readonly rows: readonly FilterRow[];
 }): ReactNode {
-  const { t, rows } = props;
+  const { t, form, rows } = props;
   const peaks = {
     commands: peakOf(rows.map((row) => row.commands)),
     saved: peakOf(rows.map((row) => row.savedTokens)),
   };
+  const hasNegative = rows.some((row) => row.savedTokens < 0 || row.savingsPct < 0);
   return hbarCard({
     t,
     title: t("tableFilters"),
@@ -350,12 +391,13 @@ export function FilterTable(props: {
     bars: rows.map((row) => ({ name: row.name, value: row.commands })),
     detailColumns: [
       { key: "name", label: t("colName"), numeric: false, mono: true },
-      ...metricColumnsOf(t, "pipe"),
+      ...metricColumnsOf(t, form),
     ],
-    detailRows: rows.map((row) => [{ text: row.name }, ...cellsRow(row, "pipe", peaks)]),
+    detailRows: rows.map((row) => [{ text: row.name }, ...cellsRow(row, form, peaks)]),
     detailKeys: rows.map((row) => row.name),
-    detailFoot: t("workdirTableFoot"),
+    detailFoot: t("tableFoot"),
     detailCaption: t("filterTableCaption"),
+    ...(hasNegative ? { detailNote: t("negativeNote") } : {}),
   });
 }
 
@@ -364,6 +406,8 @@ export function CommandTable(props: {
   readonly t: Translate;
   readonly form: InsightsForm;
   readonly rows: readonly CommandRow[];
+  /** 数据集身份（形态:窗口:粒度）。变化时整表重挂，展开状态跟着收起。 */
+  readonly datasetKey?: string;
 }): ReactNode {
   const { t, form, rows } = props;
   const peaks = {
@@ -372,8 +416,11 @@ export function CommandTable(props: {
   };
   const hasNegative = rows.some((row) => row.savedTokens < 0 || row.savingsPct < 0);
   return createElement(TableBlock, {
+    // 同一数据集刷新（轮询）不重挂；切形态/窗口/粒度时重挂，`expanded` 回到首屏。
+    key: props.datasetKey ?? "rtk-command-table",
     t,
     title: t("tableCommands"),
+    caption: t("tableCommands"),
     columns: [
       { key: "family", label: t("colFamily"), numeric: false, mono: true },
       ...metricColumnsOf(t, form, true),
@@ -381,9 +428,9 @@ export function CommandTable(props: {
     rows: rows.map((row) => [{ text: row.family }, ...cellsRow(row, form, peaks)]),
     rowKeys: rows.map((row) => row.family),
     empty: t("tableEmpty"),
-    limit: 12,
+    limit: TABLE_ROW_LIMIT,
     expandable: true,
-    ...(hasNegative ? { note: t("commandNegativeNote") } : {}),
+    ...(hasNegative ? { note: t("negativeNote") } : {}),
   });
 }
 
@@ -395,6 +442,7 @@ export function WorkdirTable(props: {
 }): ReactNode {
   const { t, form, rows } = props;
   const peak = peakOf(rows.map((row) => row.commands));
+  const hasNegative = rows.some((row) => row.savedTokens < 0 || row.savingsPct < 0);
   return hbarCard({
     t,
     title: t("tableWorkdirs"),
@@ -403,10 +451,10 @@ export function WorkdirTable(props: {
     summary: t("workdirDetails", { total: String(rows.length) }),
     bars: rows.map((row) => ({ name: row.path, value: row.commands })),
     detailColumns: [
-      // 次数按个位写；表只给精确值与占最大目录的份额。
+      // 次数按个位写；表只给精确值与占最大目录的份额。路径列不写宽度，吃剩余空间。
       { key: "path", label: t("colWorkdir"), numeric: false, mono: true },
-      { key: "commands", label: t("colCommands"), numeric: true },
-      { key: "share", label: t("colShare"), numeric: true },
+      { key: "commands", label: t("colCommands"), numeric: true, width: 80 },
+      { key: "share", label: t("colShare"), numeric: true, width: 96 },
     ],
     detailRows: rows.map((row) => [
       { text: row.path },
@@ -414,8 +462,10 @@ export function WorkdirTable(props: {
       { text: formatPct(ratioOf(row.commands, peak) * 100) },
     ]),
     detailKeys: rows.map((row) => row.path),
-    detailFoot: t("workdirTableFoot"),
-    detailCaption: t("workdirTableCaption"),
+    detailFoot: t("tableFoot"),
+    // prefix 的条形/表是改写次数，pipe 是压缩次数；表名跟着形态走，读屏才不会念错。
+    detailCaption: t(form === "prefix" ? "workdirTableCaption" : "workdirTableCaptionPipe"),
+    ...(hasNegative ? { detailNote: t("negativeNote") } : {}),
   });
 }
 
@@ -425,32 +475,17 @@ export function WorkdirTable(props: {
  * 这张表是「0 次压缩」的可解释性来源：没有它，读者分不清「没命中 filter」与「命中了但收益
  * 太低」，而这两种结论指向完全不同的设置项。
  */
-/** 原因码是开放字符串：设计稿规定上限 40，超出按次数聚合为「其他（剩余 N 类）」弱色收尾。 */
-const MAX_PIE_REASONS = 40;
-
-function pieSlicesOf(rows: readonly SkipReasonRow[], t: Translate): PieSlice[] {
-  if (rows.length <= MAX_PIE_REASONS) {
-    return rows.map((row) => ({ name: row.reason, value: row.count }));
-  }
-  const head = rows
-    .slice(0, MAX_PIE_REASONS)
-    .map((row) => ({ name: row.reason, value: row.count }));
-  const tail = rows.slice(MAX_PIE_REASONS);
-  return [
-    ...head,
-    {
-      name: t("reasonsOtherCount", { count: String(tail.length) }),
-      value: tail.reduce((sum, row) => sum + row.count, 0),
-      muted: true,
-    },
-  ];
+/** 原因码是开放字符串：取数侧最多给 40 类；这里不再截断或聚合，拿到多少类就画多少片。
+ *  导出只为让测试直接核对「41 类仍保留 41 片」，不把这条规则藏在组件内部。 */
+export function pieSlicesOf(rows: readonly SkipReasonRow[]): PieSlice[] {
+  return rows.map((row) => ({ name: row.reason, value: row.count }));
 }
 
 /** 跳过原因构成：ECharts 实心饼（`renderPie()` 的等价实现），不是 SVG、也不是 CSS 锥形渐变。
  *
  * 设计稿 D 的五个硬要求都落在这里：`type:'pie'` 实心、`center:['40%','50%']` 右移图例、
- * 只有前 6 大片外置标签、`labelLayout` 防叠、右侧 `type:'scroll'` 图例带次数且可点击切换。
- * 图例与扇区同源，18 类不再聚合成「其余」；精确值仍在下方 details。
+ * 所有片都显示外置标签、`labelLayout` 防叠、右侧 `type:'scroll'` 图例带次数且可点击切换。
+ * 图例与扇区同源，40 类全部保留；精确值仍在下方 details。
  */
 function ReasonsPie(props: {
   readonly t: Translate;
@@ -461,7 +496,7 @@ function ReasonsPie(props: {
   const spec = useMemo<PieSpec>(
     () => ({
       kind: "pie",
-      slices: pieSlicesOf(rows, t),
+      slices: pieSlicesOf(rows),
       // 主题色在 hook 里从容器计算样式补齐；这里给空数组只表示「顺序由入口决定」。
       colors: [],
       textColor: "",
@@ -473,7 +508,6 @@ function ReasonsPie(props: {
       cardColor: "",
       pageColor: "",
       pageInactiveColor: "",
-      mutedColor: "",
       formatTooltip: ({ name, value, percent }) =>
         t("pieTooltip", {
           name,
@@ -489,7 +523,11 @@ function ReasonsPie(props: {
     return null;
   }
   const totalLabel = t("pieTotal", { total: String(total) });
-  const pieAria = `${t("tableReasons")} · ${totalLabel} · ${String(rows.length)} 类`;
+  const pieAria = t("pieAria", {
+    label: t("tableReasons"),
+    total: totalLabel,
+    count: String(rows.length),
+  });
   return createElement(
     "div",
     { className: "rtkc-pieEchartWrap" },
@@ -509,7 +547,10 @@ export function ReasonsTable(props: {
   readonly t: Translate;
   readonly rows: readonly SkipReasonRow[];
 }): ReactNode {
-  const { t, rows } = props;
+  const { t } = props;
+  // 组件边界也过滤 `count<=0`：`SkipReasonRowSchema` 允许 0，直接喂组件（测试、旧回执）时
+  // 总量可能为 0，而明细行仍会做 `count / total`。零行不是「占比 0%」，是这一天没有这个原因。
+  const rows = props.rows.filter((row) => Number.isFinite(row.count) && row.count > 0);
   const total = rows.reduce((sum, row) => sum + row.count, 0);
   const title = createElement("h3", { className: SECTION_TITLE }, t("tableReasons"));
   if (rows.length === 0) {
@@ -536,8 +577,8 @@ export function ReasonsTable(props: {
     dataTableOf({
       columns: [
         { key: "reason", label: t("colReason"), numeric: false },
-        { key: "count", label: t("colCount"), numeric: true },
-        { key: "share", label: t("colShareTotal"), numeric: true },
+        { key: "count", label: t("colCount"), numeric: true, width: 80 },
+        { key: "share", label: t("colShareTotal"), numeric: true, width: 96 },
       ],
       rows: rows.map((row) => [
         { text: row.reason },

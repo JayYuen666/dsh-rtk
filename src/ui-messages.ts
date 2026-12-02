@@ -210,8 +210,8 @@ export interface UiMessages {
   readonly colCommands: string;
   readonly colSaved: string;
   readonly colSavings: string;
-  /** 命令族表底注：账本里的负数不是渲染错误，是输出变长了。 */
-  readonly commandNegativeNote: string;
+  /** 明细表底注：账本里的负数不是渲染错误，是输出变长了。 */
+  readonly negativeNote: string;
   readonly colCoverage: string;
   readonly colReason: string;
   readonly colCount: string;
@@ -224,12 +224,15 @@ export interface UiMessages {
   readonly reasonsTableCaption: string;
   readonly reasonsTableFoot: string;
   readonly workdirTableCaption: string;
+  readonly workdirTableCaptionPipe: string;
   readonly filterTableCaption: string;
-  readonly workdirTableFoot: string;
+  readonly tableFoot: string;
   readonly workdirDetails: string;
   readonly filterDetails: string;
   /** 跳过原因构成卡右上角的总次数（{total}）。 */
   readonly pieTotal: string;
+  /** 饼图的读屏名称（label/total/count 三段，按当前语言拼接）。 */
+  readonly pieAria: string;
   readonly pieTooltip: string;
   readonly pieFailed: string;
   /** 行数超过单表上限时表脚的说明（total=总行数，limit=展示的上限）。 */
@@ -249,12 +252,16 @@ export interface UiMessages {
   readonly suggestUnusedFilter: string;
   readonly suggestPotentialFilter: string;
   readonly suggestLowYieldCommand: string;
-  /** 账本/统计不可用的六个原因码。空数组时整行不出现（两个形态都可用）。 */
+  /** 账本/统计/装配不可用的原因码。空数组时整行不出现（两个形态都可用）。 */
   readonly availPrefixReadonly: string;
   readonly availPrefixMissing: string;
   readonly availPrefixUnreadable: string;
   readonly availPrefixSchema: string;
   readonly availPrefixPtc: string;
+  /** 配置里把命令改写关了。与 `missing` 分开：那是「还没跑过」，这是「不会跑」。 */
+  readonly availPrefixOff: string;
+  /** 配置开着、但遮蔽层一次都没装上。与 `missing` 分开：这要去看日志里的那一行。 */
+  readonly availPrefixUnmounted: string;
   readonly availPipeUnavailable: string;
   /** rtk 自己那本账的对账信号（只在改写形态、账本可读、且数不为 0 时出现）。
    *  `{failures}`/`{recovered}`/`{rate}` 是解析失败数与回收率；`{oversized}` 是被 `rtk gain`
@@ -439,7 +446,7 @@ export const UI_MESSAGES: MessagesCatalog<UiMessages> = {
     colCommands: "次数",
     colSaved: "节省 token",
     colSavings: "节省率",
-    commandNegativeNote: "负值表示改写后输出反而变长；量条从 0 起画，数字保留原值。",
+    negativeNote: "负值表示改写后输出反而变长；量条从 0 起画，数字保留原值。",
     colCoverage: "覆盖率",
     colReason: "原因",
     colCount: "次数",
@@ -450,11 +457,13 @@ export const UI_MESSAGES: MessagesCatalog<UiMessages> = {
     reasonsTableCaption: "跳过原因构成完整表",
     reasonsTableFoot: "全量 {total} 类；表内滚动，不聚合「其他」。图与表共用同一数据源。",
     workdirTableCaption: "按目录改写次数完整表",
-    workdirTableFoot: "全量降序；条形图与表同源，表负责精确值与读屏。",
+    workdirTableCaptionPipe: "按目录压缩次数完整表",
+    tableFoot: "全量降序；条形图与表同源，表负责精确值与读屏。",
     workdirDetails: "查看完整目录表（{total} 行）",
     filterDetails: "查看完整过滤器表（{total} 行）",
     filterTableCaption: "按过滤器完整表",
     pieTotal: "共 {total} 次",
+    pieAria: "{label} · {total} · {count} 类",
     pieTooltip: "{name}　{value} 次（{percent}%）",
     pieFailed: "图表未能加载，精确值见下方明细",
     tableTruncated: "共 {total} 行，只展示节省最多的前 {limit} 行",
@@ -481,6 +490,10 @@ export const UI_MESSAGES: MessagesCatalog<UiMessages> = {
     availPrefixSchema: "dsh 的 rtk 账本形状不认识（rtk 大版本变了？）。",
     availPrefixPtc:
       "当前 agent 使用 PTC 根，只暴露 run_code，没有可遮蔽的 bash：prefix 未安装；pipe 仍可用。需要命令改写时请切换到原生工具根。",
+    availPrefixOff:
+      "命令改写已在设置里关闭：这个 host 不会改写命令，压缩（pipe）不受影响。要恢复改写，在设置卡里把「命令改写」档打开。",
+    availPrefixUnmounted:
+      "命令改写是开着的，但这台 host 里一次都没装上遮蔽层（没有可遮蔽的 shell、rtk 不在 PATH，或注册被拒）。原因见宿主日志里的 [rtk] prefix 那一行。",
     availPipeUnavailable:
       "统计库打不开（node:sqlite 不可用或文件损坏）：压缩统计不可用，压缩本身不受影响。",
     rtkSelfFailures:
@@ -659,7 +672,7 @@ export const UI_MESSAGES: MessagesCatalog<UiMessages> = {
     colCommands: "Calls",
     colSaved: "Tokens saved",
     colSavings: "Savings",
-    commandNegativeNote:
+    negativeNote:
       "A negative value means the rewrite produced more output; bars start at 0 while the number keeps its sign.",
     colCoverage: "Coverage",
     colReason: "Reason",
@@ -671,13 +684,15 @@ export const UI_MESSAGES: MessagesCatalog<UiMessages> = {
     reasonsTableCaption: "Complete skip-reason breakdown",
     reasonsTableFoot:
       'All {total} categories; scrolls in place, no "Other" rollup. The pie and the table share one source.',
-    workdirTableFoot:
+    tableFoot:
       "All rows in descending order; the bars and the table share one source, and the table carries exact values and screen-reader text.",
     workdirTableCaption: "Complete rewrite count by directory",
+    workdirTableCaptionPipe: "Complete compression count by directory",
     workdirDetails: "Show the full directory table ({total} rows)",
     filterDetails: "Show the full filter table ({total} rows)",
     filterTableCaption: "Complete by-filter table",
     pieTotal: "{total} total",
+    pieAria: "{label} · {total} · {count} categories",
     pieTooltip: "{name}  {value} calls ({percent}%)",
     pieFailed: "The chart did not load; exact values are in the table below",
     tableTruncated: "{total} rows total; showing the top {limit} by savings",
@@ -707,6 +722,10 @@ export const UI_MESSAGES: MessagesCatalog<UiMessages> = {
     availPrefixSchema: "The rtk ledger for dsh has an unrecognised shape (did rtk change majors?).",
     availPrefixPtc:
       "This agent uses a PTC root that exposes run_code without bash, so the prefix shadow is not installed; pipe remains available. Switch to a native tool root to enable command rewriting.",
+    availPrefixOff:
+      "Command rewriting is turned off in settings: this host will not rewrite commands; compression (pipe) is unaffected. Turn the rewriting option back on in the settings card to restore it.",
+    availPrefixUnmounted:
+      "Command rewriting is enabled, but the shadow layer was never installed on this host (no shell tool to shadow, rtk missing from PATH, or the registration was rejected). See the [rtk] prefix line in the host log.",
     availPipeUnavailable:
       "The stats database cannot be opened (node:sqlite missing or file corrupt): compression stats are unavailable, compression itself is unaffected.",
     rtkSelfFailures:

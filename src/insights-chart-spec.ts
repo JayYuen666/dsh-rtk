@@ -55,15 +55,13 @@ export interface ChartSpec {
 export interface PieSlice {
   readonly name: string;
   readonly value: number;
-  /** 超过 40 类时聚合出来的「其他」用弱色收尾，不参与类别色循环。 */
-  readonly muted?: boolean;
 }
 
-/** 设计稿 `renderPie()` 的饼图规格：不是环形，前 6 大片外置标签，右侧图例滚动分页。 */
+/** 设计稿 `renderPie()` 的饼图规格：不是环形，所有片都显示外置标签，右侧图例滚动分页。 */
 export interface PieSpec {
   readonly kind: "pie";
   readonly slices: readonly PieSlice[];
-  /** 类别色序列：业务 → chart-tools → chart-messages → warn → success-secondary → error-secondary。 */
+  /** 40 色序列：前 6 位取宿主语义色，其余由这 6 位派生深浅档，够 40 类不重复。 */
   readonly colors: readonly string[];
   readonly textColor: string;
   /** 片外标签文字色（设计稿 `renderPie()` 取 `--t2`，与图例同一档）。 */
@@ -78,7 +76,6 @@ export interface PieSpec {
   /** 图例翻页箭头（业务色）与非当前页箭头。 */
   readonly pageColor: string;
   readonly pageInactiveColor: string;
-  readonly mutedColor: string;
   readonly formatTooltip: (slice: {
     readonly name: string;
     readonly value: number;
@@ -96,6 +93,9 @@ export interface ChartHandle {
   readonly dispose: () => void;
   /** 容器尺寸变化后重算画布（观察器在入口侧，chunk 只认这把钥匙）。 */
   readonly resize: () => void;
+  /** 覆盖一层 ECharts loading（切换窗口时用）；旧版 chunk 可以没有。 */
+  readonly showLoading?: () => void;
+  readonly hideLoading?: () => void;
 }
 
 /** 图表块的导出面（chunk 侧实现，入口侧按这个形状用）。 */

@@ -53,6 +53,7 @@ import type { StatsStatus } from "./stats-shape.ts";
 
 import { commandFamilyOf } from "./command-family.ts";
 import { SANDBOX_MODE_READ_ONLY } from "./insights-shape.ts";
+import type { PrefixHealth } from "./prefix-health.ts";
 import { localDayKey, localMonthKey, localWeekKey, windowStartDay } from "./time-buckets.ts";
 
 /** 建议窗口：spec §8 规定「启用未命中」与「未启用但可匹配」看最近 30 天。 */
@@ -120,6 +121,14 @@ export interface InsightsServiceDeps {
   readonly sandboxMode: () => string | undefined;
   /** 当前装配周期内是否确认存在 PTC 根（只暴露 run_code、没有 bash）。 */
   readonly prefixPtc: () => boolean;
+  /**
+   * 命令改写这一层在运行期有没有装上（`off` / `ok` / `unmounted`）。
+   *
+   * 与账本的 `missing` 分工：账本的 `missing` 只说「这里没有数」，而这个位回答
+   * 「为什么没有数」。少了它，用户把开关打开、遮蔽层一次都没装上时，页面只会说
+   * 「还没有一次成功改写」，指向的是「去跑一条命令」而不是「去看日志里的那行播报」。
+   */
+  readonly prefixHealth: () => PrefixHealth;
   readonly enabledFilters: () => readonly string[];
   /**
    * 读面失败时的播报口。
@@ -205,6 +214,12 @@ function availabilityReasons(
   if (prefix === "ptc") {
     reasons.push("prefixPtc");
   }
+  if (prefix === "off") {
+    reasons.push("prefixOff");
+  }
+  if (prefix === "unmounted") {
+    reasons.push("prefixUnmounted");
+  }
   if (pipeUnavailable) {
     reasons.push("pipeUnavailable");
   }
@@ -216,13 +231,28 @@ function availabilityOf(
   ledger: LedgerRead,
   store: InsightsStore | undefined,
   prefixPtc: boolean,
+  health: PrefixHealth,
 ): Availability {
   const pipeUnavailable = store === undefined;
   let prefix: Availability["prefix"];
   if (prefixPtc) {
     prefix = "ptc";
   } else if (ledger.readonly) {
+    // 只读沙箱讲的是「读不到 rtk 的账本」，与「改写被关掉」不是同一维度：
+    // 前者是这台 host 的读权限，后者是用户的选择，不能让后者把前者顶掉。
     prefix = "readonly";
+  } else if (health === "off") {
+    // 用户自己关的改写：**不**从账本读，否则会把「关掉了」说成「还没跑过」，
+    // 下一步动作就会指错方向（去跑一条命令，而实际只要把开关打开）。
+    prefix = "off";
+  } else if (ledger.result.availability === "schema") {
+    // 账本形状不认识是更硬的证据：这时连「装没装上」都无从谈起，
+    // 报 `unmounted` 会让人去查安装而放过版本错配。
+    prefix = "schema";
+  } else if (health === "unmounted") {
+    // 配置开着、尝试过、但一次都没装上：账本一定是 `missing`，可那句
+    // 「还没有一次成功改写」把「装不上」误报成「还没试过」。
+    prefix = "unmounted";
   } else {
     prefix = ledger.result.availability;
   }
@@ -634,7 +664,8 @@ function pipeFilterSuggestions(
       });
     }
   }
-  for (const name of enabled) {
+  // `enabledFilters` 是用户配置，理论上可以重复；去重后同一 filter 只报一条「未命中」。
+  for (const name of new Set(enabled)) {
     if (!groups.has(name)) {
       suggestions.push({
         kind: "unused-filter",
@@ -770,7 +801,11 @@ interface SharedRead {
 function reasonRowsOf(rows: readonly ReasonRow[]): { reason: string; count: number }[] {
   const totals = new Map<string, number>();
   for (const row of rows) {
-    totals.set(row.reason, (totals.get(row.reason) ?? 0) + row.count);
+    // `count=0` 是「这一天没有这个原因」的记账，不是可展示的占比分母。旧库/手工改库可能
+    // 留下 0 行；把它带进界面会让 `count / total` 变成 NaN（总量也为 0 时）。
+    if (Number.isFinite(row.count) && row.count > 0) {
+      totals.set(row.reason, (totals.get(row.reason) ?? 0) + row.count);
+    }
   }
   return Array.from(totals, ([reason, count]) => ({ reason, count })).toSorted(
     (left, right) => right.count - left.count,
@@ -870,6 +905,28 @@ async function readLedger(
   return { result: await deps.ledger.read(request), readonly: false };
 }
 
+/**
+ * 回执要的那份账本读面。
+ *
+ * 「改写被关掉」时不碰 rtk 的库（读它既没用，也会把「关掉了」说成「还没跑过」），但
+ * read-only 那一位不能跟着一起丢：它讲的是这台 host 读不读得到账本，与用户关不关改写
+ * 是两回事，界面要据此分两句不同的话。
+ */
+async function ledgerFor(
+  deps: InsightsServiceDeps,
+  request: InsightsRequest,
+  prefixPtc: boolean,
+  health: PrefixHealth,
+): Promise<LedgerRead> {
+  if (health !== "off") {
+    return readLedger(deps, request, prefixPtc);
+  }
+  return {
+    result: emptyLedger("missing"),
+    readonly: deps.sandboxMode() === SANDBOX_MODE_READ_ONLY,
+  };
+}
+
 /** 概览用的固定请求（只关心「今天」，形态取 prefix，粒度取日）。 */
 const OVERVIEW_REQUEST: InsightsRequest = {
   form: "prefix",
@@ -943,7 +1000,8 @@ export function createInsightsService(deps: InsightsServiceDeps): InsightsServic
     const today = localDayKey(now);
     const start = windowStartDay(OVERVIEW_DAYS, now);
     const prefixPtc = deps.prefixPtc();
-    const ledger = await readLedger(deps, OVERVIEW_REQUEST, prefixPtc);
+    const health = deps.prefixHealth();
+    const ledger = await ledgerFor(deps, OVERVIEW_REQUEST, prefixPtc, health);
     const store = guardedStoreOf(deps.store(), deps.warn);
     return {
       today: {
@@ -954,7 +1012,7 @@ export function createInsightsService(deps: InsightsServiceDeps): InsightsServic
           today,
         ),
       },
-      availability: availabilityOf(ledger, store, prefixPtc),
+      availability: availabilityOf(ledger, store, prefixPtc, health),
       legacy: store?.readLegacy() ?? null,
     };
   };
@@ -965,7 +1023,8 @@ export function createInsightsService(deps: InsightsServiceDeps): InsightsServic
     const start = windowStartDay(request.rangeDays, now);
     const today = localDayKey(now);
     const prefixPtc = deps.prefixPtc();
-    const ledger = await readLedger(deps, request, prefixPtc);
+    const health = deps.prefixHealth();
+    const ledger = await ledgerFor(deps, request, prefixPtc, health);
     const store = guardedStoreOf(deps.store(), deps.warn);
     return {
       request,
@@ -974,7 +1033,7 @@ export function createInsightsService(deps: InsightsServiceDeps): InsightsServic
       ledger: ledger.result,
       store,
       enabled: store === undefined ? [] : deps.enabledFilters(),
-      availability: availabilityOf(ledger, store, prefixPtc),
+      availability: availabilityOf(ledger, store, prefixPtc, health),
       todayBoth: {
         prefix: todayPrefix(store?.readPrefixDays(start) ?? [], ledger.result, today),
         pipe: todayPipe(

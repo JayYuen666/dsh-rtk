@@ -200,6 +200,7 @@ const SAFE_SVG = `<svg width="1180" height="720" viewBox="0 0 1180 720" role="im
 describe("detail pages reference the local images", () => {
   it("each detail lists exactly its expected images with informative alt text", async () => {
     const results = await Promise.all(DETAILS.map((entry) => detailProblems(entry)));
+
     expect(results).toStrictEqual(DETAILS.map(() => []));
   });
 
@@ -212,6 +213,7 @@ describe("detail pages reference the local images", () => {
           },
       ),
     );
+
     expect(locales.map((locale) => locale.meta?.detail)).toStrictEqual(
       DETAILS.map((entry) => entry.file),
     );
@@ -255,19 +257,23 @@ describe("svg poster contract", () => {
   it("every check rejects its own mutation", () => {
     for (const mutation of mutations) {
       const mutated = mutation.change(SAFE_SVG);
+
       expect(mutated).not.toBe(SAFE_SVG);
+
       const problems: string[] = [];
       pushIf(problems, EXTERNAL_REFERENCE_PATTERN.test(mutated), EXTERNAL_REFERENCE);
       pushIf(problems, SCRIPT_PATTERN.test(mutated), FORBIDDEN_SCRIPT);
       pushIf(problems, FOREIGN_OBJECT_PATTERN.test(mutated), FORBIDDEN_FOREIGN_OBJECT);
       pushIf(problems, EVENT_ATTRIBUTE_PATTERN.test(mutated), EVENT_ATTRIBUTES);
       checkReferences(mutated, problems);
+
       expect(problems).toContain(mutation.expected);
     }
   });
 
   it("poster size and accessibility shell are structural", async () => {
     const source = await readFile(path.join(pkgDir, MUTATION_TARGET), "utf8");
+
     expect(svgSizeProblems(source)).toStrictEqual([]);
     expect(source).toContain('role="img"');
   });

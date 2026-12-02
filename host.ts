@@ -62,6 +62,8 @@ import { createInsightsService } from "./lib/insights-service.ts";
 import { createDeferredInsights } from "./lib/insights-sink.ts";
 import { MESSAGES } from "./lib/messages.ts";
 import type { Messages } from "./lib/messages.ts";
+import { prefixHealthOf } from "./lib/prefix-health.ts";
+import type { PrefixHealth, PrefixMountState } from "./lib/prefix-health.ts";
 import { findOnPath, pipeStructuralReject } from "./lib/prefix-safety.ts";
 import { registerUsageSkill, USAGE_ORDER, USAGE_SECTION } from "./lib/skill.ts";
 import { createRewriter } from "./lib/rewrite.ts";
@@ -176,6 +178,17 @@ export function toolOrUndefined(tools: ToolsFace, name: string, agent: Agent): u
 }
 
 /**
+ * 可被遮蔽的 shell 工具名，按优先级排列。
+ *
+ * 只查 `bash` 在 Windows 上是**必然装不上**的：web profile 的 `tool-bash` 在 win32 上被
+ * `disabled: !!js process.platform === 'win32'` 关掉，那个平台只有 `pwsh`
+ * （`dsh-tool-pwsh` 反过来在非 win32 上 disabled）。于是症状与本次真机故障同形：
+ * 前缀层（改写）零记录、pipe（输出压缩）一切正常——因为 pipe 只看 `tools/post-execute`
+ * 收到的工具名，不依赖遮蔽层。多候选按顺序取第一枚能拿到定义的就是这个缺口的修法。
+ */
+const SHELL_TOOL_CANDIDATES = ["bash", "pwsh"] as const;
+
+/**
  * 官方 SystemPrompt（`@deepseek-ai/dsh-system-prompt` 的 cordis Service，带 private 字段 →
  * 名义比较）的方法子集投影：本包只 `section()` 注册常驻摘要段。
  *
@@ -222,6 +235,8 @@ export type PostExecuteListener = (
 export interface HostEvents {
   readonly "agent/created": (payload: { agent: Agent }) => void;
   readonly "tools/post-execute": PostExecuteListener;
+  /** 工具图变化（preset 重新组合、别家条目增删）。复核遮蔽层是否仍然生效用这一条。 */
+  readonly "tools/change": () => void;
 }
 
 /**
@@ -347,6 +362,15 @@ export interface PrefixDeps {
    */
   readonly insights: { readonly recordPrefix: (input: PrefixRecord) => void };
   /**
+   * 遮蔽层的安装记录（只增不减）。
+   *
+   * `installPrefixShadow` 的每条早退都只有一行日志，而日志默认不可见、也读不回运行期；
+   * 于是「配置开着、一次都没装成」在数据面与「还没跑过命令」长得一模一样。这个记录位
+   * 由装配层读给 Insights，让卡片能说出「装不上」而不是「还没有账本」。它属于依赖面而不是
+   * `PrefixOptions`：Options 装的是用户配置，这是装配期观察结果。
+   */
+  readonly health: PrefixMountState;
+  /**
    * 当前 agent 是 PTC 根时通知装配层一次。
    *
    * PTC 根只公开 `run_code`，没有可遮蔽的 `bash`；这不是普通缺失，Insights 必须把它
@@ -455,6 +479,27 @@ function isToolDefinition(value: unknown): value is ToolDefinition {
 const RTK_SHADOW_MARKER = Symbol.for("jayyuen66.dsh-rtk.shadow");
 
 /** 这个工具体是不是本插件装上去的遮蔽体（按运行期事实判，不靠类型断言）。 */
+/**
+ * 按候选顺序取第一枚可遮蔽的 shell 工具。
+ *
+ * 返回 `name` 只用于两件事：替身注册后的自检要按**同一个名字**再读一次；诊断信息里点名
+ * 到底是哪一枚工具。判定标准与 `isToolDefinition` 一致（那是宿主 register 的硬要求）。
+ */
+function resolveShellTool(
+  tools: ToolsFace,
+  agent: Agent,
+): { readonly name: string; readonly definition: ToolDefinition } | undefined {
+  let resolved: { readonly name: string; readonly definition: ToolDefinition } | undefined;
+  for (const name of SHELL_TOOL_CANDIDATES) {
+    const definition = toolOrUndefined(tools, name, agent);
+    if (isToolDefinition(definition)) {
+      resolved = { name, definition };
+      break;
+    }
+  }
+  return resolved;
+}
+
 function isRtkShadow(value: unknown): boolean {
   return (
     typeof value === "object" && value !== null && Reflect.get(value, RTK_SHADOW_MARKER) === true
@@ -908,6 +953,11 @@ export function installPrefixShadow(
   deps: PrefixDeps,
 ): void {
   if (findOnPath("rtk") === undefined) {
+    // 没有 rtk 时 prefix 连 spawn 的机会都没有，pipe 那一路还会照常跑（它用同一枚二进制，
+    // 但只在真的改写/压缩时才 spawn）。这同样必须是**默认可见**的一句。
+    /* v8 ignore next 1 —— PATH 上没有 rtk 是部署态：沙箱测试进程总有 homebrew，造这个态要改全局 PATH */
+    deps.health.failed = true;
+    options.warn?.("[rtk] prefix: rtk is not on PATH; command rewriting unavailable");
     return;
   }
   // 账本目录在这里建：走到这一行才说明「这次装配真的要记账」。
@@ -934,6 +984,15 @@ export function installPrefixShadow(
     options.warn?.(line);
   };
 
+  // 卡片上把 prefix 那一档关掉时，「改写」这条链本来就不该记分母——但**页面上只会看到 0**
+  // （availability 的 `missing` 文案说的是「还没有过一次成功改写」）。装配期按当时的形态播报
+  // 一次，让「用户自己关的」与「装不上」在日志里分开。运行期再改由下一次调用现读，不重复播报。
+  if (options.enabled() && !options.forms().includes("prefix")) {
+    report(
+      '[rtk] prefix: command rewriting is off (enabledForms has no "prefix"); only output compression runs',
+    );
+  }
+
   /**
    * 给一个 agent 装上遮蔽层。
    *
@@ -950,11 +1009,15 @@ export function installPrefixShadow(
     // 而日志里一个字都没有。这一格是本仓唯一没法靠单测发现、必须真宿主才暴露的缺陷。
     //
     // 读成 `unknown` 再收窄：`get` 的返回类型是宿主的编译期承诺，不是运行期事实。
-    const found: unknown = toolOrUndefined(ctx.tools, "bash", agent);
-    if (!isToolDefinition(found)) {
-      // PTC 根只公开 `run_code`，没有可直接遮蔽的 `bash`。先按同一 agent 作用域确认
+    const shell = resolveShellTool(ctx.tools, agent);
+    if (shell === undefined) {
+      // PTC 根只公开 `run_code`，没有可直接遮蔽的 shell。先按同一 agent 作用域确认
       // 这一点：确认后明确降级，不去尝试未公开的子调用绑定；pipe 的 post-execute
-      // 监听与统计读面仍照常装配。普通缺失继续只走诊断日志，避免改变原生缺失时的行为。
+      // 监听与统计读面仍照常装配。
+      //
+      // 普通缺失**必须**走 `report`（log + warn）：默认 `logFilterMode: off` 下 `options.log`
+      // 是 undefined，这一句曾经等于不存在——真机症状正是「卡片上开着、统计里 0 次、日志里
+      // 一个字都没有」。宁可默认配置下多一行告警，也不要再让「没装上」与「没数据」长得一样。
       const runCode: unknown = toolOrUndefined(ctx.tools, "run_code", agent);
       if (isToolDefinition(runCode)) {
         deps.onPtcRoot?.();
@@ -962,10 +1025,14 @@ export function installPrefixShadow(
           "[rtk] prefix: PTC root exposes run_code without bash; prefix shadow not installed; pipe remains available (use a native tool root for prefix)",
         );
       } else {
-        options.log?.("[rtk] prefix: this agent has no executable bash tool; shadow not installed");
+        // 这是「配置开着、却没有 shell 可遮蔽」的常态失败：记进 health，卡片才不会把
+        // 「遮蔽层没装」报成「还没跑过命令」。
+        deps.health.failed = true;
+        report("[rtk] prefix: this agent exposes no shell tool (bash/pwsh); shadow not installed");
       }
       return;
     }
+    const found: ToolDefinition = shell.definition;
     // **让路**：解析出来的已经是本插件装上去的遮蔽体，说明另一个实例先到了。
     //
     // 这不是理论情形：market 的热挂子树用 `file://…/host.js` 直连产物，与 bundle 层的裸包名
@@ -1044,7 +1111,38 @@ export function installPrefixShadow(
     if (ledger.writableDir !== undefined) {
       registerRtkWritableRoot(ctx, agent, ledger.writableDir, report);
     }
-    ctx.effect(() => agent.ctx.tools.register(shadow), "rtk: prefix shadow");
+    try {
+      ctx.effect(() => agent.ctx.tools.register(shadow), "rtk: prefix shadow");
+    } catch (error) {
+      // 同作用域里已有同名工具（宿主原文：'duplicates within one layer … fail'）会让注册抛错。
+      // 这里绝不能把异常穿回 `agent/created` 的监听器：那会把「改写没装上」升级成装配期错误，
+      // 而 pipe 的监听器与统计读面其实都还能用。
+      //
+      // v8 忽略下面这一行：真机上这条只有「宿主先在同一作用域里放了同名工具」才会走到，
+      // 而那样一来 register 会抛、遮蔽层本来就不存在——沙箱与单测造不出这个态（真 registry
+      // 里同名注册是宿主自己的硬错误）。宁可留着这条播报，也不把它删成静默。
+      /* v8 ignore next 5 —— 见上：只有真宿主同作用域重复注册才会抛到这里 */
+      deps.health.failed = true;
+      report(
+        `[rtk] prefix: cannot register the ${shell.name} shadow (${String(error)}); command rewriting stays off for this agent`,
+      );
+      return;
+    }
+    // 注册成功是「这一台 host 里确实装上过」的唯一正面证据：单看账本分不出
+    // 「还没跑过命令」与「遮蔽层根本没装」。
+    deps.health.installed = true;
+    // **装完立刻验一次**。宿主 register 的返回与「这个 agent 视图里现在解析到谁」是两件事，
+    // 换作用域、层间覆盖、同名定义被别的条目替换，都会让下一次 `get` 拿到别人那份。
+    // 这一步是本次真机故障唯一能在默认配置下自证的探针：读到不是我们的替身就当场播报。
+    const resolved = toolOrUndefined(ctx.tools, shell.name, agent);
+    /* v8 ignore next 6 —— 真宿主里 register 成功之后 get 必然解析回这份替身；这一格是给
+       「层间覆盖 / 作用域被换掉」留下的现场播报，沙箱复现不出来 */
+    if (!isRtkShadow(resolved)) {
+      deps.health.failed = true;
+      report(
+        `[rtk] prefix: the ${shell.name} shadow was registered but this agent still resolves another definition; command rewriting may not run`,
+      );
+    }
   };
 
   /**
@@ -1054,8 +1152,12 @@ export function installPrefixShadow(
    * one layer … fail'）。去重按 `Agent.id`——它就是 SessionId，宿主内唯一且稳定。
    */
   const installed = new Set<string>();
-  const installOnce = (agent: Agent): void => {
-    if (installed.has(agent.id)) {
+  /**
+   * @param agent - 目标 agent
+   * @param force - 已装过也要再走一次（`tools/change` 复核用：「装过」不等于「现在还生效」）
+   */
+  const installOnce = (agent: Agent, force = false): void => {
+    if (!force && installed.has(agent.id)) {
       return;
     }
     installed.add(agent.id);
@@ -1071,6 +1173,21 @@ export function installPrefixShadow(
   for (const live of readLiveAgents(ctx)) {
     installOnce(live);
   }
+
+  // **工具图变了就重新对一遍账**。`agent/created` 只发生一次；而 preset 重新组合
+  // （`tools/change`）、别家插件在同一作用域后注册同名工具、或那次注册被宿主回收，
+  // 都会让「装过」与「还生效」分家。去重集合按 agent.id 记的是「装过」，不是「现在还在」，
+  // 所以这里单独走一条复核：解析到的不是我们的替身就再装一次，装不上就播报。
+  ctx.on("tools/change", () => {
+    for (const live of readLiveAgents(ctx)) {
+      const shell = resolveShellTool(ctx.tools, live);
+      if (shell !== undefined && !isRtkShadow(shell.definition)) {
+        /* v8 ignore next 2 —— 复核时「替身不在场」这一格要真宿主把已注册的遮蔽体换掉才会出现，
+           沙箱造不出来；它能走到时这里就是把遮蔽层装回去的唯一路径 */
+        installOnce(live, true);
+      }
+    }
+  });
 }
 
 /**
@@ -2420,6 +2537,27 @@ export function formsReaderOf(config: Config): () => readonly string[] {
 }
 
 /**
+ * 卡片那一格「命令改写是否在跑」的取值口。
+ *
+ * 三个字段都是活值：`enabledForms` 是 volatile（卡片改完下一次读页面就该按新值算），
+ * `enabled` 缺席时按「探测说支持」推算——与装配期决定装不装遮蔽层同源，而不是另立一套口径。
+ * 拆成函数还让 `apply` 不越过 `max-lines-per-function` 的门。
+ */
+export function prefixHealthReaderOf(
+  config: Config,
+  supported: () => boolean | undefined,
+  mounted: PrefixMountState,
+): () => PrefixHealth {
+  return () =>
+    prefixHealthOf({
+      enabled: config.enabled.get() ?? supported() === true,
+      forms: formsOr(config.enabledForms.get()),
+      supported: supported(),
+      mounted,
+    });
+}
+
+/**
  * volatile 字段的兜底口径（`get()` 交回 `undefined` 时用哪个值）。
  *
  * 九处读面都过它，而不是各自写 `?? 字面量`：那些字面量里每一个都必须与 schema 的 `.default()`
@@ -2726,6 +2864,10 @@ function apply(ctx: unknown, config: Config): void {
   // PTC 根没有 bash 可遮蔽；一旦某个 agent 命中这个形状，当前装配周期内的 Insights
   // 都把 prefix 标成明确不可用。状态由 agent 创建/晚装载补装两条路径共同写入。
   let prefixPtc = false;
+  // 遮蔽层的安装记录（与 `prefixPtc` 同一时机写入）。分开两份而不是合成一个枚举：
+  // 一台 host 里可以并存「某个 agent 是 PTC 根」与「另一个 agent 上装成了」两种情况，
+  // 合成一个值会让后者的正面证据被前者覆盖。
+  const prefixMounted: PrefixMountState = { installed: false, failed: false };
 
   // 4b. 分形态统计账本：插件的 `dsh_*` 表写进**同一个 dsh 账本**（`$DSH_HOME/rtk/history.db`），
   //     因此改写行与压缩计数在同一份文件里、两个进程各写自己的表；用户的全局账本一行不动。
@@ -2771,7 +2913,11 @@ function apply(ctx: unknown, config: Config): void {
     (result) => {
       probed = result;
     },
-    hookEnv === undefined ? undefined : () => void validateHookPipeline(host, hookEnv),
+    hookEnv === undefined
+      ? undefined
+      : () => {
+          void validateHookPipeline(host, hookEnv);
+        },
   );
 
   /**
@@ -2809,6 +2955,7 @@ function apply(ctx: unknown, config: Config): void {
       rewriteCache,
       rewrittenCalls,
       insights: insights.sink,
+      health: prefixMounted,
       onPtcRoot: () => {
         prefixPtc = true;
       },
@@ -2850,6 +2997,8 @@ function apply(ctx: unknown, config: Config): void {
     status,
     sandboxMode: () => sandboxModeOf(host),
     prefixPtc: () => prefixPtc,
+    // 现读而不是快照：`enabledForms` 是 volatile，卡片改完下一次读页面就该按新值算。
+    prefixHealth: prefixHealthReaderOf(config, supported, prefixMounted),
     enabledFilters: () => [...withDefault(config.enabledFilters.get(), DEFAULT_ENABLED_FILTERS)],
     // 读面读不出来时留一行：那是「窗口里没有数据」与「库读不到」的唯一区别，
     // 而这个区别在界面上只体现为一句空窗口。

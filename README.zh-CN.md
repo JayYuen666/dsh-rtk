@@ -93,7 +93,7 @@ dsh plugin --profile web add @jayyuen66/dsh-rtk
 
 - `dsh.bundle.patch` 指向 `cordis.patch.yml`，它的 `insert:` 块含一条 `- id: dsh-plugin-shared` 供应行（必须保持开启；停用后卡片会失去 shared 组件供应），再加一条 `- id: rtk`、`name: "@jayyuen66/dsh-rtk"`——**裸包名**才让宿主去扫客户端那一半。卡片组件来自 shared 的客户端行，以 `@jayyuen66/dsh-plugin-shared/client` 外置；宿主模块表提供 `react`、`zod` 与这条 shared 供应。
 
-bundle 顺序也会决定这件事：alpha.3 起，多个 bundle 插入同名 `dsh-plugin-shared` 行时，由 `dsh.profile.bundles` 里最靠前且声明该依赖的 bundle 决定加载哪份。请让最终拿到的那份不低于本包声明的版本；混装新旧插件时先统一升级。 本版起的客户端样式表（`meta.stylesheets`）与 `ProgressBar` 需要 shared `0.3.2` 或更晚；`^0.3.1` 的范围只为兼容旧插件，发布与单仓 CI 请以 `0.3.2` 作为实际下限。
+bundle 顺序也会决定这件事：alpha.3 起，多个 bundle 插入同名 `dsh-plugin-shared` 行时，由 `dsh.profile.bundles` 里最靠前且声明该依赖的 bundle 决定加载哪份。请让最终拿到的那份不低于本包声明的版本；混装新旧插件时先统一升级。 本版起的客户端样式表（`meta.stylesheets`）、`ProgressBar` 与保存回路的 `useInvalidFields.clear({ guard })` 需要 shared `0.3.3` 或更晚；`^0.3.1` / `^0.3.2` 的范围只为兼容旧插件，发布与单仓 CI 请以 `0.3.3` 作为实际下限。
 - 缺任何一个注入面都会让 cordis 不激活该条目（启动诊断：`pending (waiting for service: …)`）；ctx 形状不对则应用 apply 时抛 `required services … missing`。
 - 部署默认值写在注册行的 `config:` 上；优先级是卡片运行值 > 注册行 config > schema `.default()`。`enabled` 没有静态 `.default()`：未设置时按 rtk 版本探测结果兜底。
 - **总开关跟随 rtk 就绪状态。** 未显式设置 `enabled` 时，rtk 缺失或低于支持下限就保持关闭，检测到受支持版本才默认开启。`prefix` 是默认形态；手动关掉或打开会固定你的选择。开关与形态选择都在下一次工具调用时生效。
@@ -109,7 +109,7 @@ bundle 顺序也会决定这件事：alpha.3 起，多个 bundle 插入同名 `d
 | 复合命令 | 逐段改写：只换承载输出的那一段 | 整条命令的输出一起压 |
 | 默认 | `enabled` 打开时启用 | 关闭——它改的是模型看到的输出，交给人显式打开 |
 
-`prefix` 只挂到 agent 的 `bash` 工具上；`pwsh` 的输出由 `pipe` 形态覆盖。Windows 宿主上没有 `bash` 工具时，`prefix` 没有可遮蔽的对象，会保持不生效，`pipe` 照常工作。PTC 根是另一种情况：它只暴露 `run_code`，因此插件不安装 prefix 遮蔽体，也不尝试绑定未公开的子调用钩子。宿主日志与 Insights 会用 `prefixPtc` 原因码明确报告这次降级；`pipe` 仍可用。需要命令改写时，请把 agent 切回原生工具根。
+`prefix` 遮蔽的是 agent 真正暴露的那枚 shell：先找 `bash`，没有再找 `pwsh`。Windows 宿主就是后者的常态形状——官方 `tool-bash` 在那里按设计被禁用，agent 拿到的是 `pwsh`，改写照常经过它工作。任何让遮蔽层装不上的原因（`rtk` 不在 `PATH`、一个 shell 工具都没有、`enabledForms` 不含 `prefix`、注册被拒）都会在**默认日志级别**播报一次；`tools/change` 之后还会对在用 agent 逐位复核，晚到的同名注册无法悄悄把它顶掉。PTC 根是另一种情况：它只暴露 `run_code`，因此插件不安装 prefix 遮蔽体，也不尝试绑定未公开的子调用钩子。宿主日志与 Insights 会用 `prefixPtc` 原因码明确报告这次降级；`pipe` 仍可用。需要命令改写时，请把 agent 切回原生工具根。
 
 `prefix` 的复合命令处理值得单独说一句：rtk 自己就是逐段改写的（`discover/registry.rs` 的 `rewrite_compound`），实测 `cd /tmp && cargo test` 的产物是 `cd /tmp && rtk cargo test`。插件把原命令与产物各拆成若干段，要求**分隔符序列逐一相同**、并让每一段各自通过 P1~P4 校验（没被动过的段逐字符不变，被动过的那段只允许在命令前多一个 `rtk `；`env` / `command` / `time` / `nohup` 与环境变量赋值这类透明 wrapper 可以留在 `rtk` 之前，例如 `env FOO=1 cargo test` → `env FOO=1 rtk cargo test`；`sudo` / `uv run` / `timeout` / `nice` / `xargs` 这类会改变退出码或输出语义的 wrapper 仍被拒绝）。改成别的形状一律拒绝、原命令执行。
 
@@ -148,7 +148,7 @@ bundle 顺序也会决定这件事：alpha.3 起，多个 bundle 插入同名 `d
 - **为什么这次没压**：最近一条事件 + 窗口内的原因 Top。
 - **明细表**：prefix 按被改写的那几段折出的命令家族与工作目录，pipe 按 filter、命令家族与工作目录。复合命令只算真的被加过 `rtk` 的段——rtk 的账本本身就是一段一行，`cd x && rtk git diff && rtk cargo test` 落成 `git diff` 与 `cargo test` 两行，`cd x` 没有行。
 - **建议区**：低收益 filter、已启用却从没命中、没启用但明显可压、低收益命令家族。
-- **数据说明**：起始日，以及读不到账本时的具体原因（只读沙箱、库不存在、读坏了、形状不对）；agent 使用 PTC 根、没有 prefix 遮蔽体时也在这里说明。
+- **数据说明**：起始日，以及读不到账本时的具体原因（只读沙箱、库不存在、读坏了、形状不对）；agent 使用 PTC 根、改写已在设置里关掉、或开着却一次都没装上遮蔽体时也在这里分别说明。
 
 图表用 [Apache ECharts](https://echarts.apache.org/) 6.1，**按需加载**：它不在入口 bundle 里，只有真的打开这一页才下载那份五十多万字节的图表代码（包内 chunk `client.insights-echarts.js`，宿主按 `require.async` 拉；切换页签不会重复下载）。设置卡那两柱图与它共用同一份。许可与版权声明在 `THIRD_PARTY_NOTICES.md`。
 

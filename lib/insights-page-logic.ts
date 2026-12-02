@@ -8,6 +8,7 @@ import type {
   FormToday,
   InsightsForm,
   InsightsRequest,
+  InsightsResponse,
   LastEvent,
   SeriesPoint,
   StatsOverview,
@@ -49,6 +50,26 @@ export interface ViewState {
 
 /** 首屏：改写形态 + 7 天 + 按日。选它是因为「昨天到今天」是新装用户唯一有数据的一段。 */
 export const INITIAL_STATE: ViewState = { form: "prefix", rangeDays: 7, granularity: "day" };
+
+/** 页面内容的状态：有回执时以回执自己的三位为准。
+ *
+ * 切换窗口/粒度后，控件会立刻变成新选择，但新回执还没回来；此时若拿旧回执按新窗口重算，
+ * 图会先被补零/截断成一段错数据，等新回执到了再重画一次。内容跟着回执走，旧数据就停在
+ * 原来的窗口里，直到新回执一次性替换。
+ */
+export function shownStateOf(
+  state: ViewState,
+  response: Pick<InsightsResponse, "form" | "rangeDays" | "granularity"> | undefined,
+): ViewState {
+  if (response === undefined) {
+    return state;
+  }
+  return {
+    form: response.form,
+    rangeDays: response.rangeDays,
+    granularity: response.granularity,
+  };
+}
 
 /** 状态 → 请求。三个字段逐一搬过去，不夹带 UI 状态（`pending`/`stale` 不进线上）。 */
 export function requestOf(state: ViewState): InsightsRequest {
@@ -666,7 +687,11 @@ const SUGGESTION_KEYS: Readonly<Record<Suggestion["kind"], SuggestionLine["messa
   "low-yield-command": "suggestLowYieldCommand",
 };
 
-/** 建议 → 行。`severity` 只影响语气色，文案里不重复「警告」二字。 */
+/** 建议 → 行。`severity` 只影响语气色，文案里不重复「警告」二字。
+ *
+ * 行键带上 `kind`：同一个 filter 可以同时出现在「低收益」与「potential」两类建议里，
+ * 它们共享 service 给的 `key`（filter 名）。只拿 `key` 当 React key 会让两条并列的建议
+ * 撞键；`kind` 是这里唯一稳定的区分位。 */
 export function suggestionLineOf(suggestion: Suggestion): SuggestionLine {
   let tone: SuggestionLine["tone"] = "info";
   if (suggestion.kind === "unused-filter") {
@@ -675,7 +700,7 @@ export function suggestionLineOf(suggestion: Suggestion): SuggestionLine {
     tone = "warn";
   }
   return {
-    key: suggestion.key,
+    key: `${suggestion.kind}:${suggestion.key}`,
     messageKey: SUGGESTION_KEYS[suggestion.kind],
     values: valuesOf(suggestion.params),
     tone,
@@ -740,8 +765,13 @@ export interface CellValues {
   readonly commands: string;
   readonly saved: string;
   readonly savings: string;
-  /** 压缩形态才有；改写形态是 `undefined`，调用方须整列省略。 */
+  /** 压缩形态才有；改写形态是 `undefined`。调用方用 `showCoverage(form)` 决定整列省略。 */
   readonly coverage: string | undefined;
+}
+
+/** 覆盖率是否属于这个形态：prefix 没有分子分母，pipe 才有。列与单元格共用这一条判据。 */
+export function showCoverage(form: InsightsForm): boolean {
+  return form === "pipe";
 }
 
 /** 一行的数值单元。`coverage` 只在压缩形态填值。 */
@@ -760,6 +790,6 @@ export function cellsOf(
     commands: String(row.commands),
     saved: formatTokens(row.savedTokens),
     savings: formatPct(row.savingsPct),
-    coverage: form === "pipe" ? formatPct(row.coveragePct) : undefined,
+    coverage: showCoverage(form) ? formatPct(row.coveragePct) : undefined,
   };
 }

@@ -358,6 +358,8 @@ const depsOf = (overrides: Partial<InsightsServiceDeps> = {}): InsightsServiceDe
   status: () => STATUS,
   sandboxMode: () => "workspace-write",
   prefixPtc: () => false,
+  // 默认「装上了」：其余用例都在验账本口径，不该被装配态掺进来。
+  prefixHealth: () => "ok",
   enabledFilters: () => [FILTER_CARGO],
   now: () => NOW,
   ...overrides,
@@ -482,6 +484,54 @@ describe("overview：今日两形态分开算", () => {
     assert.equal(page.totals.compressed, 2, "pipe 的既有统计读面照常工作");
     assert.equal(seen.reads, 0);
   });
+
+  it("配置关掉改写时标 off，且**不**读账本", async () => {
+    const seen: LedgerSeen = { reads: 0, clears: 0 };
+    const service = serviceWithStore(pipeStore(), {
+      prefixHealth: () => "off",
+      ledger: ledgerOf({}, seen),
+    });
+    const overview = await service.overview();
+    assert.equal(overview.availability.prefix, "off");
+    assert.equal(overview.availability.pipe, "ok");
+    assert.deepEqual(overview.availability.reasons, ["prefixOff"]);
+    assert.equal(seen.reads, 0, "关掉了就不该去打开账本");
+  });
+
+  it("只读沙箱 + 改写关掉 → readonly 优先（读权限与用户选择是两个维度）", async () => {
+    // 两者并存时不能说「你关掉了改写」，因为这台 host 本来就读不到 rtk 的账本：
+    // 只读沙箱的下一步动作是换模式，而不是把开关拨回去。
+    const seen: LedgerSeen = { reads: 0, clears: 0 };
+    const service = serviceWithStore(pipeStore(), {
+      prefixHealth: () => "off",
+      ledger: ledgerOf({}, seen),
+      sandboxMode: () => "read-only",
+    });
+    const overview = await service.overview();
+    assert.equal(overview.availability.prefix, "readonly");
+    assert.deepEqual(overview.availability.reasons, ["prefixReadonly"]);
+    assert.equal(seen.reads, 0, "只读沙箱也不该去打开账本");
+  });
+
+  it("遮蔽层一次都没装上时标 unmounted，而不是笼统的 missing", async () => {
+    // 账本仍是 missing（没跑过命令），但装配期已经知道「没装上」——
+    // 不把这两态分开，页面会让人去「跑一条命令」而不是去看日志。
+    const service = createInsightsService(
+      depsOf({ ledger: ledgerOf({ availability: "missing" }), prefixHealth: () => "unmounted" }),
+    );
+    const overview = await service.overview();
+    assert.equal(overview.availability.prefix, "unmounted");
+    assert.deepEqual(overview.availability.reasons, ["prefixUnmounted"]);
+  });
+
+  it("账本形状不认识时，schema 优先于 unmounted（前者更该先修）", async () => {
+    const service = createInsightsService(
+      depsOf({ ledger: ledgerOf({ availability: "schema" }), prefixHealth: () => "unmounted" }),
+    );
+    const overview = await service.overview();
+    assert.equal(overview.availability.prefix, "schema");
+    assert.deepEqual(overview.availability.reasons, ["prefixSchema"]);
+  });
 });
 
 describe("insights：pipe 回声", () => {
@@ -532,6 +582,17 @@ describe("insights：pipe 回声", () => {
       { reason: REASON_TOO_SMALL, count: 5 },
       { reason: REASON_GUARD_LOW_GAIN, count: 1 },
     ]);
+  });
+
+  it("skipReasons 丢掉 count<=0 的记账行，不让它当占比分母", async () => {
+    const service = serviceWithStore(
+      storeOf({
+        pipeDays: [pipeDay(TODAY)],
+        pipeReasons: [reasonRow(TODAY, REASON_SUCCESS, 0), reasonRow(TODAY, REASON_TOO_SMALL, 2)],
+      }),
+    );
+    const response = await service.insights(PIPE_REQUEST);
+    assert.deepEqual(response.skipReasons, [{ reason: REASON_TOO_SMALL, count: 2 }]);
   });
 
   it("lastEvent 只取本形态那一条，dataStart 看保留期最早一天", async () => {
@@ -721,6 +782,17 @@ describe("insights：pipe 回声", () => {
       // 那句现在是客户端的事，service 里不该再出现一个中文字）。
       assert.ok(item.params.filter !== undefined || item.params.family !== undefined);
     }
+  });
+
+  it("enabledFilters 重复时只报一条未命中", async () => {
+    const service = serviceWithStore(storeOf({ pipeDays: [pipeDay(TODAY)] }), {
+      enabledFilters: () => [FILTER_PYTEST, FILTER_PYTEST],
+    });
+    const response = await service.insights(PIPE_REQUEST);
+    assert.deepEqual(
+      response.suggestions.filter((item) => item.kind === "unused-filter").map((item) => item.key),
+      [FILTER_PYTEST],
+    );
   });
 
   it("低收益跌到 10% 以下升为 warn，建议区因此有第二种状态色", async () => {

@@ -4,7 +4,7 @@
 // 槽位 key（BUNDLE_PKG）与宿主模块表键必须逐字相同——build-client.mjs 在构建期核对它，
 // 因此这个字面量不能改成模板串。导出形态与兄弟仓一致：只有命名导出，没有 default——
 // 两者混用会让 rolldown 报 MIXED_EXPORTS，且外壳那层取默认导出时拿到的是命名空间对象。
-import { createElement, useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Fragment, createElement, useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { RiskConfirmation } from "@deepseek-ai/dsh-client-ui-primitives/client";
 import type { ReactNode } from "react";
 import {
@@ -64,6 +64,8 @@ const CARD_AVAILABILITY_KEYS: Readonly<Record<AvailabilityReason, keyof UiMessag
   prefixUnreadable: "availPrefixUnreadable",
   prefixSchema: "availPrefixSchema",
   prefixPtc: "availPrefixPtc",
+  prefixOff: "availPrefixOff",
+  prefixUnmounted: "availPrefixUnmounted",
   pipeUnavailable: "availPipeUnavailable",
 };
 
@@ -324,13 +326,20 @@ function CardChart(props: { t: Translate; overview: StatsOverview | undefined })
   }
   // chunk 没加载起来时不能留一个空白图位：图位空着与「数据为 0」在视觉上同义，
   // 用户会以为统计已读而图坏了。这里落一句原因（与 Insights 页同一条文案）。
-  return failed
-    ? createElement(
-        "p",
-        { className: "rtkc-note" },
-        t("loadFailed", { reason: t("loadFailedChart") }),
-      )
-    : createElement("div", { className: "rtkc-card-chart", ref: containerRef });
+  //
+  // 提示是**追加**在容器后面的，不替换容器：`failed` 为 true 时若把节点摘掉，运行时
+  // 就再也拿不到新节点，下一次轮询即使数据变了也没法重试。容器常驻还让成功后的
+  // `failed → false` 只收起提示，不会重建图表节点。
+  const failedReason = t("loadFailedChart");
+  const note = failed
+    ? createElement("p", { className: "rtkc-note" }, t("loadFailed", { reason: failedReason }))
+    : null;
+  return createElement(
+    Fragment,
+    null,
+    createElement("div", { className: "rtkc-card-chart", ref: containerRef }),
+    note,
+  );
 }
 
 /**
@@ -859,6 +868,10 @@ function RtkCard(props: CardSlotProps): ReactNode {
     }
     setBusy(true);
     setSaveError(null);
+    // 发起保存那一刻的越界集：写请求在途期间字段仍可编辑，这期间新上报的越界草稿
+    // 不能因为「保存成功」被 clear 连带抹掉。`clear(guard)` 按引用判「期间有没有人上报过」，
+    // 不一致就整次作废（集合与 resetToken 都不动），用户的新草稿与保存门禁一起保住。
+    const invalidAtSubmit = invalid.fields;
     try {
       const results = await Promise.all(dirty.map((key) => commitField(props, key, touched[key])));
       if (results.some((accepted) => !accepted)) {
@@ -866,7 +879,7 @@ function RtkCard(props: CardSlotProps): ReactNode {
         return;
       }
       setTouched((prev) => withoutKeys(prev, dirty));
-      invalid.clear();
+      invalid.clear({ guard: invalidAtSubmit });
     } catch (error) {
       setSaveError(t("saveFailed", { reason: errorText(error) }));
     } finally {

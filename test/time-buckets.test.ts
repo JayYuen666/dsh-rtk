@@ -41,6 +41,7 @@ describe("localWeekKey", () => {
     assert.equal(localWeekKey("2026-12-01"), "2026-11-30");
   });
 });
+
 describe("localMonthKey", () => {
   it("取前七位", () => {
     assert.equal(localMonthKey(WEEK_SUNDAY), "2026-11");

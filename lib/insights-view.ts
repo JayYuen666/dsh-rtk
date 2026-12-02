@@ -199,8 +199,12 @@ export function formatTokens(value: number): string {
   return String(value);
 }
 
-/** 百分比：最多一位小数，整数不带 `.0`（`62.5%` / `75%`）。 */
+/** 百分比：最多一位小数，整数不带 `.0`（`62.5%` / `75%`）。
+ *  `NaN` / `±Infinity` 没有百分比含义，返回破折号而不是 `NaN%`（后者会被读屏逐字念出来）。 */
 export function formatPct(value: number): string {
+  if (!Number.isFinite(value)) {
+    return "—";
+  }
   const rounded = Math.round(value * 10) / 10;
   return Number.isInteger(rounded) ? `${String(rounded)}%` : `${rounded.toFixed(1)}%`;
 }

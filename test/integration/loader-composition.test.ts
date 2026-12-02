@@ -161,6 +161,7 @@ describe("真 Loader 装载本包", () => {
     let loaded: Loaded | undefined;
     try {
       loaded = await loadRtk(cleanups);
+
       expect(loaded.state).toBe(FIBER_ACTIVE);
       expect(loaded.tools).toContain("bash");
       expect(loaded.configureCalls).toStrictEqual([{ auto: false }]);

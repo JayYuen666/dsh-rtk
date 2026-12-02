@@ -1,6 +1,6 @@
 {
   "name": "@jayyuen66/dsh-rtk",
-  "version": "0.2.7",
+  "version": "0.2.8",
   "description": "dsh 输出压缩插件（rtk）：遮蔽 bash 加 rtk 前缀 + post-execute pipe 兜底 + 自记账设置卡。",
   "keywords": [
     "compression",
@@ -49,7 +49,7 @@
   "scripts": {
     "build:client": "node build-client.mjs",
     "build": "node build-host.mjs",
-    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.client.json && tsc --noEmit -p tsconfig.build-scripts.json",
+    "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.host.json && tsc --noEmit -p tsconfig.client.json && tsc --noEmit -p tsconfig.build-scripts.json",
     "lint": "oxlint .",
     "test": "node scripts/run-tests.mjs run --coverage",
     "test:platform": "node scripts/run-tests.mjs run --coverage.enabled=false",

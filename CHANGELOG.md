@@ -4,6 +4,19 @@ All notable changes to this package are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.2.8
+
+shared moves to `^0.3.3` through the catalog (both READMEs and the notices follow); the dev-toolchain catalog and CI move to the current pins (oxfmt 0.81.0 / oxlint 1.96.0 / vite 8.4.1, pnpm 12.25.1).
+
+Command rewriting stops failing silently. The prefix shadow now covers the first shell the agent really exposes (`bash`, then `pwsh` — on Windows `tool-bash` is disabled by design, so `pwsh` is the normal shape), and every way of *not* installing it is reported at the default log level instead of only through `logFilterMode: on`. Installation is re-checked on `tools/change`, so a later registration that displaces the shadow is repaired instead of leaving the counter at zero.
+
+- **装配期播报**：`rtk` 不在 PATH、agent 没有 `bash`/`pwsh`、`enabledForms` 不含 `prefix`、注册被拒、注册后自检发现同名定义仍在——五种「没装上」现在都经 `report()`（`log` + `warn`）出声一次。以前这些只写 `options.log?.()`，而 `logFilterMode` 默认 `off` 时 `options.log` 是 `undefined`，等于一句都不存在。
+- **Windows 前缀层**：候选清单 `["bash", "pwsh"]` 取代「只查 bash」。`test/prefix-integration.test.ts` 用官方 `defineTool` 造了一份 `pwsh` 定义，断言遮蔽与改写都照常发生。
+- **复核缝**：`tools/change` 后对在用 agent 逐位复核 `isRtkShadow`，被后注册的同名定义顶掉就重装；安装失败不再抛穿 `agent/created` 监听器（pipe 那一层照常装配）。
+- **保存成功后的越界集清空带守卫**：设置卡在写请求在途期间仍可编辑（`editable: writable`），`useInvalidFields().clear({ guard: invalidAtSubmit })` 按引用判「期间有没有人上报过」——有人报过就整次作废（集合与 `resetToken` 都不动），用户新敲的越界草稿与保存门禁一起保住；没人动过才照旧清空。
+- **Insights 两态**：`availability.prefix` 新增 `off`（用户在设置里关了改写）与 `unmounted`（开着但一次都没装上），并给出 `prefixOff` / `prefixUnmounted` 两个原因码；`off` / `unmounted` 都不再从 rtk 账本推断，只读沙箱的 `readonly` 仍优先于这两态。
+- **Insights 图表层重写与可访问性。** 容器生命周期独立成 `src/insights-chart-lifecycle.ts`：同一容器只允许一趟挂载、`await` 之后重读最新意图、结果只报给仍然有效的意图——主题切换、规格更新与卸载不再互相拆图，旧趟失败也不会把新图标红。加载态换成 SVG spinner，图表补 `aria-label`，明细表补 `caption` 与展开按钮的 `aria-controls` / `aria-expanded`，饼图补读屏名称（`pieAria`）；卡片与页面样式改用 shared 的 `--dsu-*` 一档令牌，深浅主题同源。
+
 ## 0.2.7
 
 Moved to the shared 0.3.1 runtime entry points (`./tool` / `./client`) and rebuilt the host through `toolImportTransform` (the client still externalises `/client`); `versionAtLeast` now comes from shared while `isRtkVersionSupported` keeps its name. `buildClient()` builds the complete client artifact set (entry plus the `client.insights-echarts.js` chunk) before returning the entry text, so the `require.async` reference is checked against a real chunk. The stats reader uses shared `parseOrThrow` / `remoteMounterOf`; `@deepseek-ai/dsh-fs-patch` and `@rolldown/plugin-transform-imports` were added to devDependencies (peer window kept in step). Hook behaviour and the prefix table are unchanged; the Insights data shape only gains the optional rtk 1.3.0 recall-events line.

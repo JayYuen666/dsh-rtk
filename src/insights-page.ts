@@ -27,6 +27,7 @@ import {
   recentTitleKeyOf,
   requestOf,
   rtkSelfLinesOf,
+  shownStateOf,
   savingsValuesOf,
   suggestionLinesOf,
   withForm,
@@ -61,6 +62,8 @@ import type { Translate, UiMessages } from "./ui-messages.ts";
 const BLOCK = "rtkc-block";
 const SUBTITLE = "rtkc-subtitle";
 const NOTE = "rtkc-note";
+/** 图例色块与柱子/折线同向渐变：浅端压一层白，深端用主题色；两套主题都成立。 */
+const LEGEND_FADE = "linear-gradient(90deg, rgba(255,255,255,.55), rgba(255,255,255,0))";
 /** 一次读面的结局。`error` 与 `data` 互斥：读失败时不留半份旧图，那会让人以为是最新读数。 */
 interface Loaded {
   readonly response: InsightsResponse | undefined;
@@ -209,22 +212,60 @@ function KpiRow(props: { readonly t: Translate; readonly response: InsightsRespo
 }
 
 /** 图 + 一句「为什么只有柱子」。数据为空时画画不出东西，直接给一句话。 */
+/** 圆形 spinner：轨道 + 约三分之一圆弧，圆头端点。用 SVG 而不是 border，避免小尺寸下
+ * 只剩一段斜弧、看着不圆。 */
+function ChartSpinner(): ReactNode {
+  const ring = "M14 3a11 11 0 1 1 0 22a11 11 0 1 1 0-22";
+  const track = createElement("path", {
+    // oxlint-disable-next-line id-length -- SVG 的路径数据属性就叫 d。
+    d: ring,
+    fill: "none",
+    stroke: "var(--rtkc-chart-grid)",
+    strokeWidth: 3,
+  });
+  const arc = createElement("path", {
+    // oxlint-disable-next-line id-length -- SVG 的路径数据属性就叫 d。
+    d: ring,
+    fill: "none",
+    stroke: "var(--rtkc-chart-bar)",
+    strokeWidth: 3,
+    strokeLinecap: "round",
+    strokeDasharray: "68 32",
+    pathLength: 100,
+  });
+  const svg = createElement("svg", { viewBox: "0 0 28 28", width: 26, height: 26 }, track, arc);
+  return createElement("span", { className: "rtkc-chart-loading", "aria-hidden": true }, svg);
+}
+
 function ChartBlock(props: {
   readonly t: Translate;
   readonly response: InsightsResponse;
   readonly state: ViewState;
+  readonly busy: boolean;
 }): ReactNode {
-  const { t, response, state } = props;
+  const { t, response, state, busy } = props;
+  // 只认窗口/粒度/形态三个标量：切换控件时 `state` 是新对象，若把它整个放进依赖，
+  // 旧回执会被迫重算出一份新 spec，ECharts 就会先按新窗口重绘一次再被新回执覆盖。
+  const { form, rangeDays, granularity } = state;
   const spec = useMemo(
     () =>
-      chartSpecOf(response, state, {
-        bar: t(state.form === "prefix" ? "barRewrite" : "barCompressed"),
-        savings: t("kpiSavings"),
-        count: t("colCommands"),
-      }),
-    [response, state, t],
+      chartSpecOf(
+        response,
+        { form, rangeDays, granularity },
+        {
+          bar: t(form === "prefix" ? "barRewrite" : "barCompressed"),
+          savings: t("kpiSavings"),
+          count: t("colCommands"),
+        },
+      ),
+    [response, form, rangeDays, granularity, t],
   );
-  const { containerRef, failed } = useChart(spec);
+  const { containerRef, failed, setLoading } = useChart(spec);
+  // 窗口切换期间在旧图上盖 ECharts loading；等新 spec 与 busy=false 同一次提交落地，
+  // 先更新图再收 loading，中间不露出半重排的旧图。
+  useEffect(() => {
+    setLoading(busy);
+  }, [busy, setLoading]);
   // 失败那一行先把内层翻译落成一个变量：`t("loadFailed", { reason: t(…) })` 写成一句会顶到
   // `unicorn(max-nested-calls)` 的上限（3 层），而拆开之后每一步都读得出来在翻什么。
   const failedText = t("loadFailed", { reason: t("loadFailedChart") });
@@ -236,8 +277,10 @@ function ChartBlock(props: {
     createElement(
       "span",
       null,
-      createElement("i", { style: { background: "var(--dsw-alias-state-business-primary)" } }),
-      t(state.form === "prefix" ? "barRewrite" : "barCompressed"),
+      createElement("i", {
+        style: { background: `${LEGEND_FADE}, var(--dsw-alias-state-business-primary)` },
+      }),
+      t(form === "prefix" ? "barRewrite" : "barCompressed"),
     ),
     ...(spec.kind === "combo"
       ? [
@@ -245,7 +288,7 @@ function ChartBlock(props: {
             "span",
             { key: "savings" },
             createElement("i", {
-              style: { background: "var(--dsw-alias-state-warn-primary)" },
+              style: { background: `${LEGEND_FADE}, var(--dsw-alias-state-warn-primary)` },
             }),
             t("kpiSavings"),
           ),
@@ -258,22 +301,30 @@ function ChartBlock(props: {
     createElement(
       "h3",
       { className: SUBTITLE },
-      t(state.form === "prefix" ? "chartTitlePrefix" : "chartTitlePipe"),
+      t(form === "prefix" ? "chartTitlePrefix" : "chartTitlePipe"),
     ),
     legend,
   );
   // 空窗口由 `InsightsPage` 整页接管（它连图都不挂），所以这里不需要再判一次——原先那个
   // `empty` 分支永远走不到，`chartEmpty` 也就从来没有出现过。
+  const chartAria = t(form === "prefix" ? "chartAriaPrefix" : "chartAriaPipe");
+  const chart = createElement("div", {
+    className: "rtkc-chart",
+    ref: containerRef,
+    role: "img",
+    "aria-label": chartAria,
+    "data-busy": busy ? "true" : "false",
+  });
   return createElement(
     "section",
     { className: `${BLOCK} rtkc-card` },
     head,
-    createElement("div", {
-      className: "rtkc-chart",
-      ref: containerRef,
-      role: "img",
-      "aria-label": t(state.form === "prefix" ? "chartAriaPrefix" : "chartAriaPipe"),
-    }),
+    createElement(
+      "div",
+      { className: "rtkc-chart-wrap" },
+      chart,
+      busy ? createElement(ChartSpinner) : null,
+    ),
     // 原因不写死英文：`loadFailed` 的模板在 `ui-messages` 里，`{reason}` 也翻译过。
     failed ? createElement("p", { className: NOTE }, failedText) : null,
     // 退成柱子时那句说明用页脚那种灰色小字：它回答的是「比率去哪了」，属于图的注释，
@@ -365,11 +416,20 @@ function TablesBlock(props: {
 }): ReactNode {
   const { t, response } = props;
   const groupTitle = t("compositionTitle");
+  // 数据集身份：切换形态/窗口/粒度会让命令族表重挂，展开状态回到首屏；同一数据集轮询不重挂。
+  const datasetKey = `${response.form}:${String(response.rangeDays)}:${response.granularity}`;
   return createElement(
     "div",
     { className: "rtkc-tables" },
-    response.form === "pipe" ? createElement(FilterTable, { t, rows: response.filters }) : null,
-    createElement(CommandTable, { t, form: response.form, rows: response.commands }),
+    response.form === "pipe"
+      ? createElement(FilterTable, { t, form: response.form, rows: response.filters })
+      : null,
+    createElement(CommandTable, {
+      t,
+      form: response.form,
+      rows: response.commands,
+      datasetKey,
+    }),
     // 设计稿 D 把「构成与排名」作为独立一组：图负责构成/排名，details 表负责精确值。
     createElement(
       "div",
@@ -388,6 +448,8 @@ const AVAILABILITY_KEYS: Readonly<Record<AvailabilityReason, keyof UiMessages>> 
   prefixUnreadable: "availPrefixUnreadable",
   prefixSchema: "availPrefixSchema",
   prefixPtc: "availPrefixPtc",
+  prefixOff: "availPrefixOff",
+  prefixUnmounted: "availPrefixUnmounted",
   pipeUnavailable: "availPipeUnavailable",
 };
 
@@ -506,6 +568,9 @@ export function InsightsPage(props: {
   }, [reload]);
 
   const { response, error } = loaded;
+  // 内容态跟着回执走：控件已经切到新窗口、新回执还在路上时，旧数据继续留在旧窗口里，
+  // 不让图先按新窗口补零/截断再重画一次。
+  const contentState = useMemo(() => shownStateOf(state, response), [state, response]);
   const refresh = useCallback((): void => {
     void reload();
   }, [reload]);
@@ -589,16 +654,16 @@ export function InsightsPage(props: {
   // 而它真正说的是「这段时间没有这一类活动」——换窗口或跑几条命令即可。
   if (isEmptyWindow(response.totals)) {
     return shell(
-      createElement(EmptyWindow, { t, state }),
-      createElement(Footnote, { t, response, state }),
+      createElement(EmptyWindow, { t, state: contentState }),
+      createElement(Footnote, { t, response, state: contentState }),
     );
   }
   return shell(
     createElement(KpiRow, { t, response }),
-    createElement(ChartBlock, { t, response, state }),
+    createElement(ChartBlock, { t, response, state: contentState, busy }),
     createElement(WhyBlock, { t, response }),
     createElement(TablesBlock, { t, response }),
     createElement(Suggestions, { t, lines: suggestionLinesOf(response.suggestions) }),
-    createElement(Footnote, { t, response, state }),
+    createElement(Footnote, { t, response, state: contentState }),
   );
 }

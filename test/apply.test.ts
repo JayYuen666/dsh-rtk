@@ -12,7 +12,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 
-import { describe, it, onTestFinished } from "vitest";
+import { beforeEach, describe, it, onTestFinished } from "vitest";
 
 // `Config` 是 schemastery 的 schema 对象，但名字大写开头、直接调用会撞 `eslint(new-cap)`
 // （它以为你在不 new 的情况下调构造函数）。导入时改名是零成本的解法。
@@ -498,6 +498,13 @@ describe("诊断日志与按形态分账的接线", () => {
 });
 
 describe("apply 的装配动作", () => {
+  // PATH 上先放一枚 rtk：这一组断的是版本探测与 pipeline 校验的痕迹条数，而 prefix 层
+  // 还有一道自己的 PATH 门禁——机器上没装 rtk 时（publish 工作流的 check 就是这一态）
+  // 它会额外播一条，条数断言就随环境变了。要验「没装」那一态的那条用例自己清 PATH。
+  beforeEach(() => {
+    withRtkOnPath();
+  });
+
   it("设置页经注入子上下文挂，owner 是本插件 fiber（否则插件卸载时清不掉）", () => {
     const { host, seen } = makeHost();
     applyTo(host, configSchema({}));
@@ -778,6 +785,9 @@ describe("apply 的装配动作", () => {
 
   it("校验失败但 rtk 没给诊断时写 no diagnostics，而不是留一对空括号", async () => {
     // rc=1 且 stdout 为空：成因可能是权限、超时或 rtk 自己没话说。空括号读起来像插件漏了正文。
+    // PATH 上先放一枚 rtk：这条断的是「唯一的 warn 是校验失败那条」，而 prefix 层在
+    // 没装 rtk 时会额外播一条（publish 工作流不装 rtk，曾因此多出一条）。
+    withRtkOnPath();
     let spawns = 0;
     const { host, seen } = makeHost({
       spawn: () => {
@@ -802,6 +812,8 @@ describe("apply 的装配动作", () => {
   });
 
   it("版本过旧时不 spawn pipeline validate（否则「没装/太旧」会被报成 TOML 坏了）", async () => {
+    // 同上：让 prefix 层的 PATH 门禁先通过，这里只留版本探测一条痕迹。
+    withRtkOnPath();
     let spawns = 0;
     const { host, seen } = makeHost({
       spawn: () => {
@@ -829,6 +841,17 @@ describe("apply 的装配动作", () => {
     // 手接 console.warn 而不是用 spy 库：这一条要证的只是「回退路径确实写了」，
     // 而 vitest 的 spy 在这里用不上（本仓只从 vitest 取 describe/it/onTestFinished，
     // 引 `vi` 会顺带把整个 mock 命名空间拖进这条门禁的依赖面）。
+    //
+    // PATH 显式清空：这条要证的是「没装 rtk 时两条痕迹都走 console」——prefix 的
+    // 「不在 PATH」与 pipe 的「版本探测不到」。不清空时结果取决于机器装没装 rtk：
+    // ci 矩阵装了 rtk（1 条），publish 工作流没装（2 条），同一个判据两处不同。
+    const dir = mkdtempSync(path.join(tmpdir(), "rtk-empty-path-"));
+    const savedPath = process.env["PATH"];
+    process.env["PATH"] = dir;
+    onTestFinished(() => {
+      process.env["PATH"] = savedPath;
+      rmSync(dir, { recursive: true, force: true });
+    });
     const original = console.warn;
     const calls: (readonly unknown[])[] = [];
     console.warn = (...args: unknown[]): void => {
@@ -837,12 +860,20 @@ describe("apply 的装配动作", () => {
     try {
       const { host } = makeHost({ omitLogger: true });
       applyTo(host, configSchema({}));
-      await eventually(() => calls.length > 0);
+      await eventually(() => calls.length >= 2);
     } finally {
       console.warn = original;
     }
-    assert.equal(calls.length, 1);
-    assert.ok(String(calls[0]?.[0]).includes("rtk not found on PATH"));
+    const lines = calls.map((call) => String(call[0]));
+    assert.equal(calls.length, 2, lines.join("\n"));
+    assert.ok(
+      lines.some((line) => line.includes("rtk not found on PATH")),
+      lines.join("\n"),
+    );
+    assert.ok(
+      lines.some((line) => line.includes("prefix: rtk is not on PATH")),
+      lines.join("\n"),
+    );
   });
 
   it("overview() 读的是那份延迟账本（先内存，初始为零）", async () => {
@@ -1073,9 +1104,11 @@ describe("形态常驻与运行期门禁", () => {
     const config = configSchema({});
     assert.equal(config.enabled.get(), undefined);
     applyTo(host, config);
-    assert.deepEqual(events, [AGENT_CREATED, POST_EXECUTE]);
+    // `tools/change` 是本次补上的复核口：宿主换掉已注册的遮蔽体时用它把前缀层装回去。
+    assert.deepEqual(events, [AGENT_CREATED, "tools/change", POST_EXECUTE]);
   });
 });
+
 /**
  * 十一个 volatile 全返空引用的配置。
  *
@@ -1154,7 +1187,7 @@ describe("volatile 读到空引用时不崩（宿主的退化态）", () => {
     applyTo(host, emptyVolatileConfig());
     assert.deepEqual(
       events,
-      [AGENT_CREATED, POST_EXECUTE],
+      [AGENT_CREATED, "tools/change", POST_EXECUTE],
       "空引用等于「没配」：形态退默认，两层仍常驻，运行期再判形态与总开关",
     );
   });
@@ -1173,6 +1206,7 @@ describe("volatile 读到空引用时不崩（宿主的退化态）", () => {
     assert.deepEqual((service.status() as { readonly forms: readonly string[] }).forms, ["prefix"]);
   });
 });
+
 describe("volatile 的取值函数：装配期交出去的是「怎么读」，不是「读到的值」", () => {
   it("c 形态的四位：改配置之后取值函数读到的是新值（不是装配那一刻的快照）", () => {
     const { config, set } = liveConfig();

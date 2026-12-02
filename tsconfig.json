@@ -1,5 +1,14 @@
 {
   "extends": "@jayyuen66/dsh-plugin-shared/config/tsconfig.base.json",
+  "compilerOptions": {
+    // DOM 是为 test/ 加的，不是给 host.ts / lib/ 的：test/insights-chart.test.ts、
+    // test/insights-echarts.test.ts、test/insights-tables.test.ts 直接 import 客户端图表模块
+    // （insights-chart-hook.ts 用 ResizeObserver / MutationObserver / document），整份程序共享
+    // 一个 lib。宿主侧的无 DOM 判据由 tsconfig.host.json 单独守（`lib: ["ES2024"]`，只收
+    // host.ts 与 lib/**）：这个程序可以继续带着 DOM 覆盖测试，而宿主代码里误写 document/window
+    // 时，typecheck 会在那条独立程序上当场红。
+    "lib": ["ES2024", "DOM", "DOM.Iterable"]
+  },
   "include": [
     "host.ts",
     "lib/**/*.ts",

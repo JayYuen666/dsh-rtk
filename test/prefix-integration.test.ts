@@ -7,6 +7,7 @@ import assert from "node:assert/strict";
 import { mkdtempSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { defineTool } from "@deepseek-ai/dsh-tools";
 
 import {
   installFakeRtk,
@@ -224,22 +225,91 @@ describe("c 形态", () => {
       }
     });
 
-    it("取不到 bash 时记一行日志（遮蔽层失效不许无声）", async () => {
-      // 遮蔽层不装是「功能没了、一切看起来正常」的形态，日志是唯一线索。
-      // 默认 `logFilterMode: off` ⇒ `options.log` 是 undefined，所以这行默认不吵。
+    it("取不到任何 shell 工具时**默认可见**地播报（不再只写诊断口）", async () => {
+      // 遮蔽层不装是「功能没了、一切看起来正常」的形态。默认 `logFilterMode: off` 下
+      // `options.log` 是 undefined：只写它等于这一行不存在——真机故障现场就是卡片上开着、
+      // 统计里 0 次、日志里一个字都没有。所以这条现在**同时**走 warn。
       const rtk = installFakeRtk(cleanups.dirs, [{ exitCode: 3, stdout: RTK_CARGO_TEST }]);
-      const lines: string[] = [];
+      const logs: string[] = [];
+      const warns: string[] = [];
       try {
         const host = await startPrefixHost({
           bash: null,
           log: (line) => {
-            lines.push(line);
+            logs.push(line);
+          },
+          warn: (line) => {
+            warns.push(line);
           },
         });
         assert.throws(() => host.withAgent(), /没有注册任何工具体/u);
-        assert.deepEqual(lines, [
-          "[rtk] prefix: this agent has no executable bash tool; shadow not installed",
-        ]);
+        const line =
+          "[rtk] prefix: this agent exposes no shell tool (bash/pwsh); shadow not installed";
+        assert.deepEqual(logs, [line]);
+        assert.deepEqual(warns, [line], "同一句必须走默认可见的 warn，而不是只写诊断口");
+        // 装配期的失败必须落进安装记录：否则 Insights 只能看到账本 `missing`，
+        // 把「装不上」误报成「还没跑过命令」。
+        assert.equal(host.health.failed, true);
+        assert.equal(host.health.installed, false);
+      } finally {
+        rtk.restore();
+      }
+    });
+
+    it("win32 形状（只有 pwsh、没有 bash）→ 遮蔽 pwsh 并照常改写", async () => {
+      // win32 上 `tool-bash` 是 disabled、只有 `pwsh`。旧实现只查 bash，于是在 Windows 上
+      // 前缀层永远装不上：改写零记录，而 pipe 照常——与本次真机故障同形。
+      const rtk = installFakeRtk(cleanups.dirs, [{ exitCode: 3, stdout: RTK_CARGO_TEST }]);
+      const received: string[] = [];
+      // 用官方的 defineTool 造这份定义：宿主的 register 会对 schema 做结构校验，
+      // 手搓的裸对象过不了那道门（这里也顺带证明「继承而不手抄」的判据对 pwsh 同样成立）。
+      const pwsh = defineTool({
+        description: "fake pwsh",
+        execute: async (args: { readonly command: string }) => {
+          received.push(args.command);
+          return { exitCode: 0, kind: "foreground", stdout: "" };
+        },
+        name: "pwsh",
+        output: {
+          render: () => [],
+          schema: { additionalProperties: true, properties: {}, type: "object" },
+        },
+        parameters: {
+          command: {
+            description: "The PowerShell command to execute.",
+            required: true,
+            type: "string",
+          },
+        },
+      });
+      try {
+        const host = await startPrefixHost({ bash: null, pwsh });
+        const tool = host.withAgent("s1", "pwsh");
+        await tool.execute({ command: CARGO_TEST }, exec({ name: "pwsh" }));
+        assert.equal(rtk.spawned(), 1, "pwsh 这一路必须真的去求改写");
+        assert.deepEqual(received, [RTK_CARGO_TEST], "改写通过后转调的是 rtk 那条命令");
+        // 装对了就要留正面证据，否则 Insights 会把「已挂载」当成「没挂载」。
+        assert.equal(host.health.installed, true);
+        assert.equal(host.health.failed, false);
+      } finally {
+        rtk.restore();
+      }
+    });
+
+    it("卡片把 prefix 关掉时装配期就明确播报，不让界面把 0 当成结论", async () => {
+      const rtk = installFakeRtk(cleanups.dirs, [{ exitCode: 3, stdout: RTK_CARGO_TEST }]);
+      const warns: string[] = [];
+      try {
+        await startPrefixHost({
+          options: { forms: () => ["pipe"] },
+          warn: (line) => {
+            warns.push(line);
+          },
+        });
+        assert.ok(
+          warns.some((line) => line.includes("command rewriting is off")),
+          `应当点明「改写未启用」，实际：${warns.join("\n")}`,
+        );
       } finally {
         rtk.restore();
       }
