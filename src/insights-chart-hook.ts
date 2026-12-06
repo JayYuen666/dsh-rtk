@@ -71,7 +71,7 @@ async function mountIn(
 }
 
 /** 日志里只放一行可读的原因；未知对象不直接 String（那会变成 `[object Object]`）。 */
-function errorText(error: unknown): string {
+export function errorText(error: unknown): string {
   if (error instanceof Error) {
     return error.message;
   }
@@ -82,11 +82,9 @@ function errorText(error: unknown): string {
 }
 
 /** 运行时把失败回报给 React；这里只保留一条日志格式，避免每个调用点各写一份。 */
-function warnOf(message: string, error?: unknown): void {
-  if (error === undefined) {
-    console.warn(message);
-    return;
-  }
+function warnOf(message: string, error: unknown): void {
+  // 所有调用点都在 catch 里带着错误进来；`errorText` 负责把未知对象收成一行，
+  // 不再为「没有错误」留一条只打半句的分支。
   console.warn(`${message}: ${errorText(error)}`);
 }
 
@@ -143,6 +141,7 @@ export function useChart(spec: ChartInput | undefined): {
       });
       observerRef.current.observe(node);
     } catch (error) {
+      // gates-allow: 观察器装不上就退回不跟随尺寸；effect 回调没有可返回的结果
       observerRef.current = undefined;
       warnOf("[rtk] cannot observe the chart size", error);
     }

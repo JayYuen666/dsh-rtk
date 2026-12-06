@@ -74,8 +74,6 @@ interface AxisStyle {
  * 只处理 `#rgb` / `#rrggbb`，其余原样返回（调用方的图表色当前都是 hex）。
  */
 const HEX_COLOR = /^#(?<hex>[0-9a-f]{3}|[0-9a-f]{6})$/iu;
-/** 中性遮罩：轴指示器与 loading 共用，深浅主题都不偏色。 */
-const MUTED_WASH = "rgba(127,127,127,.12)";
 
 interface Rgb {
   readonly red: number;
@@ -88,7 +86,7 @@ function rgbOf(color: string): Rgb | null {
   if (match === null) {
     return null;
   }
-  const raw = match.groups?.["hex"] ?? "";
+  const raw = color.trim().slice(1);
   const hex =
     raw.length === 3
       ? raw
@@ -255,7 +253,7 @@ function prefersReducedMotion(): boolean {
         result = matches === true;
       }
     } catch {
-      result = false;
+      return false;
     }
   }
   return result;
@@ -294,7 +292,7 @@ function optionOf(spec: ChartSpec, animate = false): Record<string, unknown> {
       backgroundColor: spec.tooltipBg,
       borderColor: spec.gridColor,
       textStyle: { color: spec.tooltipText, fontSize: 12 },
-      axisPointer: { type: "shadow", shadowStyle: { color: MUTED_WASH } },
+      axisPointer: { type: "shadow", shadowStyle: { color: spec.gridColor } },
     },
     // 图例由卡片头那一行承担（设计稿 `.chart-card .c-head .legend`）。ECharts 自己也画一份
     // 时同一个「压缩次数/节省率」会出现两次，而且画布内那份会把 grid 顶部吃掉 28px。
@@ -377,7 +375,6 @@ function optionOfPie(spec: PieSpec): Record<string, unknown> {
           // 悬停时只让当前扇区保持完整，其余扇区淡出：分类多时不用再靠加标签找目标。
           focus: "self",
           label: { show: true, fontWeight: 600 },
-          itemStyle: { shadowBlur: 10, shadowOffsetX: 0, shadowColor: "rgba(0, 0, 0, 0.5)" },
         },
         blur: {
           itemStyle: { opacity: 0.3 },
@@ -406,7 +403,7 @@ function attachResize(chart: EChartsType): () => void {
     try {
       Reflect.apply(addEventListener, globalThis, ["resize", onResize]);
     } catch {
-      // 注册失败不影响挂载；detach 仍会尽力清理。
+      // gates-allow: 注册失败不影响挂载；detach 仍会尽力清理。
     }
   }
   return (): void => {
@@ -420,7 +417,7 @@ function attachResize(chart: EChartsType): () => void {
     try {
       Reflect.apply(removeEventListener, globalThis, ["resize", onResize]);
     } catch {
-      // 没有 removeEventListener 的环境不该掩盖真正的 init/setOption 错误。
+      // gates-allow: 没有 removeEventListener 的环境不该掩盖真正的 init/setOption 错误。
     }
   };
 }
@@ -430,6 +427,7 @@ function disposeChart(chart: EChartsType): void {
   try {
     chart.dispose();
   } catch (error) {
+    // gates-allow: 半成品图的回收失败只告警；dispose 的调用方不等返回值
     console.warn("[rtk] cannot dispose a half-built chart", error);
   }
 }
@@ -449,7 +447,7 @@ function initChart(container: HTMLElement): EChartsType {
     before = getInstanceByDom(container);
     beforeKnown = true;
   } catch {
-    // 假容器没有 getAttribute：没有基线就不敢在失败时按容器清理。
+    // gates-allow: 假容器没有 getAttribute：没有基线就不敢在失败时按容器清理。
   }
   try {
     return echartsInit(container, undefined, { renderer: "svg" });
@@ -462,7 +460,7 @@ function initChart(container: HTMLElement): EChartsType {
           current.dispose();
         }
       } catch {
-        // 回收失败时保留原始 init 错误。
+        // gates-allow: 回收失败时保留原始 init 错误。
       }
     }
     throw error;
@@ -503,7 +501,7 @@ function mountChart(container: HTMLElement, spec: ChartSpec): ChartHandle {
       chart.showLoading({
         text: "",
         color: current.colors[0],
-        maskColor: MUTED_WASH,
+        maskColor: current.gridColor,
         spinnerRadius: 12,
         lineWidth: 3,
       });
@@ -549,7 +547,7 @@ function mountPie(container: HTMLElement, spec: PieSpec): ChartHandle {
       chart.showLoading({
         text: "",
         color: current.colors[0],
-        maskColor: MUTED_WASH,
+        maskColor: current.gridColor,
         spinnerRadius: 12,
         lineWidth: 3,
       });

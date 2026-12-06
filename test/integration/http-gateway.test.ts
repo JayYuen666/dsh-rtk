@@ -6,19 +6,17 @@
 // lib/stats-shape.ts / lib/insights-shape.ts 的公开契约断言，不从本包实现反推。
 //
 // 计时与外部依赖：需要 PATH 上有与本包 engines.dsh 同线（0.2.3）的 dsh 且 host.js 已构建；
-// CI 没有 dsh、或本机 PATH 上还是 0.2.2 线时自动跳过（跨线装载会被宿主按确切版本拒绝，
-// 那不是本包缺陷）。DSH_RTK_TEST_MODE=fake 时也跳过。整条回路约十秒量级。
+// CI 没有 dsh、或本机 PATH 上还是 0.2.2 线时，由 vitest.config.ts 的 test.exclude 不收集
+// 本文件（跨线装载会被宿主按确切版本拒绝，那不是本包缺陷）。DSH_RTK_TEST_MODE=fake 时同样
+// 不收集。整条回路约十秒量级。
 import { spawn } from "node:child_process";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
 import { assert, describe, it } from "vitest";
 
-import { rtkTestMode } from "./host-stack.ts";
-
 const repoRoot = path.resolve(import.meta.dirname, "../..");
-const mode = rtkTestMode();
 
 interface RunResult {
   readonly status: number | null;
@@ -52,15 +50,6 @@ const runProcess = (
       resolve({ status, stdout, stderr });
     });
   });
-
-const dshProbe = await runProcess(["dsh", "--version"], { cwd: repoRoot }).catch(() => null);
-const dshAvailable = dshProbe?.status === 0;
-const dshSameLine = dshAvailable && /0\.2\.3/u.test(dshProbe.stdout);
-const enabled =
-  dshSameLine &&
-  mode !== "fake" &&
-  process.env["CI"] === undefined &&
-  existsSync(path.join(repoRoot, "host.js"));
 
 const profile = "rtk-gateway";
 
@@ -184,7 +173,7 @@ const rpc = async (
   return { status: response.status, body: (await response.json()) as RpcEnvelope };
 };
 
-describe.skipIf(!enabled)("真 HTTP 网关：dsh web 沙箱 + Typert Remote", () => {
+describe("真 HTTP 网关：dsh web 沙箱 + Typert Remote", () => {
   it("launch token 换 cookie 后 /api/rtkStats/{overview,status,insights,reset} 都回真形状", async () => {
     const sandbox = mkdtempSync(path.join(tmpdir(), "rtk-gateway-"));
     const gateway = await startHost(sandbox);

@@ -18,6 +18,7 @@ import {
   chartLabelsOf,
   chartModeOf,
   dataStartOf,
+  errorMessageOf,
   granularityKeyOf,
   isEmptyWindow,
   kpiDeltaOf,
@@ -62,8 +63,9 @@ import type { Translate, UiMessages } from "./ui-messages.ts";
 const BLOCK = "rtkc-block";
 const SUBTITLE = "rtkc-subtitle";
 const NOTE = "rtkc-note";
-/** 图例色块与柱子/折线同向渐变：浅端压一层白，深端用主题色；两套主题都成立。 */
-const LEGEND_FADE = "linear-gradient(90deg, rgba(255,255,255,.55), rgba(255,255,255,0))";
+/** 图例色块与柱子/折线同向渐变：浅端压一层前景色高光（不写死白色），深端用主题色；两套主题都成立。 */
+const LEGEND_FADE =
+  "linear-gradient(90deg, color-mix(in srgb, var(--dsw-alias-label-primary-foreground) 55%, transparent), transparent)";
 /** 一次读面的结局。`error` 与 `data` 互斥：读失败时不留半份旧图，那会让人以为是最新读数。 */
 interface Loaded {
   readonly response: InsightsResponse | undefined;
@@ -78,7 +80,7 @@ async function loadOnce(reader: StatsReader | undefined, state: ViewState): Prom
   try {
     return { response: await reader.insights(requestOf(state)), error: undefined };
   } catch (error) {
-    return { response: undefined, error: error instanceof Error ? error.message : String(error) };
+    return { response: undefined, error: errorMessageOf(error) };
   }
 }
 
@@ -147,9 +149,12 @@ function Picker<Value extends string | number>(props: {
       label: option.label,
     })),
     onChange: (next: string) => {
-      const picked = props.options.find((option) => String(option.value) === next);
-      if (picked !== undefined) {
-        props.onChange(picked.value);
+      // 选择器只会回传它自己渲染过的值；这里仍按「候选里有的才采纳」收窄，
+      // 用过滤代替 if：没有命中时自然什么都不发生，不需要一条永远为真的守卫。
+      for (const option of props.options) {
+        if (String(option.value) === next) {
+          props.onChange(option.value);
+        }
       }
     },
   });

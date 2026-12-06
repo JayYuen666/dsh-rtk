@@ -107,6 +107,7 @@ function headOf(text: string): string {
  * @returns 三个计数
  */
 function schemaShape(): { total: number; defaulted: number; volatile: number } {
+  // type-escape: dict 是 Schema 的运行期内省面，公开类型不声明；读不到时要报内省 API 变了，而不是数出 0 个字段
   const { dict }: { dict?: unknown } = configSchema as unknown as { dict?: unknown };
   if (typeof dict !== "object" || dict === null) {
     throw new TypeError(
@@ -306,6 +307,7 @@ describe("两份文档声明的配置表数字与实际 schema 对齐", () => {
       "vitestMaxMajor",
       "logFilterMode",
     ];
+    // type-escape: README 设置表的字段数靠运行期 dict 数出来，公开类型面没有它
     const { dict } = configSchema as unknown as { dict: Record<string, unknown> };
     const volatileFields = Object.entries(dict)
       .filter(([, field]) => {

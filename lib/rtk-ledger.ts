@@ -346,7 +346,7 @@ function readRecallEvents(db: DatabaseFace, start: string): RecallEventTally {
     /* v8 ignore next —— `COUNT(*)` 聚合恒有行；`row?.` 是类型位兜底，由空表用例走过 0 值。 */
     tally = { events: row?.events ?? 0, tokens: row?.tokens ?? 0 };
   } catch {
-    // 表不存在或列形状不对：留空，不把整页拖红。
+    // gates-allow: 表不存在或列形状不对：留空，不把整页拖红。
   }
   return tally;
 }
@@ -384,7 +384,7 @@ async function readRecallTally(
       db.prepare("SELECT COUNT(*) AS count FROM recall").get<{ readonly count: number }>()?.count ??
       0;
   } catch {
-    // 表不存在 / 读超时 / 文件坏：都是「体检数读不到」，给 0 而不是让整页报 unreadable。
+    // gates-allow: 表不存在 / 读超时 / 文件坏：都是「体检数读不到」，给 0 而不是让整页报 unreadable。
     entries = 0;
   } finally {
     closeQuietly(db);
@@ -502,7 +502,7 @@ export async function readPrefixLedger(
          防御；`recovered ?? 0` 那一半是**真**分支（空集上 `SUM` 返回 NULL），由空表用例钉住。 */
       failures = { total: row?.total ?? 0, recovered: row?.recovered ?? 0 };
     } catch {
-      // 表不存在：留空与 rtk 同口径。
+      // gates-allow: 表不存在：留空与 rtk 同口径。
     }
     const recallEvents = readRecallEvents(db, start);
     // 超限行只数**窗口内**的：页脚解释的是「这一屏的汇总与 rtk gain 差在哪」，而 rtk gain
@@ -594,6 +594,7 @@ export async function clearRtkCommands(
       return;
     }
   } catch (error) {
+    // gates-allow: 查不出是不是链接时继续开库，由后面的同一结论统一播报
     /* v8 ignore next —— `existsSync` 刚说这个文件在，紧接着 `lstat` 才失败，只可能是两次
        系统调用之间它被删掉或被改了权限。不 `return`：这里只是「查不出是不是链接」，
        接下去开库会给出同一个结论并走同一条 `cannot clear` 播报——多一条出口只会多一条
@@ -608,11 +609,12 @@ export async function clearRtkCommands(
       try {
         db.exec(`DELETE FROM ${table}`);
       } catch {
-        // 这张表不存在（更老的 schema）：跳过它，其余照清。
+        // gates-allow: 这张表不存在（更老的 schema）：跳过它，其余照清。
       }
     }
     db.exec("COMMIT");
   } catch (error) {
+    // gates-allow: 清库失败只播报；finally 还要关库，return 会跳过关闭
     warn?.(`[rtk] insights: cannot clear rtk's ledger tables (${describeError(error)})`);
   } finally {
     closeQuietly(db);

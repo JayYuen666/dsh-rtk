@@ -4,6 +4,48 @@ All notable changes to this package are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.2.9
+
+### alpha.4 宿主适配
+
+本版跟随 dsh `0.2.3-alpha.4` 宿主线。
+
+### Added
+
+- **PTC 根下的 prefix 改写。** 公开的 `tools.get()` 在 PTC 根下只返回 `run_code`，但 preset 的 `bash` 仍是一份 per-scope 注册；插件通过宿主的原始注册解析器（`0.2.3-alpha.3` 的 `registered`，将来若有公开 `getRegistered` 则优先走它）拿到原定义，继续用现有 shadow 遮蔽。`prefixPtc` 现在只表示“PTC 根下连原始 bash 注册都看不到（解析器缺失或被 restrict）”，不再是 PTC 的默认结论。
+- **Gate entry point and three scripts.** `scripts/gates.mjs` calls `gatesCli()`; `package.json` gains `check:gates` (`node scripts/gates.mjs run --all`), `check:close` (`run --close`, which adds the expensive `tests` and `lockfile` gates) and `check:report` (`run --report`, advisory). The `check` chain is now two-phase: `check:pre` (`run --pre`, the 16 source-only gates) runs before `build`, so a tree with type errors, lint violations or formatting drift never gets bundled first; `check:post` (`run --post`, `coverage` and `assembly-smoke`) runs after `test` — the coverage gate reads the `coverage/coverage-summary.json` that `test` writes, so running it earlier would report a stale artefact. `check:gates` (`run --all`) stays as the one-shot entry that runs all 18 gates.
+- **Checker tables.** `typecheckChecks` runs `presetTsc` over four programs (`tsconfig.json` / `tsconfig.host.json` / `tsconfig.client.json` / `tsconfig.build-scripts.json`); `lintChecks` is `presetOxlint()` + `presetMarkdownlint(markdownlintConfigPath())` + `presetSvglint()`; `formatChecks` is `presetOxfmt()`. The `unchecked` whitelist gives each entry a `checkedBy` and a `reason`: `.gitattributes` / `.gitignore` / `.npmrc` / `LICENSE` / `pnpm-lock.yaml`.
+- **`.gates/baseline.json` is committed, the assembly evidence is generated at run time.** The first is the ratchet baseline for the 13 counted gates (`lint` keeps no entries; the four report gates never gate; every counter is zero here). The assembly evidence (a real host boots, the probe answers HTTP 200 with a JSON `ok`, and the child process is still alive) is now captured on the spot by `node scripts/gates.mjs record --live` into `.gates/assembly.json`, which is gitignored and no longer committed — evidence proves "this run on this machine", and committing it would only hand the next checkout a reading unrelated to its own artefacts. CI does not run this phase: it runs `check:ci` (the `check` chain minus the trailing `check:post`), so the assembly evidence is captured locally with `record --live`.
+- **`devDependencies` gain `markdownlint-cli2` and `svglint`** through the root catalog.
+- **An explicit migration path for the `dsh_*` tables.** `scripts/migrate-insights.mjs` creates the tables and adds the columns; `lib/insights-schema.ts` holds `INSIGHTS_SCHEMA_SQL`, `INSIGHTS_REQUIRED_TABLES`, `insightsMigrationCommand`, `inspectInsightsSchema`, `assertInsightsSchema` and `migrateInsightsSchema`. The script defaults to `$DSH_HOME/rtk/history.db`, accepts `--db <path>`, and is idempotent (every DDL statement is `IF NOT EXISTS`, and columns are checked against `PRAGMA table_info` first).
+
+### Changed
+
+- **发布 workflow 与 CI 同口径。** `publish.yml` 的验证步从完整 `check` 改为 `check:ci` + `node scripts/gates.mjs run --only coverage`：干净检出没有 `.gates/assembly.json`，完整 `check` 会在 assembly-smoke 判「无证据」而挡住发布；覆盖率仍由 coverage 门在打包前把关。
+- **Node.js 下限统一为 `>=24.22.3`。** `engines.node` 从 `^24.22.3 || >=26.13.1` 改为 `>=24.22.3`，两份 README 与生成物口径同步；宿主自身仍按自己的 `engines.node` 决定能否启动。
+- **Runtime DDL is gone.** Opening the ledger no longer creates or alters anything: `lib/insights-store.ts` validates the table and column set through `assertInsightsSchema` and, on failure, names the script to run. Note this is the *statistics* tables only — the recall ledgers under `$DSH_HOME/rtk/` that rtk itself owns are untouched.
+- **Markdown 首次进 lint 面，存量 9 条清零。** `CHANGELOG.md` 与两份 README 的 MD038（代码段内多余空格）与 MD032（列表前后缺空行），加 `THIRD_PARTY_NOTICES.md` 两条 MD040（围栏没写字形），全部就地改到 0。
+- **类型逃逸逐处写理由。** 63 处 `as unknown as` 在同一行注释里补 `type-escape: <理由>`；`type-escapes` 门四类各自计数、各自只降不升，缺理由即红。
+- **静默吞异常的豁免显式化。** 61 处 catch 补 `gates-allow: <理由>`——本仓豁免数最多，集中在 probe / 账本读取这类「失败即降级成缺失」的路径；被免掉的命中仍进 `facts`，不再无声放过。
+- **真网关回路的门控搬到配置层。** `test/integration/http-gateway.test.ts` 里那条 `skipIf` 消失，判据改写进 `test/integration/gateway-enabled.ts` 的 `gatewayRoundtripEnabled(repoRoot)`：`DSH_RTK_TEST_MODE` 不是 `fake`、不在 CI、仓根有 `host.js`、且 PATH 上 `dsh --version` 自述落在 0.2.3 线上，四条全成立才收集该文件。该模块刻意不 import `./host-stack.ts`——它拖着真 Cordis/ToolRuntime 一整串宿主包，在收集前载入会把配置求值拖进宿主装配。
+- **`vitest.config.ts` 的 `test` 块必须合并而非覆盖。** `test: { ...base.test, ...gatewayTest }`：写成整块覆盖会把 base 里的 coverage（provider / reporter / exclude / 运行标记）一起抹掉，vitest 退回自己的默认 reporter 表，`coverage/` 里只剩 clover.xml 与 html，coverage-summary.json 与运行标记永不生成——而覆盖率门读的正是这两份。实测整块覆盖后 `--coverage` 不再产出该文件。
+- **`agent/created` 载荷对齐宿主。** 本地 `HostEvents` 窄接口补 `source: SessionStartSource` 与可选 `signal?: AbortSignal`，与 `runtime-types.ts` 的 alpha.4 形状一致。
+- **真网关测试按 `engines.dsh` 基线门控。** 只有 PATH 上的 `dsh --version` 与本仓开发基线逐字相等才收集该文件；alpha.3 宿主不再通过粗判后死在 `dsh plugin add` 的装载拒绝上。
+- `engines.dsh`、peer 与开发钉版统一到 `0.2.3-alpha.4`；cordis / schemastery 随宿主族到 `4.2.0-alpha.3` / `3.20.0-alpha.3`，两份 README 同步。
+
+#### Tests
+
+- `typecheck` 与全量 vitest 通过；alpha.4 宿主可用时再跑真网关链路。
+
+The repository now runs behind the shared gate engine. `scripts/gates.mjs` is the single entry point: typecheck, lint, format, dependency cycles, secrets, silent skips, silent catches, coverage, runtime DDL, relative escapes, I/O fault tolerance, type escapes and the assembly smoke all come from `@jayyuen66/dsh-plugin-shared/tool/gates`, and this repo contributes only the checker tables, the migration files and the whitelist.
+
+Two structural consequences. The statistics tables are no longer created at runtime — an explicit migration script owns the DDL and the runtime only validates — and the platform gates that used to be expressed inside test bodies now live in `vitest.config.ts`, so a suite that cannot run is *not collected* rather than *collected and skipped*.
+
+### Docs
+
+- **README 精简。** 删除与设置卡重复的字段清单、内部装配细节与重复的 shared 下限段落；目录（TOC）退役，章节按「它做什么 → 安装 → 验证 → 不提供什么 → 用法/边界 → 设置 → 数据与隐私 → 已知边界 → 开发」收敛。
+- **安装/启用/两形态压缩。** 三条重复的 shared 下限叙述合一；`支持面` 与 `外部依赖` 并入安装与开发段。
+
 ## 0.2.8
 
 shared moves to `^0.3.3` through the catalog (both READMEs and the notices follow); the dev-toolchain catalog and CI move to the current pins (oxfmt 0.81.0 / oxlint 1.96.0 / vite 8.4.1, pnpm 12.25.1).
@@ -113,7 +155,7 @@ segments that write nothing to stdout, and the splitter itself moved out of the 
 - **The splitter's own boundaries were tightened: shell comments, fd target words, a trailing `\`.**
   Three shapes were being cut where bash sees something else. A word-initial `#` opens a shell
   comment, so `echo ok # note; more` runs only `echo ok` (measured) — the splitter used to cut
-  ` more` out as a second command, which let the family and filter predicates reason about a command
+  <code> more</code> out as a second command, which let the family and filter predicates reason about a command
   that never runs. An `>&` target counts as an fd copy only when the **whole word** is digits:
   `echo hi >&2log` really creates a file named `2log` and `2>&1x` reports an ambiguous redirect (both
   measured in bash), so checking only the first digit let a file-writing redirection through as a
@@ -607,7 +649,7 @@ and the stats card refreshes while it is open.
   segments still run unchanged.
 - **Rewrite verification and the deny table run per segment.** Both sides are split and the
   separator sequence must match one for one; each segment runs P1–P4 (an untouched segment must be
-  byte-identical, a touched one may only gain a leading `rtk `). The information-loss deny table and
+  byte-identical, a touched one may only gain a leading <code>rtk </code>). The information-loss deny table and
   the vitest major gate are evaluated per segment too, so `cd x && git diff` no longer disables the
   whole table. Any segment hitting a reason runs the whole command unchanged.
 - **Per-filter token accounting and a bar chart.** `byFilter` records `savedTokens`; the projection
@@ -663,7 +705,7 @@ until `enabled` is turned on.
 - **A nine-entry information-loss deny table** for the prefix shape (`git log`, `git diff`,
   `git show`, `ls`, `find`, `grep`, `rg`, `cargo clippy`, `aws`). Each entry records the measured
   loss that justifies it, and the table is a literal prefix match so a reader can audit it by eye.
-- **Rewrite verification P1–P4** after `rtk rewrite`: the result must carry the `rtk ` prefix, the
+- **Rewrite verification P1–P4** after `rtk rewrite`: the result must carry the <code>rtk </code> prefix, the
   rest must be non-empty, the original command must end with that rest on a word boundary, and a
   script runner may not be stripped from the middle of the command.
 - **A six-criterion compression guard** — empty output, low gain (measured in UTF-8 bytes against

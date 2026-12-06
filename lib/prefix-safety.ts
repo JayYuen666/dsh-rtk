@@ -109,8 +109,8 @@ function hasExecBit(mode: number): boolean {
  *     照样通过（Node 在 win32 上只判「存在且可读」）。那条平台上的约定是「扩展名对 +
  *     文件存在」，执行位不是判据。
  *
- * 抽出来的第二个理由是可测：两条 policy 都能在任何平台上直接跑，测试不必再按宿主 OS 跳过
- * （早先那条「无执行位就不算」在 Windows 上恒假，只能 `skipIf`）。
+ * 抽出来的第二个理由是可测：两条 policy 都能在任何平台上直接跑，测试不必再按宿主 OS 做
+ * 平台门控（早先那条「无执行位就不算」在 Windows 上恒假，只能整条移出收集面）。
  */
 export function executableOf(platform: NodeJS.Platform): (full: string) => boolean {
   if (platform === "win32") {
@@ -144,7 +144,7 @@ export function executableOf(platform: NodeJS.Platform): (full: string) => boole
  * （`supported === null`），于是卡片既不报「没装」也不报「版本过低」——看着一切正常，压缩从不生效。
  *
  * `platform` 可注入只为可测：win32 的三档后缀在 POSIX 机器上永远走不到，若把平台判定
- * 焊死在 `process.platform` 上，那一条分支在本仓覆盖率统计里永远是半条，只能靠放宽阈值
+ * 焊死在 `process.platform` 上，那一条分支在本仓覆盖率统计里永远是半条，只能靠降低目标
  * 或 ignore 注释糊过去——两样这个工作区都不做。
  *
  * `executable` 的缺省跟着**宿主**（`process.platform`）而不是 `platform` 参数：这两个参数

@@ -25,6 +25,11 @@ import {
 } from "./insights-view.ts";
 import { localDayKey } from "./time-buckets.ts";
 
+/** 失败原因的展示文本：Error 取 message，其余一律 String（数字、字符串、无原型对象都落到字面）。 */
+export function errorMessageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
 /** `YYYY-MM-DD` 形态：pipe 侧本来就是日粒度，直接放行，不进 `Date.parse`。 */
 const DAY_KEY = /^\d{4}-\d{2}-\d{2}$/u;
 

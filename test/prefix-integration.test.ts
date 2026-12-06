@@ -16,7 +16,7 @@ import {
   startPrefixHost,
 } from "./integration/host-stack.ts";
 import type { RtkPaths } from "../lib/rtk-paths.ts";
-import { toolOrUndefined } from "../host.ts";
+import { toolOrUndefined, toolRegisteredOrUndefined } from "../host.ts";
 import { unbuildableDir } from "./unbuildable.ts";
 
 const cleanups = makeCleanups();
@@ -116,6 +116,34 @@ describe("工具探测的降级", () => {
     assert.equal(missing, undefined);
     const found = toolOrUndefined({ get: () => 42 }, "bash", agent);
     assert.equal(found, 42);
+  });
+
+  it("公开 get 只有 run_code 时回退到原始注册解析器，公开 getRegistered 优先", () => {
+    const agent = { id: "a" } as never;
+    const raw = { name: "bash" };
+    const preferred = { name: "preferred" };
+    type Raw = Parameters<typeof toolRegisteredOrUndefined>[0];
+    // type-escape: 测试替身只造公开 get 与宿主私有 registered，ToolsFace 不声明后者
+    const fallback = {
+      get: (): undefined => undefined,
+      registered: (name: string): unknown => (name === "bash" ? raw : undefined),
+    } as unknown as Raw;
+    assert.equal(toolRegisteredOrUndefined(fallback, "bash", agent), raw);
+    // type-escape: 同上，这一份额外造公开 getRegistered，验优先级
+    const withPublic = {
+      get: (): undefined => undefined,
+      getRegistered: (): unknown => preferred,
+      registered: (): unknown => raw,
+    } as unknown as Raw;
+    assert.equal(toolRegisteredOrUndefined(withPublic, "bash", agent), preferred);
+
+    // type-escape: 公开解析器存在但对该作用域给不出结果时，要落回私有 registered
+    const fallsThrough = {
+      get: (): undefined => undefined,
+      getRegistered: (): undefined => undefined,
+      registered: (name: string): unknown => (name === "bash" ? raw : undefined),
+    } as unknown as Raw;
+    assert.equal(toolRegisteredOrUndefined(fallsThrough, "bash", agent), raw);
   });
 });
 
@@ -762,6 +790,7 @@ describe("c 形态", () => {
       const rtk = installFakeRtk(cleanups.dirs, [{ exitCode: 1, stdout: "" }]);
       try {
         const host = await startPrefixHost();
+        // type-escape: 要逐字段比较遮蔽体的动态键（name/description/parameters/output），工具体类型上它们不是索引成员
         const shadow = host.withAgent() as unknown as Record<string, unknown>;
         // 继承面拿宿主注册的那份 bash 当基准：name/description/parameters/output 必须逐字段同源，
         // 才说明遮蔽体没有手抄一份会随宿主升级漂移的 schema。

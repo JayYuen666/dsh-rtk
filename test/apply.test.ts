@@ -10,6 +10,7 @@ import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { DatabaseSync } from "node:sqlite";
 import { setTimeout as sleep } from "node:timers/promises";
 
 import { beforeEach, describe, it, onTestFinished } from "vitest";
@@ -29,6 +30,7 @@ import plugin, {
 } from "../host.ts";
 import type { HostServices } from "../host.ts";
 import { DEFAULT_ENABLED_FILTERS } from "../lib/command-filter.ts";
+import { migrateInsightsSchema } from "../lib/insights-schema.ts";
 import { RTK_STATS_SERVICE_KEY } from "../lib/stats-remote.ts";
 import type { LegacyStatsDomain } from "../lib/stats-store.ts";
 import type { InsightsResponse, StatsOverview } from "../lib/insights-shape.ts";
@@ -215,6 +217,14 @@ function makeHost(
   const homeRoot = overrides.homeDir ?? mkdtempSync(path.join(tmpdir(), "rtk-home-"));
   if (overrides.homeDir === undefined) {
     mkdirSync(path.join(homeRoot, "rtk"), { recursive: true, mode: 0o700 });
+    // 运行期只校验结构、不建表（DDL 只在显式迁移入口跑），所以这里先按真实升级路径把空库迁出来。
+    // 不迁的话 `insights.load()` 会被 schema 校验挡下，pipe 面折成 unavailable——那是另一条走线。
+    const ledger = new DatabaseSync(path.join(homeRoot, "rtk", "history.db"), { timeout: 5000 });
+    try {
+      migrateInsightsSchema(ledger);
+    } finally {
+      ledger.close();
+    }
     // 收摊顺序要**先关库再删目录**：装配会异步开一个 store，它建出 `history.db-wal`
     // 与 `-shm`；直接 `rmSync` 与那条连接的写入撞上，实测会抛 `ENOTEMPTY`（目录里
     // 恰好又冒出一个文件）。所以先按注册逆序跑一遍 disposer（`openInsightsStore` 挂的
@@ -351,6 +361,7 @@ function makeHost(
     },
   };
   return {
+    // type-escape: 假宿主是逐项拼出来的局部形状，只有整包交出去时才有 HostServices 的全部成员；逐成员手写完整接口会让每条用例实现一堆用不到的服务
     host: host as unknown as HostServices,
     seen,
     setLocale: (value) => {
@@ -361,6 +372,7 @@ function makeHost(
 
 /** 装配一次（`apply` 同步；它内部启动的异步动作由用例自己等）。 */
 function applyTo(host: HostServices, config: Parameters<typeof plugin.apply>[1]): void {
+  // type-escape: 本组用例故意传残缺对象与非记录值验前置校验，按真实入参签名就传不进坏值
   const run = plugin.apply as unknown as (ctx: unknown, cfg: unknown) => void;
   run(host, config);
 }
@@ -393,10 +405,12 @@ describe("apply 的前置校验", () => {
     (drop) => {
       const { host } = makeHost();
       const broken = Object.fromEntries(
+        // type-escape: 接口类型没有索引签名，要按键名删掉一项服务就得先落成 Record 再枚举键
         Object.entries(host as unknown as Record<string, unknown>).filter(([key]) => key !== drop),
       );
       assert.throws(
         () => {
+          // type-escape: broken 是刻意抽掉一项服务的残缺记录，这条用例验的就是缺服务必须 fail-fast
           applyTo(broken as unknown as HostServices, configSchema({}));
         },
         /required services/u,
@@ -409,15 +423,18 @@ describe("apply 的前置校验", () => {
     const { host } = makeHost();
     const broken = { ...host, settings: { describe: () => [] } };
     assert.throws(() => {
+      // type-escape: settings 只留 describe，其余方法故意缺席，验的是服务在但方法不在也算缺
       applyTo(broken as unknown as HostServices, configSchema({}));
     }, /required services/u);
   });
 
   it("最外一层不是记录时同样抛错，而不是 TypeError 穿透", () => {
     assert.throws(() => {
+      // type-escape: 5 不是记录，走的是最外层类型判定的拒绝支；换成真对象就绕开了这条路径
       applyTo(5 as unknown as HostServices, configSchema({}));
     }, /required services/u);
     assert.throws(() => {
+      // type-escape: null 与上一格同属最外层否定支，验空值也不能让 TypeError 穿透
       applyTo(null as unknown as HostServices, configSchema({}));
     }, /required services/u);
   });
@@ -479,6 +496,7 @@ describe("诊断日志与按形态分账的接线", () => {
         },
       }),
     };
+    // type-escape: 假 ctx 只提供 logger，被测函数签名收完整 Context 面；补齐其余成员与这条判据无关
     loggerOf(withLogger as unknown as Parameters<typeof loggerOf>[0]).info("hello");
     assert.deepEqual(lines, ["rtk:hello"]);
 
@@ -489,6 +507,7 @@ describe("诊断日志与按形态分账的接线", () => {
       seen.push(args.map(String).join(" "));
     };
     try {
+      // type-escape: 空对象代表完全没有 logger 的替身，回退到 console 那支要的就是这个形状
       loggerOf({} as unknown as Parameters<typeof loggerOf>[0]).info("fallback");
     } finally {
       console.info = saved;
@@ -544,6 +563,7 @@ describe("apply 的装配动作", () => {
   it("skill 服务缺席时装配照常：摘要段已注册、skill 一条没有", () => {
     const { host, seen } = makeHost();
     // 抹掉 `skills` 服务：精简 profile 就是这个形状。
+    // type-escape: 这具宿主是从真宿主里抹掉 skills 服务的残缺记录，与 HostServices 的必填面本来就对不上
     const bare = {
       ...host,
       get: (name: string): unknown => (name === "skills" ? undefined : host.get(name)),
@@ -904,7 +924,59 @@ describe("apply 的装配动作", () => {
     assert.equal(before.today.prefix.commands, 0);
   });
 
-  it("ptc 根只暴露 run_code 时 prefix 明确降级，pipe 与 Insights 照常", async () => {
+  it("ptc 根的原始注册面可见 bash 时仍安装 prefix 遮蔽，Insights 不再报 ptc", async () => {
+    withRtkOnPath();
+    const { host, seen } = makeHost();
+    const runCode = { execute: noop, output: { render: () => [] } };
+    const bashTool = {
+      name: "bash",
+      description: "fake bash",
+      execute: noop,
+      output: { render: () => [] },
+    };
+    let shadow: unknown;
+    const registrations: unknown[] = [];
+    const agent = {
+      id: "ptc-raw-agent",
+      ctx: {
+        tools: {
+          register: (tool: unknown): (() => void) => {
+            shadow = tool;
+            registrations.push(tool);
+            return noop;
+          },
+        },
+      },
+    };
+    const wrapped = {
+      ...host,
+      tools: {
+        get: (name: string): unknown => (name === "run_code" ? runCode : undefined),
+        // 模拟 PTC 根内部的 registrations：公开 get 只有 run_code，原始注册仍有 bash；
+        // agent 注册 shadow 之后，registered 必须解析到 shadow，装完自检才会通过。
+        registered: (name: string): unknown => (name === "bash" ? (shadow ?? bashTool) : undefined),
+      },
+      get: (name: string): unknown =>
+        name === "agents" ? { list: () => [agent] } : host.get(name),
+    };
+    applyTo(wrapped, configSchema({ enabled: true, enabledForms: ["prefix"] }));
+    assert.equal(registrations.length, 1, "PTC 根下 raw bash 必须被遮蔽层用上");
+    assert.equal(
+      warnLines(seen).some((line) => line.includes("no visible bash registration")),
+      false,
+      `拿到 raw bash 时不该播报降级，实际：${warnLines(seen).join("\n")}`,
+    );
+
+    await eventually(() => seen.effects.includes(INSIGHTS_STORE_EFFECT));
+    const service = seen.registered.get(RTK_STATS_SERVICE_KEY) as {
+      readonly overview: () => Promise<StatsOverview>;
+    };
+    const overview = await service.overview();
+    assert.notEqual(overview.availability.prefix, "ptc");
+    assert.equal(overview.availability.reasons.includes("prefixPtc"), false);
+  });
+
+  it("ptc 根没有原始 bash 时 prefix 明确降级，pipe 与 Insights 照常", async () => {
     withRtkOnPath();
     const piped: string[] = [];
     const { host, seen } = makeHost({
@@ -963,6 +1035,7 @@ describe("apply 的装配动作", () => {
       },
     };
     applyTo(
+      // type-escape: wrapped 是覆盖 tools/get/on 的局部替身，其余服务仍照宿主实现，接口面按设计对不齐
       wrapped as unknown as HostServices,
       configSchema({
         enabled: true,
@@ -1068,6 +1141,7 @@ describe("createLocaleMessages", () => {
  */
 function recording(host: HostServices): { readonly host: HostServices; readonly events: string[] } {
   const events: string[] = [];
+  // type-escape: 只替换 on 的记录型替身，其余成员照抄宿主；这里要的是事件名账本而不是完整 HostServices
   const wrapped = {
     ...host,
     on: (name: string): (() => void) => {
@@ -1163,7 +1237,9 @@ function liveConfig(): {
     ["windowHeadLines", 50],
     ["windowTailLines", 200],
   ]);
+  // type-escape: volatile 配置在运行期是带 get 的引用对象，类型面没有索引签名，展开成 Record 才能叠上测试槽
   const base = emptyVolatileConfig() as unknown as Record<string, unknown>;
+  // type-escape: 逐槽装 get 的假配置，装配入口收的是 schemastery 解析后的类型，与受控替身不同源
   const config = {
     ...base,
     ...Object.fromEntries(
@@ -1358,6 +1434,7 @@ describe("b 形态的走线（经 apply 装配之后才拿得到的那一份依�
       },
     };
     applyTo(
+      // type-escape: 同上一种局部替身：本轮只关心 POST_EXECUTE 监听器挂没挂上，其余服务透传宿主
       wrapped as unknown as HostServices,
       // filter 显式给：默认集合装的是前缀层交不出去的那几条（git-log/git-diff/…），
       // 这条用例要吃的是 `cargo-test` 这一支，靠默认值会连 pipe 都不 spawn。
@@ -1446,6 +1523,7 @@ describe("b 形态的走线（经 apply 装配之后才拿得到的那一份依�
       | ((exec: unknown, result: unknown, next: () => Promise<unknown>) => Promise<unknown>)
       | undefined;
     applyTo(
+      // type-escape: 行内对象只把 on 换成 spy，余下服务透传宿主，与 HostServices 的完整面不同源
       {
         ...host,
         on: (name: string, handler: never): void => {

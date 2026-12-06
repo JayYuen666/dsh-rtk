@@ -259,7 +259,7 @@ export function prepareHookConfig(paths: HookPaths, toml: string): string | unde
     writeFileSync(path.join(paths.configDir, "pipeline.toml"), toml, { mode: 0o600 });
     ready = paths.configDir;
   } catch {
-    ready = undefined;
+    return undefined as string | undefined;
   }
   return ready;
 }

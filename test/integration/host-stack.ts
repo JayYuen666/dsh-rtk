@@ -491,6 +491,7 @@ export class ScriptedShell extends ShellExecutor {
       stdout,
       stderr,
     };
+    // type-escape: 假 ShellExecution 只实现流水线真读到的几位，官方接口还要求一整套卷宗方法
     return {
       status: "completed",
       exitCode: outcome.exitCode,
@@ -641,6 +642,7 @@ async function mountShellRig(options: ShellRigOptions): Promise<ShellRig> {
   if (inner === undefined) {
     throw new Error("真装配没有造出带 inject 的子上下文");
   }
+  // type-escape: shell 是测试挂上去的 ScriptedShell，官方 shell 接口没有 received 这个诊断字段
   return { root, inner, shell: shell as unknown as { readonly received: string[] } };
 }
 
@@ -766,6 +768,7 @@ export async function startPrefixHost(overrides: PrefixHostOverrides = {}): Prom
       },
     },
   };
+  // type-escape: 逐字段装访问器的完整 options 再叠用例覆盖，Partial 叠加那一步与完整面不同源
   const pluginOptions = {
     enabled: (): boolean => true,
     forms: (): readonly string[] => ["prefix"],
@@ -781,6 +784,7 @@ export async function startPrefixHost(overrides: PrefixHostOverrides = {}): Prom
     ...overrides.options,
   } as unknown as PrefixOptions;
   const getTool = (name: string, scope?: unknown): unknown =>
+    // type-escape: tools.get 在真 registry 上是泛型方法，这里只按 name 与 scope 两位调用，签名面收窄
     (rig.inner.tools.get as unknown as (toolName: string, toolScope?: unknown) => unknown)(
       name,
       scope,
@@ -813,6 +817,7 @@ export async function startPrefixHost(overrides: PrefixHostOverrides = {}): Prom
   const listenerNames: string[] = [];
   let agentCreated: ((payload: { agent: unknown }) => void) | undefined;
   const facadeOf = (child: CordisContext): PrefixContext =>
+    // type-escape: facade 替身只实现遮蔽层真读到的成员，PrefixContext 的完整面（effect/fiber 的泛型签名）与替身不同源
     ({
       tools: { get: toolsGet },
       subprocess,
@@ -834,6 +839,7 @@ export async function startPrefixHost(overrides: PrefixHostOverrides = {}): Prom
       fiber: child.fiber,
       logger: undefined,
     }) as unknown as PrefixContext;
+  // type-escape: rig.inner.plugin 的返回是 cordis 的 fiber 句柄，测试只要 dispose 与 thenable 两位
   const prefixFiber = rig.inner.plugin(
     Object.assign(
       (child: CordisContext) => {
@@ -857,6 +863,7 @@ export async function startPrefixHost(overrides: PrefixHostOverrides = {}): Prom
         tool !== baseline &&
         !registrations.some((entry) => entry.agentId === id)
       ) {
+        // type-escape: tool 来自真 registry 的运行期记录，注册账里只需要它是 ShadedTool
         registrations.push({ agentId: id, definition: tool as unknown as ShadedTool });
       }
     }
@@ -868,7 +875,12 @@ export async function startPrefixHost(overrides: PrefixHostOverrides = {}): Prom
       readonly result: { readonly isError: boolean; readonly value?: unknown };
     }[];
   }> =>
+    // 本条须保持「理由紧邻断言上一行」的排版：oxfmt 会把括号内的注释上提到左括号同一行，
+    // 那时理由不再与断言相邻，逃逸门复红；同理也不能把理由写成与代码同行的注释，oxlint 的
+    // no-inline-comments 会判红。下面这行 oxfmt-ignore 只锁这一处的排版。
+    // oxfmt-ignore
     (
+      // type-escape: tools.execute 在官方类型上是带重载的批量入口，这里按单个 input 布防
       rig.inner.tools.execute as unknown as (input: unknown) => Promise<{
         readonly results: readonly {
           readonly result: { readonly isError: boolean; readonly value?: unknown };
@@ -908,6 +920,7 @@ export async function startPrefixHost(overrides: PrefixHostOverrides = {}): Prom
     if (scope === undefined) {
       throw new Error("真装配没有为 agent 留下作用域");
     }
+    // type-escape: scope.ctx.emit 的官方签名是 cordis 事件系统的重载面，这里只按 name 与 payload 两位调用
     (scope.ctx.emit as unknown as (name: string, payload: unknown) => void)(AGENT_CREATED, {
       agent,
     });
@@ -1099,6 +1112,7 @@ async function mountPipeRig(
   }
   const { tools } = inner;
   const execute = async (input: unknown): Promise<unknown> =>
+    // type-escape: execute 按单个 input 调用，泛型返回面在测试里用不上
     (tools.execute as unknown as (input: unknown) => Promise<unknown>)(input);
   return {
     inner,
@@ -1240,6 +1254,7 @@ export function startPipeHost(options: PipeHostOptions = {}): PipeHost {
         ? undefined
         : new LocalSpillStore(rig.inner, { root: options.spillRoot }));
     installPostExecuteListener(
+      // type-escape: 监听器装配只吃 tools/subprocess/workingDirectory/get/on，HostContext 的其余成员不在这条路径上
       {
         tools: { get: (): undefined => undefined },
         subprocess,

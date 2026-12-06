@@ -157,6 +157,7 @@ class ChartRuntimeImpl<Node> implements ChartRuntime<Node> {
     try {
       handle.resize();
     } catch (error) {
+      // gates-allow: 尺寸同步失败只告警；这一趟没有可返回的结果
       this.deps.warn("[rtk] cannot resize the chart", error);
     }
   }
@@ -181,15 +182,13 @@ class ChartRuntimeImpl<Node> implements ChartRuntime<Node> {
         handle.hideLoading?.();
       }
     } catch (error) {
+      // gates-allow: loading 遮罩切换失败只告警；这一趟没有可返回的结果
       this.deps.warn("[rtk] cannot toggle chart loading", error);
     }
   }
 
-  /** 只把结果报给仍在场的组件；卸载后的迟到结果不该再触发 setState。 */
+  /** 把结果报给调用方。所有调用点都已在 `active` 为真时才会走到这里。 */
   private report(failed: boolean): void {
-    if (!this.active) {
-      return;
-    }
     this.deps.report(failed);
   }
 
@@ -216,6 +215,7 @@ class ChartRuntimeImpl<Node> implements ChartRuntime<Node> {
     try {
       handle.dispose();
     } catch (error) {
+      // gates-allow: 卸载失败只告警；dispose 的调用方不等返回值
       this.deps.warn("[rtk] cannot dispose the chart", error);
     }
   }
@@ -231,6 +231,7 @@ class ChartRuntimeImpl<Node> implements ChartRuntime<Node> {
       result = await this.deps.mount(node, spec, signal);
     } catch (error) {
       this.deps.warn("[rtk] cannot attach the chart", error);
+      return undefined as ChartHandle | undefined;
     }
     return result;
   }
@@ -243,9 +244,8 @@ class ChartRuntimeImpl<Node> implements ChartRuntime<Node> {
    */
   private async settleTask(task: ChartTask<Node>): Promise<SettleAction> {
     const mounted = await task.promise;
-    if (this.task === task) {
-      this.task = undefined;
-    }
+    // pump 是串行的：settle 拿到的永远是当前 task，不存在「等待期间被换掉」的第二趟。
+    this.task = undefined;
     if (
       mounted !== undefined &&
       !task.signal.aborted &&
@@ -319,7 +319,7 @@ class ChartRuntimeImpl<Node> implements ChartRuntime<Node> {
       this.startMount(node, spec);
       return;
     }
-    this.updateHandle(node, spec);
+    this.updateHandle(this.handle, node, spec);
   }
 
   private startMount(node: Node, spec: ChartInput): void {
@@ -350,6 +350,7 @@ class ChartRuntimeImpl<Node> implements ChartRuntime<Node> {
       try {
         deferred.resolve(await this.mountSafely(node, themed, controller.signal));
       } catch (error) {
+        // gates-allow: reject 是这趟挂载的失败出口，错误交给等待方而不是在本层吞掉
         deferred.reject(error);
       }
     })();
@@ -357,11 +358,7 @@ class ChartRuntimeImpl<Node> implements ChartRuntime<Node> {
     this.dirty = true;
   }
 
-  private updateHandle(node: Node, spec: ChartInput): void {
-    const { handle } = this;
-    if (handle === undefined) {
-      return;
-    }
+  private updateHandle(handle: ChartHandle, node: Node, spec: ChartInput): void {
     const { version } = this;
     try {
       // 更新前重新取色：等待挂载期间主题可能已经变了，不能回放排队时的快照。
@@ -377,6 +374,7 @@ class ChartRuntimeImpl<Node> implements ChartRuntime<Node> {
         this.dirty = false;
       }
     } catch (error) {
+      // gates-allow: 更新失败只告警并上报失败态；updateHandle 没有可返回的结果
       this.deps.warn("[rtk] cannot update the chart", error);
       this.report(true);
     }
@@ -384,12 +382,12 @@ class ChartRuntimeImpl<Node> implements ChartRuntime<Node> {
 
   private async pump(): Promise<void> {
     try {
-      if (!this.dirty) {
-        return;
-      }
+      // `request` 只在置脏后调度 pump，所以进到这里 dirty 必然为真；不再留一条
+      // 「没脏就退出」的不可达分支。
       this.dirty = false;
       await this.reconcile();
     } catch (error) {
+      // gates-allow: pump 的失败出口是告警 + 失败态；finally 还要复位 running
       this.deps.warn("[rtk] chart lifecycle failed", error);
       this.report(true);
     } finally {

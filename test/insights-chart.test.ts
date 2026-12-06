@@ -262,6 +262,7 @@ describe("insights-chart entry", () => {
 
     it("半个句柄也要回收：缺 update 时调用 dispose", async () => {
       const dispose = vi.fn<() => void>();
+      // type-escape: 半个句柄只有 dispose 是刻意造的残缺实现，验的就是缺 update 时也要回收
       const mountChart = vi.fn<() => ChartHandle>(() => ({ dispose }) as unknown as ChartHandle);
       const loader = createChartLoader(async () => moduleWith(mountChart));
 
@@ -291,6 +292,7 @@ describe("insights-chart entry", () => {
         resize: vi.fn<() => void>(),
         dispose,
       };
+      // type-escape: update 是抛错的 getter，任何真实 ChartHandle 都写不出这个形状
       const mountChart = vi.fn<() => ChartHandle>(() => raw as unknown as ChartHandle);
       const loader = createChartLoader(async () => moduleWith(mountChart));
 
@@ -306,6 +308,7 @@ describe("insights-chart entry", () => {
           throw new Error("dispose getter boom");
         },
       };
+      // type-escape: dispose 是抛错的 getter，要的就是读取时抛错的这条路径
       const mountChart = vi.fn<() => ChartHandle>(() => raw as unknown as ChartHandle);
       const loader = createChartLoader(async () => moduleWith(mountChart));
 
@@ -317,7 +320,7 @@ describe("insights-chart entry", () => {
     it("getComputedStyle 缺失时返回兜底色", () => {
       vi.stubGlobal("getComputedStyle", undefined);
 
-      expect(paletteOf(NODE).colors).toStrictEqual(["#3b6ef6", "#e08a2e"]);
+      expect(paletteOf(NODE).colors).toStrictEqual(["#3b6ef6", "#b45309"]);
       expect(piePaletteOf(NODE).colors[0]).toBe("#3b6ef6");
     });
 
@@ -354,7 +357,7 @@ describe("insights-chart entry", () => {
 
       const palette = paletteOf(NODE);
 
-      expect(palette.colors).toStrictEqual(["#123456", "#e08a2e"]);
+      expect(palette.colors).toStrictEqual(["#123456", "#b45309"]);
       expect(palette.textColor).toBe("#667085");
       expect(piePaletteOf(NODE).colors[0]).toBe("#3b6ef6");
     });

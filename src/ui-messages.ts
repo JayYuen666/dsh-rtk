@@ -489,7 +489,7 @@ export const UI_MESSAGES: MessagesCatalog<UiMessages> = {
     availPrefixUnreadable: "dsh 的 rtk 账本存在但读不出来（权限、损坏，或另一个进程正占着它）。",
     availPrefixSchema: "dsh 的 rtk 账本形状不认识（rtk 大版本变了？）。",
     availPrefixPtc:
-      "当前 agent 使用 PTC 根，只暴露 run_code，没有可遮蔽的 bash：prefix 未安装；pipe 仍可用。需要命令改写时请切换到原生工具根。",
+      "当前 agent 使用 PTC 根，公开入口只有 run_code；没有可见的原始 bash 注册（宿主未提供注册解析器，或 bash 被 restrict）：prefix 未安装；pipe 仍可用。",
     availPrefixOff:
       "命令改写已在设置里关闭：这个 host 不会改写命令，压缩（pipe）不受影响。要恢复改写，在设置卡里把「命令改写」档打开。",
     availPrefixUnmounted:
@@ -721,7 +721,7 @@ export const UI_MESSAGES: MessagesCatalog<UiMessages> = {
       "The rtk ledger for dsh exists but cannot be read (permissions, corruption, or another process holding it).",
     availPrefixSchema: "The rtk ledger for dsh has an unrecognised shape (did rtk change majors?).",
     availPrefixPtc:
-      "This agent uses a PTC root that exposes run_code without bash, so the prefix shadow is not installed; pipe remains available. Switch to a native tool root to enable command rewriting.",
+      "This agent uses a PTC root whose only public entry is run_code; no raw bash registration is visible (the host exposes no registration resolver, or bash is restricted), so the prefix shadow is not installed; pipe remains available.",
     availPrefixOff:
       "Command rewriting is turned off in settings: this host will not rewrite commands; compression (pipe) is unaffected. Turn the rewriting option back on in the settings card to restore it.",
     availPrefixUnmounted:

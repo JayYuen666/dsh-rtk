@@ -84,6 +84,7 @@ function readField(parsed: Record<string, unknown>, key: string): unknown {
 
 describe("config 默认值", () => {
   it("十六项逐项等于终表", () => {
+    // type-escape: configSchema 的返回是 schemastery Schema 实例，字段表只在运行期有，按字段名读键得先落 Record
     const parsed = configSchema(DEFAULTS) as unknown as Record<string, unknown>;
     for (const [key, want] of Object.entries(DEFAULTS)) {
       assert.deepEqual(readField(parsed, key), want, key);
@@ -91,6 +92,7 @@ describe("config 默认值", () => {
   });
 
   it("空配置也能解析（enabled 无静态默认，其余每一项都有默认）", () => {
+    // type-escape: 解析结果同样是 Schema 实例而非字面对象，验默认值只能按运行期字段名取
     const parsed = configSchema({}) as unknown as Record<string, unknown>;
     assert.equal(readField(parsed, "enabled"), undefined);
     assert.deepEqual(readField(parsed, "enabledForms"), ["prefix"]);
@@ -110,6 +112,7 @@ describe("config 默认值", () => {
   });
 
   it("volatile 是引用（要 .get()），部署级是裸值：这个差别决定 apply 里的读法", () => {
+    // type-escape: volatile 槽位的 get() 只在运行期存在，公开类型面上没有索引签名可读
     const parsed = configSchema({}) as unknown as Record<string, unknown>;
     for (const key of VOLATILE_KEYS) {
       const slot = parsed[key];
@@ -126,6 +129,7 @@ describe("config 默认值", () => {
   });
 
   it("显式给的值会盖过默认（volatile 也能在装载期收到值）", () => {
+    // type-escape: 显式入参解析出来的仍是 Schema 实例，验覆盖默认要按字段名读运行期值
     const parsed = configSchema({
       enabled: true,
       enabledForms: ["prefix", "pipe"],
@@ -139,6 +143,7 @@ describe("config 默认值", () => {
   it("enabledForms 只收 prefix / pipe：拼错的形态必须在装载期炸，不能静默降级", () => {
     // 故意越过类型面：这条钉的正是**运行期**还会不会再拦一次。
     assert.throws(() =>
+      // type-escape: 故意喂拼错的形态，按合法联合类型写就构造不出这个非法入参
       configSchema({ enabledForms: ["rewrite"] as unknown as ("prefix" | "pipe")[] }),
     );
   });
@@ -155,6 +160,7 @@ describe("config 默认值", () => {
     // 这条钉的是**行为真相**而不是理想：cordis 只调 `~standard.validate`，那条适配器
     // 走 `Schema.resolve(value, this, {})`（strict 缺省 false），object 解析器 merge 了
     // 原始入参，未知键于是留在结果里。写成「被丢弃」会让测试对着假象绿。
+    // type-escape: 未知键是否被过滤是运行期行为，按已知字段类型读根本看不见它
     const parsed = configSchema({ unknownThing: 1 }) as unknown as Record<string, unknown>;
     assert.equal(Object.hasOwn(parsed, "unknownThing"), true);
     // 但已知字段照样被 schema 归一，两者互不影响。

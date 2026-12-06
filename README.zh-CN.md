@@ -11,8 +11,8 @@
   <a href="https://www.npmjs.com/package/@jayyuen66/dsh-rtk"><img src="https://img.shields.io/npm/d18m/@jayyuen66/dsh-rtk?style=flat-square" alt="npm downloads (total)" /></a>
   <a href="https://github.com/JayYuen666/dsh-rtk/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/JayYuen666/dsh-rtk/ci.yml?branch=main&style=flat-square&label=ci" alt="ci" /></a>
   <img src="https://img.shields.io/badge/license-MIT-4c1?style=flat-square" alt="MIT" />
-  <img src="https://img.shields.io/badge/node-%5E24.22.3%7C%7C%3E%3D26.13.1-4c1?style=flat-square&logo=nodedotjs&logoColor=white" alt="node" />
-  <img src="https://img.shields.io/badge/dsh-%5E0.2.3--alpha.3-658EFF?style=flat-square" alt="dsh" />
+  <img src="https://img.shields.io/badge/node-%3E%3D24.22.3-4c1?style=flat-square&logo=nodedotjs&logoColor=white" alt="node" />
+  <img src="https://img.shields.io/badge/dsh-%5E0.2.3--alpha.4-658EFF?style=flat-square" alt="dsh" />
   <a href="https://github.com/deepseek-ai/deepseek-harness"><img src="https://img.shields.io/badge/powered_by_dsh-4D6BFE?style=flat-square&logo=deepseek&logoColor=white" alt="powered by dsh" /></a>
 </p>
 
@@ -30,25 +30,6 @@
 ---
 
 **一个把本机 `rtk` 二进制放到 shell 工具与模型之间的 [dsh](https://github.com/deepseek-ai/deepseek-harness) 插件。rtk 本身留在你的机器上；插件只负责调度它。**
-
-## <img src="https://api.iconify.design/lucide/file-text.svg?color=%23658EFF&height=22" height="22" width="22" align="absmiddle" alt="" /> 目录
-
-- [它做什么](#-它做什么)
-- [安装](#-安装)
-- [验证它真的生效了](#-验证它真的生效了)
-- [它不提供什么](#-它不提供什么)
-- [在 dsh 里启用](#-在-dsh-里启用)
-- [两种形态](#-两种形态)
-- [模型看到什么说明](#-模型看到什么说明)
-- [设置项](#-设置项)
-- [洞察页](#-洞察页)
-- [支持面](#-支持面)
-- [外部依赖](#-外部依赖)
-- [数据与隐私](#-数据与隐私)
-- [已知边界](#-已知边界)
-- [开发](#-开发)
-- [反馈](#反馈)
-- [许可证](#-许可证)
 
 ## <img src="https://api.iconify.design/lucide/shield.svg?color=%23658EFF&height=22" height="22" width="22" align="absmiddle" alt="" /> 它做什么
 
@@ -68,11 +49,10 @@ dsh plugin --profile web add @jayyuen66/dsh-rtk
 
 撤除用 `dsh plugin --profile web remove @jayyuen66/dsh-rtk`。包在公共 npm 上，不需要凭据，也不需要 scoped registry 那行。
 
-- **Node.js `^24.22.3 || >=26.13.1`**（纯 ESM；`engines.node` 跟随宿主下限，宿主起不来的 Node 安装器也会拒掉）。
-- **宿主 `dsh` 在 `0.2.3-alpha.3` 这条线上。** 宿主读 `engines.dsh`（`^0.2.3-alpha.3`）且**单独决定**——该字段在场时兼容性先于 `peerDependencies` 判定，prerelease 参与比较。`0.2.x` 里凡不低于 `0.2.3-alpha.3` 的都通过宿主装载门；`0.2.2` 及更早的不通过。npm 的严格 peer 解析同样不接受低于 `0.2.3-alpha.3` 的版本，且 prerelease 一侧只收 `0.2.3` 这一元组的（`0.2.3-alpha.3` 起）——更高小版本的预发布（如 `0.2.4-rc.1`）要等它的正式版。`0.3.0` 及以上需要风险授权 `dsh plugin --profile <p> allow-version <pkg>@<ver> --dsh-version <确切版本> --accept-risk`。支持窗口是滚动的：本包在发布时把窗口内的每个已发布宿主版本逐版取证（判据是宿主 `--dump-config` 里本包的层行；设置卡与它的命名空间调用另在发布基线上全量取证一次），窗口滚动后重新取证，不把这一句里的版本号当长期承诺。
-- **`dependencies` 里没有 `@deepseek-ai/*`，这是契约**（`test/publish-manifest.test.ts`）。profile 用 `nodeLinker: hoisted` + `autoInstallPeers: false` 安装，放进去的宿主包会变成实打实的第二份副本；`@deepseek-ai/dsh-tools` 曾在宿主 `0.2.2` 线用普通 `Symbol` 给调度器做键（该键在 `0.2.3` 源码里已移除），于是那个 profile 里**每次原生工具调用都会抛**，而 build、typecheck、覆盖率全绿。`@deepseek-ai/dsh*` peer 携带同一个支持窗口（`^0.2.3-alpha.3`），而 `devDependencies` 里的精确钉版是编译期纪律，不是「宿主会读它」的声明。
-- **`PATH` 上要有 `rtk >= 1.2.1`。** 这是 npm 之外唯一的运行时依赖：macOS/Linux 用 `brew install rtk`，Windows 用 `winget install rtk-ai.rtk`。没有它插件照常装载，所有压缩路径 fail-open。
-- **随包发布的内容**：`host.js`、`client.js`、包内按需 chunk `client.insights-echarts.js`、`cordis.patch.yml`、`icon.svg`、双份 README、`CHANGELOG.md`、`THIRD_PARTY_NOTICES.md`、`locale/zh.json` + `locale/en.json`，以及 `docs/`（两份 DETAIL）。产物由 `prepack` 重建，从不入库。
+- **Node.js `>=24.22.3`**（纯 ESM；`engines.node` 是本包统一的发布下限，宿主能否启动仍由宿主自己的 `engines.node` 决定）。
+- **宿主 `dsh` 在 `0.2.3-alpha.4` 这条线上。** 宿主只读 `engines.dsh`（`^0.2.3-alpha.4`）并**单独裁决**，预发布参与比较；`0.3.0` 及以上需要风险授权 `dsh plugin --profile <p> allow-version <pkg>@<ver> --dsh-version <确切版本> --accept-risk`。支持窗口是滚动的：本包在发布时把窗口内的每个已发布宿主版本逐版取证，窗口滚动后重新取证，不把这一句里的版本号当长期承诺。
+- **`dependencies` 里没有 `@deepseek-ai/*`**（`test/publish-manifest.test.ts`）；宿主包走 peer（与 `engines.dsh` 同一条 `^0.2.3-alpha.4` 窗口）与 dev 的精确钉版，构建对三张表一律外部化。产物由 `prepack` 重建，从不入库。
+- **`PATH` 上要有 `rtk >= 1.2.1`。** 这是 npm 之外唯一的运行时依赖：macOS/Linux 用 `brew install rtk`，Windows 用 `winget install rtk-ai.rtk`。没有它插件照常装载，所有压缩路径 fail-open。CI 对 rtk 1.2.1 与 1.3.0 两档分别跑真实 CLI 回路。
 
 ## <img src="https://api.iconify.design/lucide/circle-check.svg?color=%23658EFF&height=22" height="22" width="22" align="absmiddle" alt="" /> 验证它真的生效了
 
@@ -91,12 +71,9 @@ dsh plugin --profile web add @jayyuen66/dsh-rtk
 
 ## <img src="https://api.iconify.design/lucide/plug.svg?color=%23658EFF&height=22" height="22" width="22" align="absmiddle" alt="" /> 在 dsh 里启用
 
-- `dsh.bundle.patch` 指向 `cordis.patch.yml`，它的 `insert:` 块含一条 `- id: dsh-plugin-shared` 供应行（必须保持开启；停用后卡片会失去 shared 组件供应），再加一条 `- id: rtk`、`name: "@jayyuen66/dsh-rtk"`——**裸包名**才让宿主去扫客户端那一半。卡片组件来自 shared 的客户端行，以 `@jayyuen66/dsh-plugin-shared/client` 外置；宿主模块表提供 `react`、`zod` 与这条 shared 供应。
-
-bundle 顺序也会决定这件事：alpha.3 起，多个 bundle 插入同名 `dsh-plugin-shared` 行时，由 `dsh.profile.bundles` 里最靠前且声明该依赖的 bundle 决定加载哪份。请让最终拿到的那份不低于本包声明的版本；混装新旧插件时先统一升级。 本版起的客户端样式表（`meta.stylesheets`）、`ProgressBar` 与保存回路的 `useInvalidFields.clear({ guard })` 需要 shared `0.3.3` 或更晚；`^0.3.1` / `^0.3.2` 的范围只为兼容旧插件，发布与单仓 CI 请以 `0.3.3` 作为实际下限。
-- 缺任何一个注入面都会让 cordis 不激活该条目（启动诊断：`pending (waiting for service: …)`）；ctx 形状不对则应用 apply 时抛 `required services … missing`。
-- 部署默认值写在注册行的 `config:` 上；优先级是卡片运行值 > 注册行 config > schema `.default()`。`enabled` 没有静态 `.default()`：未设置时按 rtk 版本探测结果兜底。
-- **总开关跟随 rtk 就绪状态。** 未显式设置 `enabled` 时，rtk 缺失或低于支持下限就保持关闭，检测到受支持版本才默认开启。`prefix` 是默认形态；手动关掉或打开会固定你的选择。开关与形态选择都在下一次工具调用时生效。
+- 组合包补丁含 `- id: dsh-plugin-shared` 供应行（必须保持开启，停用后卡片失去组件供应）与一条裸包名的 `- id: rtk` 条目。本包声明 `^0.3.4`；profile 的 `overrides` 不得钉得更低。
+- 缺少任何注入面会让 cordis 不激活该条目（`pending (waiting for service: …)`）；`settings` / `tools` / `subprocess` / `workingDirectory` 在 `inject` 里，`spillStore` / `sandboxPolicy` / `storageDomain` 经 `ctx.get()` 现读并优雅降级。
+- 取值优先级：卡片运行值 > 注册行 `config:` > schema 默认。`enabled` 没有静态默认：未显式设置时跟随 rtk 就绪状态（缺失或过旧保持关闭，检测到受支持版本才默认开启），手动切换会固定选择；开关与形态选择都在下一次工具调用时生效。
 
 ## <img src="https://api.iconify.design/lucide/sliders-horizontal.svg?color=%23658EFF&height=22" height="22" width="22" align="absmiddle" alt="" /> 两种形态
 
@@ -109,9 +86,9 @@ bundle 顺序也会决定这件事：alpha.3 起，多个 bundle 插入同名 `d
 | 复合命令 | 逐段改写：只换承载输出的那一段 | 整条命令的输出一起压 |
 | 默认 | `enabled` 打开时启用 | 关闭——它改的是模型看到的输出，交给人显式打开 |
 
-`prefix` 遮蔽的是 agent 真正暴露的那枚 shell：先找 `bash`，没有再找 `pwsh`。Windows 宿主就是后者的常态形状——官方 `tool-bash` 在那里按设计被禁用，agent 拿到的是 `pwsh`，改写照常经过它工作。任何让遮蔽层装不上的原因（`rtk` 不在 `PATH`、一个 shell 工具都没有、`enabledForms` 不含 `prefix`、注册被拒）都会在**默认日志级别**播报一次；`tools/change` 之后还会对在用 agent 逐位复核，晚到的同名注册无法悄悄把它顶掉。PTC 根是另一种情况：它只暴露 `run_code`，因此插件不安装 prefix 遮蔽体，也不尝试绑定未公开的子调用钩子。宿主日志与 Insights 会用 `prefixPtc` 原因码明确报告这次降级；`pipe` 仍可用。需要命令改写时，请把 agent 切回原生工具根。
+`prefix` 遮蔽 agent 真正暴露的那枚 shell（先 `bash`，没有则 `pwsh`；Windows 宿主常态是后者）。遮蔽装不上的原因（`rtk` 不在 `PATH`、没有 shell 工具、`enabledForms` 不含 `prefix`、注册被拒）会在默认日志级别播报一次；`tools/change` 后逐位复核，晚到的同名注册顶不掉它。PTC 根只暴露 `run_code`，因此走插件侧的原始注册桥、保留 `pipe`；宿主不再暴露 per-scope 解析器时回落到 `prefixPtc` 并保留 `pipe`。
 
-`prefix` 的复合命令处理值得单独说一句：rtk 自己就是逐段改写的（`discover/registry.rs` 的 `rewrite_compound`），实测 `cd /tmp && cargo test` 的产物是 `cd /tmp && rtk cargo test`。插件把原命令与产物各拆成若干段，要求**分隔符序列逐一相同**、并让每一段各自通过 P1~P4 校验（没被动过的段逐字符不变，被动过的那段只允许在命令前多一个 `rtk `；`env` / `command` / `time` / `nohup` 与环境变量赋值这类透明 wrapper 可以留在 `rtk` 之前，例如 `env FOO=1 cargo test` → `env FOO=1 rtk cargo test`；`sudo` / `uv run` / `timeout` / `nice` / `xargs` 这类会改变退出码或输出语义的 wrapper 仍被拒绝）。改成别的形状一律拒绝、原命令执行。
+复合命令逐段改写：原命令与 rtk 产物的分隔符序列必须逐一相同，每段各自通过 P1~P4 校验（未动的段逐字符不变，动的段只允许多一个 <code>rtk </code>；`env` / `command` / `time` / `nohup` 与环境变量赋值可留在 `rtk` 之前，`sudo` / `uv run` / `timeout` / `nice` / `xargs` 这类改变退出码或输出语义的 wrapper 仍被拒绝）。不合形状一律执行原命令。
 
 ## <img src="https://api.iconify.design/lucide/message-square-text.svg?color=%23658EFF&height=22" height="22" width="22" align="absmiddle" alt="" /> 模型看到什么说明
 
@@ -148,19 +125,9 @@ bundle 顺序也会决定这件事：alpha.3 起，多个 bundle 插入同名 `d
 - **为什么这次没压**：最近一条事件 + 窗口内的原因 Top。
 - **明细表**：prefix 按被改写的那几段折出的命令家族与工作目录，pipe 按 filter、命令家族与工作目录。复合命令只算真的被加过 `rtk` 的段——rtk 的账本本身就是一段一行，`cd x && rtk git diff && rtk cargo test` 落成 `git diff` 与 `cargo test` 两行，`cd x` 没有行。
 - **建议区**：低收益 filter、已启用却从没命中、没启用但明显可压、低收益命令家族。
-- **数据说明**：起始日，以及读不到账本时的具体原因（只读沙箱、库不存在、读坏了、形状不对）；agent 使用 PTC 根、改写已在设置里关掉、或开着却一次都没装上遮蔽体时也在这里分别说明。
+- **数据说明**：起始日，以及读不到账本时的具体原因（只读沙箱、库不存在、读坏了、形状不对）；agent 使用 PTC 根但没有可见的原始 `bash` 注册、改写已在设置里关掉、或开着却一次都没装上遮蔽体时也在这里分别说明。
 
 图表用 [Apache ECharts](https://echarts.apache.org/) 6.1，**按需加载**：它不在入口 bundle 里，只有真的打开这一页才下载那份五十多万字节的图表代码（包内 chunk `client.insights-echarts.js`，宿主按 `require.async` 拉；切换页签不会重复下载）。设置卡那两柱图与它共用同一份。许可与版权声明在 `THIRD_PARTY_NOTICES.md`。
-
-## <img src="https://api.iconify.design/lucide/monitor.svg?color=%23658EFF&height=22" height="22" width="22" align="absmiddle" alt="" /> 支持面
-
-`engines.dsh` 与 `@deepseek-ai/dsh*` peer 是 `^0.2.3-alpha.3`（单条线，无并集）；`@deepseek-ai/schemastery` peer 是 `^3.20.0-alpha.2`；`engines.node` 是 `^24.22.3 || >=26.13.1`。
-
-测试套件与真实 rtk 回路在 macOS、Linux、Windows 三平台运行；只要 `rtk` 在 `PATH` 上，`pipe` 形态就会装配，`prefix` 形态还要求该 agent 有 `bash` 工具。PTC 根只暴露 `run_code`，此时 prefix 明确不可用，pipe 仍正常工作。CI 在三个 runner 上以矩阵安装 rtk 1.2.1 与 1.3.0（官方 release 资产，sha256 校验），并以 `DSH_RTK_TEST_MODE=real` 分别跑真实 CLI 回路。
-
-## <img src="https://api.iconify.design/lucide/cpu.svg?color=%23658EFF&height=22" height="22" width="22" align="absmiddle" alt="" /> 外部依赖
-
-本仓里每一条结论都在 rtk 1.2.1 与 1.3.0 两档上量过。插件要求 `>= 1.2.1`；低于它时插件报出读到的版本，什么都不做。CI 精确钉住这两档（官方 release 资产，sha256 校验）并分别对着它们跑真实 CLI 回路。
 
 ## <img src="https://api.iconify.design/lucide/lock.svg?color=%23658EFF&height=22" height="22" width="22" align="absmiddle" alt="" /> 数据与隐私
 
@@ -186,12 +153,13 @@ bundle 顺序也会决定这件事：alpha.3 起，多个 bundle 插入同名 `d
 
 ```sh
 pnpm install --ignore-scripts
-pnpm run check          # typecheck + lint + build + test + fmt:check
+pnpm run check          # check:pre（门禁，只要源码）+ build + test + check:post（覆盖率、装配）
+pnpm run check:ci  # 同一条链去掉末尾 check:post —— CI 跑的就是这条；装配证据要真起宿主（721M），由本地 record --live 现取现写
 ```
 
 在伞工作区里跑 `pnpm --config.verify-deps-before-run=false run smoke dsh-rtk` 会把包装进沙箱 `DSH_HOME`；被接受的判据是 `--dump-config` 的层行。
 
-集成测试在 `PATH` 上有 `rtk` 时会 spawn 真 CLI。设 `DSH_RTK_TEST_MODE=fake` 跳过这些回路，设 `real` 让缺 rtk 直接失败；缺省 `auto` 是装了就跑、没装就跳过。
+CI 在 macOS / Linux / Windows 三平台对 rtk 1.2.1 与 1.3.0 各跑一遍真实 CLI 回路。集成测试在 `PATH` 上有 `rtk` 时会 spawn 真 CLI。设 `DSH_RTK_TEST_MODE=fake` 跳过这些回路，设 `real` 让缺 rtk 直接失败；缺省 `auto` 是装了就跑、没装就跳过。
 
 ## 反馈
 

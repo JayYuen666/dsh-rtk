@@ -6,6 +6,7 @@
 //
 // 每个用例一个临时目录，`onTestFinished` 里删掉：WAL 会留下 `-wal` / `-shm` 两个兄弟
 // 文件，只删主文件会让下一次跑在残留的 WAL 上读到上一轮的页。
+import { spawnSync } from "node:child_process";
 import { mkdtemp, readdir, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -16,7 +17,9 @@ import assert from "node:assert/strict";
 import { openInsightsStore } from "../lib/insights-store.ts";
 import type { PipeRecord, PrefixRecord } from "../lib/insights-shape.ts";
 import type { InsightsStore, SqliteModule } from "../lib/insights-store.ts";
+import { closeQuietly, openSqlite } from "../lib/sqlite-face.ts";
 import type { DatabaseFace, StatementFace } from "../lib/sqlite-face.ts";
+import { migrateInsightsSchema } from "../lib/insights-schema.ts";
 import { EMPTY_LEGACY_ACCUMULATOR } from "../lib/legacy-stats.ts";
 import type { LegacyAccumulator } from "../lib/legacy-stats.ts";
 
@@ -109,6 +112,62 @@ async function tempDbPath(): Promise<string> {
 }
 
 /**
+ * 测试夹具的显式迁移：运行期只校验，库必须先由迁移入口建好。
+ * @param dbPath - 库路径
+ */
+async function migrateDb(dbPath: string): Promise<void> {
+  const db = await openSqlite(dbPath, { timeout: 5000 });
+  try {
+    migrateInsightsSchema(db);
+  } finally {
+    closeQuietly(db);
+  }
+}
+
+/**
+ * 造一个「可注入故障的驱动」：外壳只转调真 `node:sqlite`，`exec` / `prepare` 之前先问 hook。
+ *
+ * 用它而不是把内部函数导出来打桩：要证的行为是「事务失败时 store 不炸、这一批丢掉」，那是
+ * store 对外承诺的一部分；而故障点（BEGIN / COMMIT / ROLLBACK 抛）只有驱动层能造。
+ * 外层类必须**显式**列出访问修饰符、且每个方法都真的用到 `this`——否则本仓的
+ * `explicit-member-accessibility` 与 `class-methods-use-this` 会同时开口。
+ * 放在这里（而不是对应 describe 之前）：后面多个套件都要用它，集中在上部避免
+ * `eslint(no-use-before-define)` 判红。
+ * @param realModule - 真模块
+ * @param onExec - 每条 exec 之前调用，抛异常就等于驱动报错
+ * @param onPrepare - 每条 prepare 之前调用
+ * @returns 形状仍是 `SqliteModule`
+ */
+function hookedModule(
+  realModule: SqliteModule,
+  onExec?: (sql: string) => void,
+  onPrepare?: (sql: string) => void,
+): SqliteModule {
+  return {
+    DatabaseSync: class {
+      readonly #inner: DatabaseFace;
+      public constructor(
+        dbPath: string,
+        options?: { readonly readOnly?: boolean; readonly timeout?: number },
+      ) {
+        this.#inner = new realModule.DatabaseSync(dbPath, options);
+      }
+      public exec(sql: string): void {
+        onExec?.(sql);
+        this.#inner.exec(sql);
+      }
+      public prepare(sql: string): StatementFace {
+        onPrepare?.(sql);
+        return this.#inner.prepare(sql);
+      }
+      public close(): void {
+        this.#inner.close();
+      }
+    },
+  };
+}
+
+/**
  * 打开一个 store，并在用例结束时关掉它。
  *
  * 关掉的顺序是承重的：`close()` 会先 flush 再 `db.close()`，而 `onTestFinished` 里删目录
@@ -121,6 +180,7 @@ async function openStore(
   dbPath: string,
   options: { readonly legacy?: LegacyAccumulator | null; readonly now?: () => number } = {},
 ): Promise<InsightsStore> {
+  await migrateDb(dbPath);
   const store = await openInsightsStore({
     dbPath,
     ...(options.legacy === undefined ? {} : { legacy: options.legacy }),
@@ -473,6 +533,7 @@ describe("旧账本迁移", () => {
     const dbPath = await tempDbPath();
     const { DatabaseSync } = await import("node:sqlite");
     const old = new DatabaseSync(dbPath);
+    // gates-allow: 测试临时库的建表/改表语句：只在本用例的 mkdtemp 路径上执行，不是运行期迁移
     old.exec(`CREATE TABLE dsh_last_events (
       id INTEGER PRIMARY KEY, ts INTEGER NOT NULL, form TEXT NOT NULL, status TEXT NOT NULL,
       reason TEXT NOT NULL, command_family TEXT NOT NULL, workdir TEXT NOT NULL,
@@ -594,6 +655,7 @@ describe("fail-open", () => {
     const dbPath = await tempDbPath();
     let calls = 0;
     const broken: SqliteModule = {
+      // type-escape: refuseConstruction 是恒抛的构造替身，静态签名对不上真的 DatabaseSync 构造器
       DatabaseSync: refuseConstruction as unknown as SqliteModule["DatabaseSync"],
     };
     const store = await openInsightsStore({
@@ -605,6 +667,79 @@ describe("fail-open", () => {
     });
     assert.equal(store, undefined);
     assert.equal(calls, 1);
+  });
+
+  it("未迁移的新库：拒绝建表，错误里给出可复跑的迁移命令", async () => {
+    const dbPath = await tempDbPath();
+    const warns: string[] = [];
+    const store = await openInsightsStore({
+      dbPath,
+      warn: (line) => {
+        warns.push(line);
+      },
+    });
+    assert.equal(store, undefined);
+    assert.match(warns[0] ?? "", /insights schema is not migrated/u);
+    assert.match(warns[0] ?? "", /missing table dsh_meta/u);
+    assert.match(warns[0] ?? "", /node scripts\/migrate-insights\.mjs --db/u);
+  });
+
+  it("旧库缺 saved_tokens 列：运行期报缺列并指路迁移，不静默补列", async () => {
+    const dbPath = await tempDbPath();
+    await migrateDb(dbPath);
+    const { DatabaseSync } = await import("node:sqlite");
+    const db = new DatabaseSync(dbPath);
+    // gates-allow: 测试临时库的建表/改表语句：只在本用例的 mkdtemp 路径上执行，不是运行期迁移
+    db.exec("ALTER TABLE dsh_last_events DROP COLUMN saved_tokens");
+    db.close();
+    const warns: string[] = [];
+    const store = await openInsightsStore({
+      dbPath,
+      warn: (line) => {
+        warns.push(line);
+      },
+    });
+    assert.equal(store, undefined);
+    assert.match(warns[0] ?? "", /missing column dsh_last_events\.saved_tokens/u);
+  });
+
+  it("迁移后运行期只校验：打开期间不执行任何 CREATE/ALTER/DROP", async () => {
+    const dbPath = await tempDbPath();
+    await migrateDb(dbPath);
+    const real = await import("node:sqlite");
+    const executed: string[] = [];
+    const store = await openInsightsStore({
+      dbPath,
+      importSqlite: () =>
+        Promise.resolve(
+          hookedModule(real, (sql) => {
+            executed.push(sql);
+          }),
+        ),
+      now: () => ANCHOR,
+    });
+    assert.ok(store !== undefined);
+    onTestFinished(async () => {
+      await store.close();
+    });
+    const runtimeDdl = executed.filter((sql) => /^\s*(?:CREATE|ALTER|DROP)\b/iu.test(sql));
+    assert.deepEqual(runtimeDdl, []);
+  });
+
+  it("迁移脚本对同一个库连跑两次都成功，补列不重复", async () => {
+    const dbPath = await tempDbPath();
+    const script = path.resolve(import.meta.dirname, "../scripts/migrate-insights.mjs");
+    // oxlint-disable-next-line node/no-sync -- 被测语义就是「同一脚本作为独立进程连跑两次」：同步 spawn 才能在一处按序断言两次退出码
+    const first = spawnSync(process.execPath, [script, "--db", dbPath], { encoding: "utf8" });
+    assert.equal(first.status, 0, first.stderr);
+    // oxlint-disable-next-line node/no-sync -- 同上：第二次必须等第一个进程退出后才起，先后顺序即被测语义
+    const second = spawnSync(process.execPath, [script, "--db", dbPath], { encoding: "utf8" });
+    assert.equal(second.status, 0, second.stderr);
+    const { DatabaseSync } = await import("node:sqlite");
+    const db = new DatabaseSync(dbPath);
+    const columns = db.prepare("PRAGMA table_info(dsh_last_events)").all();
+    db.close();
+    assert.equal(columns.length, 12);
   });
 });
 
@@ -721,51 +856,11 @@ describe("旧账本字节里存的是坏形状", () => {
   });
 });
 
-/**
- * 造一个「可注入故障的驱动」：外壳只转调真 `node:sqlite`，`exec` / `prepare` 之前先问 hook。
- *
- * 用它而不是把内部函数导出来打桩：要证的行为是「事务失败时 store 不炸、这一批丢掉」，那是
- * store 对外承诺的一部分；而故障点（BEGIN / COMMIT / ROLLBACK 抛）只有驱动层能造。
- * 外层类必须**显式**列出访问修饰符、且每个方法都真的用到 `this`——否则本仓的
- * `explicit-member-accessibility` 与 `class-methods-use-this` 会同时开口。
- * @param realModule - 真模块
- * @param onExec - 每条 exec 之前调用，抛异常就等于驱动报错
- * @param onPrepare - 每条 prepare 之前调用
- * @returns 形状仍是 `SqliteModule`
- */
-function hookedModule(
-  realModule: SqliteModule,
-  onExec?: (sql: string) => void,
-  onPrepare?: (sql: string) => void,
-): SqliteModule {
-  return {
-    DatabaseSync: class {
-      readonly #inner: DatabaseFace;
-      public constructor(
-        dbPath: string,
-        options?: { readonly readOnly?: boolean; readonly timeout?: number },
-      ) {
-        this.#inner = new realModule.DatabaseSync(dbPath, options);
-      }
-      public exec(sql: string): void {
-        onExec?.(sql);
-        this.#inner.exec(sql);
-      }
-      public prepare(sql: string): StatementFace {
-        onPrepare?.(sql);
-        return this.#inner.prepare(sql);
-      }
-      public close(): void {
-        this.#inner.close();
-      }
-    },
-  };
-}
-
 describe("事务失败时的退路", () => {
   it("拿写锁失败时这一批丢掉，不抛给调用方", async () => {
     const dbPath = await tempDbPath();
     const real = await import("node:sqlite");
+    await migrateDb(dbPath);
     const store = await openInsightsStore({
       dbPath,
       importSqlite: () =>
@@ -791,6 +886,7 @@ describe("事务失败时的退路", () => {
   it("清理失败只播报一行，不动这一批已落盘的行", async () => {
     const dbPath = await tempDbPath();
     const real = await import("node:sqlite");
+    await migrateDb(dbPath);
     const warns: string[] = [];
     const store = await openInsightsStore({
       dbPath,
@@ -828,6 +924,7 @@ describe("事务失败时的退路", () => {
   it("抛出来的不是 Error 时也能播报：warn 文案不该是 [object Object]", async () => {
     const dbPath = await tempDbPath();
     const real = await import("node:sqlite");
+    await migrateDb(dbPath);
     const warns: string[] = [];
     const store = await openInsightsStore({
       dbPath,
@@ -861,6 +958,7 @@ describe("事务失败时的退路", () => {
     const dbPath = await tempDbPath();
     const real = await import("node:sqlite");
     let failCommit = false;
+    await migrateDb(dbPath);
     const store = await openInsightsStore({
       dbPath,
       importSqlite: () =>
@@ -894,6 +992,7 @@ describe("事务失败时的退路", () => {
     // 成功（它们发生在 BEGIN 之外），所以故障点定在第三次——那时写锁已经拿到，异常才会
     // 落进 `migrateLegacyOnce` 自己的 catch（回滚 + 原样抛出）。
     let metaWrites = 0;
+    await migrateDb(dbPath);
     const store = await openInsightsStore({
       dbPath,
       legacy: { ...EMPTY_LEGACY_ACCUMULATOR, commands: 3 },
@@ -916,6 +1015,7 @@ describe("事务失败时的退路", () => {
   it("旧账本迁移拿不到写锁时整库判定为打不开", async () => {
     const dbPath = await tempDbPath();
     const real = await import("node:sqlite");
+    await migrateDb(dbPath);
     const store = await openInsightsStore({
       dbPath,
       legacy: { ...EMPTY_LEGACY_ACCUMULATOR, commands: 3 },
@@ -968,6 +1068,7 @@ describe("定时 flush 与代际缺失", () => {
 
   it("不给 now 时落回 Date.now，库照常打开", async () => {
     const dbPath = await tempDbPath();
+    await migrateDb(dbPath);
     const store = await openInsightsStore({ dbPath });
     assert.ok(store !== undefined);
     await store.close();
@@ -1038,6 +1139,7 @@ async function openingWithFailingBegin(
 ): Promise<{ readonly store: InsightsStore; readonly begins: () => number }> {
   const real = await import("node:sqlite");
   let begins = 0;
+  await migrateDb(dbPath);
   const store = await openInsightsStore({
     dbPath,
     importSqlite: () =>

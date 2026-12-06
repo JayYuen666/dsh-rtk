@@ -161,6 +161,7 @@ describe("真 AgentLoop 里的遮蔽层", () => {
         reply: (): unknown => ({ kind: "foreground", exitCode: 0, stdout: { text: SHELL_STDOUT } }),
       });
       await ctx.plugin({ inject: toolBashInject, apply: applyToolBash });
+      // type-escape: ctx.get 的官方返回面是服务接口，这里要读的是脚本壳自己记下的命令清单
       const shell = ctx.get("shell") as unknown as { readonly received: string[] };
       await ctx.plugin(rtkPlugin, { enabled: true, enabledForms: ["prefix"] });
       const harness = await mountAgentLoopTestHarness(ctx);

@@ -224,12 +224,18 @@ describe("注册入口", () => {
     const malformed = [
       // 最外一层就不是记录：`!isRecord(value)` 的 true 支只有这一格走得到（其余三种都
       // 是「像上下文的记录」，走的是后面那两级判断）。
+      // type-escape: 刻意喂非记录值，验宿主给不出注册口时安静退场；合法 Context 构造不出这一格
       5 as unknown as Context,
+      // type-escape: null 与数字同属最外层否定支，验空值不会让属性访问先炸
       null as unknown as Context,
+      // type-escape: 空记录代表缺 reflect 的上下文，Context 必填面要求它有几十个成员
       {} as unknown as Context,
       // `reflect` 存在但不是对象：这一格走的是 `isRecord(reflect)` 的否定支（短路返回）。
+      // type-escape: reflect 存在但不是对象，走的是 isRecord(reflect) 的否定支
       { reflect: 5 } as unknown as Context,
+      // type-escape: reflect 是对象但没有 provide，验第二级探测
       { reflect: {} } as unknown as Context,
+      // type-escape: provide 存在但不可调用，验第三级探测
       { reflect: { provide: 1 } } as unknown as Context,
     ];
     for (const ctx of malformed) {
@@ -240,6 +246,7 @@ describe("注册入口", () => {
   });
 
   it("注册口抛错时也只返回 false，不把异常交给调用方", () => {
+    // type-escape: ctx 只带一个会抛错的 reflect.provide，验注册口抛错时返回 false 并报警一次
     const ctx = {
       reflect: {
         provide: () => {
@@ -253,6 +260,7 @@ describe("注册入口", () => {
 
   it("注册成功返回 true", () => {
     const provided: string[] = [];
+    // type-escape: ctx 只带会被调用一次的 reflect.provide，Context 的其余成员不参与这条判据
     const ctx = {
       reflect: {
         provide: (key: string) => {

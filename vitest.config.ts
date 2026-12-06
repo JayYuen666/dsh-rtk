@@ -4,16 +4,16 @@ import { defineConfig } from "vitest/config";
 import { parseAst } from "rolldown/parseAst";
 import { viteDecorators } from "@jayyuen66/dsh-plugin-shared/lib/decorator-lowering";
 import { definePackageConfig } from "@jayyuen66/dsh-plugin-shared/config/vitest.base";
+import { gatewayRoundtripEnabled } from "./test/integration/gateway-enabled.ts";
 
 // 公共配置（test.include / environment / testTimeout / provider / exclude / reporter /
-// reportsDirectory / 四项 100% 阈值）在 shared/config/vitest.base.ts 唯一来源；这里只留本包差异。
+// reportsDirectory / 覆盖率目标集与运行标记）在 shared/config/vitest.base.ts 唯一来源；这里只留本包差异。
 const base = definePackageConfig({
   coverageInclude: [
     "host.ts",
     "lib/**/*.ts",
-    // 卡片侧三个可单测的源文件（字典、远程读取器与卡片逻辑）一并入覆盖率门禁；
-    // src/client-entry.ts 刻意排除：纯浏览器入口（document/React 渲染，node 环境无 document），
-    // 它的冒烟由 test/build-client.test.ts 对构建产物求值，真渲染走「已发布产物」那条回路。
+    // 以下只是强调项；全源码会由 shared 统一追加，src/client-entry.ts 与 Insights 页
+    // 同样进目标集，必须由 DOM 渲染测试覆盖（不再靠 coverageInclude 排除浏览器入口）。
     "src/ui-messages.ts",
     "src/stats-reader.ts",
     "lib/card-logic.ts",
@@ -37,7 +37,19 @@ const tscEntry = path.join(path.dirname(typescriptManifest), "bin", "tsc");
 const parseSource = (code: string, id: string): ReturnType<typeof parseAst> =>
   parseAst(code, { lang: "ts" }, id);
 
+// 能力门控只放在配置层：真 HTTP 网关回路的三个前置（PATH 上的 dsh 落在 0.2.3 线、
+// 不在 CI、仓根 host.js 已构建、非 fake 模式）任一不成立时，本文件不被收集；
+// 用例正文不再自报跳过。
+// ⚠ `test` 必须**合并**进 base.test，不能整块覆盖：`{ ...base, test: {} }` 会把 base 里的
+// coverage（provider / reporter / exclude / 运行标记）一起抹掉，vitest 退回自己的默认
+// reporter 表——症状是 coverage/ 里只剩 clover.xml 与 html，coverage-summary.json 与运行标记
+// 永不生成，而 coverage 门读的正是这两份。实测：整块覆盖后 --coverage 不再产出 coverage-summary.json。
+const gatewayTest = gatewayRoundtripEnabled(import.meta.dirname)
+  ? {}
+  : { exclude: ["test/integration/http-gateway.test.ts"] };
+
 export default defineConfig({
   ...base,
   plugins: [...(base.plugins ?? []), viteDecorators({ tscEntry, parseAst: parseSource })],
+  test: { ...base.test, ...gatewayTest },
 });

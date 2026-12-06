@@ -47,7 +47,10 @@ const TABLE_ROW_LIMIT = 12;
  */
 interface Cell {
   readonly text: string;
-  readonly ratio?: number;
+  /** 量条比例；0 表示这一格不画填充。所有格子都显式给出，避免渲染时再补默认值。 */
+  readonly ratio: number;
+  /** 这一格是否画量条；只有命令族的节省率格会打开。 */
+  readonly meter?: boolean;
 }
 
 /** 表格的一列：数值列右对齐并带量条（读一列数字时对不齐是最费力的事）。 */
@@ -55,8 +58,6 @@ interface Column {
   readonly key: string;
   readonly label: string;
   readonly numeric: boolean;
-  /** 这一列是否画量条；比率列与身份列置 false。 */
-  readonly meter?: boolean;
   /** 命令/路径这类标识列用等宽字（设计稿 `mono-cell`）。 */
   readonly mono?: boolean;
   /** 列宽（px）；身份列不写，fixed 布局下由它吃剩余宽度。 */
@@ -97,10 +98,9 @@ function meterOf(text: string, ratio: number): ReactNode {
  *  图的职责是形状，这里的职责是精确值、读屏与全量行。 */
 function dataTableOf(props: {
   readonly columns: readonly Column[];
-  readonly rows: readonly (readonly Cell[])[];
-  readonly rowKeys: readonly string[];
-  readonly foot?: string;
-  readonly caption?: string;
+  readonly rows: readonly { readonly key: string; readonly cells: readonly Cell[] }[];
+  readonly foot: string;
+  readonly caption: string;
 }): ReactNode {
   const columns = props.columns.map((column, index) => ({
     key: column.key,
@@ -112,10 +112,9 @@ function dataTableOf(props: {
     ...(column.width === undefined ? {} : { width: column.width }),
   }));
   const rows = props.rows.map((row, index) => ({
-    key: `${props.rowKeys[index] ?? ""}#${index}`,
-    cells: row.map((cell, cellIndex) =>
-      props.columns[cellIndex]?.meter === true ? meterOf(cell.text, cell.ratio ?? 0) : cell.text,
-    ),
+    key: `${row.key}#${index}`,
+    // 图 + 表的卡不画量条：量条只在命令族表里出现，见 `TableBlock`。
+    cells: row.cells.map((cell) => cell.text),
   }));
   return createElement(DataTable, {
     columns,
@@ -136,10 +135,9 @@ function hbarCard(props: {
   readonly summary: string;
   readonly bars: readonly { readonly name: string; readonly value: number }[];
   readonly detailColumns: readonly Column[];
-  readonly detailRows: readonly (readonly Cell[])[];
-  readonly detailKeys: readonly string[];
-  readonly detailFoot?: string;
-  readonly detailCaption?: string;
+  readonly detailRows: readonly { readonly key: string; readonly cells: readonly Cell[] }[];
+  readonly detailFoot: string;
+  readonly detailCaption: string;
   /** 明细表底注：负数这类需要解释的数值。 */
   readonly detailNote?: string;
 }): ReactNode {
@@ -181,9 +179,8 @@ function hbarCard(props: {
     dataTableOf({
       columns: props.detailColumns,
       rows: props.detailRows,
-      rowKeys: props.detailKeys,
-      ...(props.detailFoot === undefined ? {} : { foot: props.detailFoot }),
-      ...(props.detailCaption === undefined ? {} : { caption: props.detailCaption }),
+      foot: props.detailFoot,
+      caption: props.detailCaption,
     }),
   );
   return createElement(
@@ -203,16 +200,12 @@ function TableBlock(props: {
   readonly t: Translate;
   readonly title: string;
   readonly columns: readonly Column[];
-  readonly rows: readonly (readonly Cell[])[];
-  readonly rowKeys: readonly string[];
+  readonly rows: readonly { readonly key: string; readonly cells: readonly Cell[] }[];
   readonly empty: string;
-  /** 首屏行数；不传按 12。`expandable` 时超过上限的行由「展开全部」接管。 */
-  readonly limit?: number;
-  readonly expandable?: boolean;
-  /** 表格上方的图或说明（跳过原因的环图走这一位）。 */
-  readonly leading?: ReactNode;
+  /** 首屏行数。 */
+  readonly limit: number;
   /** 读屏用的表名；空表不画（没有表可命名）。 */
-  readonly caption?: string;
+  readonly caption: string;
   /** 表底注：只在有负数这类「数值本身需要解释」的表上出现。 */
   readonly note?: string;
 }): ReactNode {
@@ -240,56 +233,46 @@ function TableBlock(props: {
     ellipsis: index === 0,
     ...(column.width === undefined ? {} : { width: column.width }),
   }));
+  // 行键由调用方随行一起给：表体不再自己维护一份与 `rows` 等长的键数组，
+  // 也就不会出现「键比行短」时补空串的分支。
   const allRows = props.rows.map((row, index) => ({
-    // 行键用「第一格的值 + 序号」：第一列是身份，但展示值可能重复（例如规范化前的路径），
-    // 序号兜住重复；加序号也让身份列本身不承担 key 的唯一性。
-    key: `${props.rowKeys[index] ?? ""}#${index}`,
-    cells: row.map((cell, cellIndex) =>
-      props.columns[cellIndex]?.meter === true ? meterOf(cell.text, cell.ratio ?? 0) : cell.text,
+    key: `${row.key}#${index}`,
+    cells: row.cells.map((cell) =>
+      cell.meter === true ? meterOf(cell.text, cell.ratio) : cell.text,
     ),
   }));
-  const limit = props.limit ?? TABLE_ROW_LIMIT;
+  const { limit } = props;
   const collapseLabel = props.t("tableCollapse", { limit: String(limit) });
   const truncated = allRows.length > limit;
   const rows = truncated && !expanded ? allRows.slice(0, limit) : allRows;
-  let foot: ReactNode;
-  if (props.expandable === true) {
-    // 图与表同源：展开只改可见行数，不改服务层排序与总数。表脚始终报
-    // 「已展示 x / 共 M」——行数正好等于首屏时也不能静默，否则读不出总量。
-    const count = props.t("tableShown", {
-      shown: String(rows.length),
-      total: String(allRows.length),
-    });
-    foot = createElement(
-      "div",
-      { className: "rtkc-tableFoot" },
-      count,
-      truncated
-        ? createElement(
-            "button",
-            {
-              type: "button",
-              className: "rtkc-expand",
-              "aria-expanded": expanded,
-              "aria-controls": tableRegionId,
-              onClick: () => {
-                setExpanded((prev) => !prev);
-              },
+  const count = props.t("tableShown", {
+    shown: String(rows.length),
+    total: String(allRows.length),
+  });
+  const foot = createElement(
+    "div",
+    { className: "rtkc-tableFoot" },
+    count,
+    truncated
+      ? createElement(
+          "button",
+          {
+            type: "button",
+            className: "rtkc-expand",
+            "aria-expanded": expanded,
+            "aria-controls": tableRegionId,
+            onClick: () => {
+              setExpanded((prev) => !prev);
             },
-            expanded ? collapseLabel : props.t("tableExpand"),
-          )
-        : null,
-    );
-  } else {
-    foot = truncated
-      ? props.t("tableTruncated", { total: String(allRows.length), limit: String(limit) })
-      : undefined;
-  }
+          },
+          expanded ? collapseLabel : props.t("tableExpand"),
+        )
+      : null,
+  );
   return createElement(
     "section",
     { className: `${BLOCK} rtkc-card` },
     title,
-    ...(props.leading === undefined ? [] : [props.leading]),
     // `aria-controls` 指向这层 wrapper：DataTable 自己不长 id，按钮仍能关联到表体。
     createElement(
       "div",
@@ -299,7 +282,7 @@ function TableBlock(props: {
         rows,
         stickyFirst: true,
         foot,
-        ...(props.caption === undefined ? {} : { caption: props.caption }),
+        caption: props.caption,
       }),
     ),
     ...(props.note === undefined
@@ -330,7 +313,6 @@ function metricColumnsOf(
       key: "savings",
       label: t("colSavings"),
       numeric: true,
-      meter: savingsMeter,
       width: savingsMeter ? 134 : 88,
     },
   ];
@@ -356,16 +338,21 @@ function cellsRow(
   },
   form: InsightsForm,
   peaks: { readonly commands: number; readonly saved: number },
+  savingsMeter = false,
 ): readonly Cell[] {
   const cells = cellsOf(row, form);
   const rowCells: Cell[] = [
     { text: cells.commands, ratio: ratioOf(row.commands, peaks.commands) },
     { text: cells.saved, ratio: ratioOf(row.savedTokens, peaks.saved) },
-    { text: cells.savings, ratio: ratioOf(row.savingsPct, 100) },
+    {
+      text: cells.savings,
+      ratio: ratioOf(row.savingsPct, 100),
+      ...(savingsMeter ? { meter: true } : {}),
+    },
   ];
   if (showCoverage(form)) {
     // 列与单元格共用 `showCoverage`：形态判定只有一条，不会出现「列画了、格没画」。
-    rowCells.push({ text: cells.coverage ?? "—" });
+    rowCells.push({ text: formatPct(row.coveragePct), ratio: 0 });
   }
   return rowCells;
 }
@@ -393,8 +380,10 @@ export function FilterTable(props: {
       { key: "name", label: t("colName"), numeric: false, mono: true },
       ...metricColumnsOf(t, form),
     ],
-    detailRows: rows.map((row) => [{ text: row.name }, ...cellsRow(row, form, peaks)]),
-    detailKeys: rows.map((row) => row.name),
+    detailRows: rows.map((row) => ({
+      key: row.name,
+      cells: [{ text: row.name, ratio: 0 }, ...cellsRow(row, form, peaks)],
+    })),
     detailFoot: t("tableFoot"),
     detailCaption: t("filterTableCaption"),
     ...(hasNegative ? { detailNote: t("negativeNote") } : {}),
@@ -425,11 +414,12 @@ export function CommandTable(props: {
       { key: "family", label: t("colFamily"), numeric: false, mono: true },
       ...metricColumnsOf(t, form, true),
     ],
-    rows: rows.map((row) => [{ text: row.family }, ...cellsRow(row, form, peaks)]),
-    rowKeys: rows.map((row) => row.family),
+    rows: rows.map((row) => ({
+      key: row.family,
+      cells: [{ text: row.family, ratio: 0 }, ...cellsRow(row, form, peaks, true)],
+    })),
     empty: t("tableEmpty"),
     limit: TABLE_ROW_LIMIT,
-    expandable: true,
     ...(hasNegative ? { note: t("negativeNote") } : {}),
   });
 }
@@ -456,12 +446,14 @@ export function WorkdirTable(props: {
       { key: "commands", label: t("colCommands"), numeric: true, width: 80 },
       { key: "share", label: t("colShare"), numeric: true, width: 96 },
     ],
-    detailRows: rows.map((row) => [
-      { text: row.path },
-      { text: String(row.commands) },
-      { text: formatPct(ratioOf(row.commands, peak) * 100) },
-    ]),
-    detailKeys: rows.map((row) => row.path),
+    detailRows: rows.map((row) => ({
+      key: row.path,
+      cells: [
+        { text: row.path, ratio: 0 },
+        { text: String(row.commands), ratio: 0 },
+        { text: formatPct(ratioOf(row.commands, peak) * 100), ratio: 0 },
+      ],
+    })),
     detailFoot: t("tableFoot"),
     // prefix 的条形/表是改写次数，pipe 是压缩次数；表名跟着形态走，读屏才不会念错。
     detailCaption: t(form === "prefix" ? "workdirTableCaption" : "workdirTableCaptionPipe"),
@@ -487,41 +479,40 @@ export function pieSlicesOf(rows: readonly SkipReasonRow[]): PieSlice[] {
  * 所有片都显示外置标签、`labelLayout` 防叠、右侧 `type:'scroll'` 图例带次数且可点击切换。
  * 图例与扇区同源，40 类全部保留；精确值仍在下方 details。
  */
+export function pieSpecOf(t: Translate, rows: readonly SkipReasonRow[]): PieSpec {
+  return {
+    kind: "pie",
+    slices: pieSlicesOf(rows),
+    // 主题色在 hook 里从容器计算样式补齐；这里给空数组只表示「顺序由入口决定」。
+    colors: [],
+    textColor: "",
+    labelColor: "",
+    tooltipBg: "",
+    tooltipText: "",
+    gridColor: "",
+    lineColor: "",
+    cardColor: "",
+    pageColor: "",
+    pageInactiveColor: "",
+    formatTooltip: ({ name, value, percent }) =>
+      t("pieTooltip", {
+        name,
+        value: String(value),
+        percent: String(percent),
+      }),
+    formatLegend: (slice) => `${slice.name}　${String(slice.value)}`,
+  };
+}
+
 function ReasonsPie(props: {
   readonly t: Translate;
   readonly rows: readonly SkipReasonRow[];
 }): ReactNode {
   const { t, rows } = props;
+  // 调用方（ReasonsTable）已把零计数滤掉；这里的 total 只服务读屏文案，不再重复判空。
   const total = rows.reduce((sum, row) => sum + row.count, 0);
-  const spec = useMemo<PieSpec>(
-    () => ({
-      kind: "pie",
-      slices: pieSlicesOf(rows),
-      // 主题色在 hook 里从容器计算样式补齐；这里给空数组只表示「顺序由入口决定」。
-      colors: [],
-      textColor: "",
-      labelColor: "",
-      tooltipBg: "",
-      tooltipText: "",
-      gridColor: "",
-      lineColor: "",
-      cardColor: "",
-      pageColor: "",
-      pageInactiveColor: "",
-      formatTooltip: ({ name, value, percent }) =>
-        t("pieTooltip", {
-          name,
-          value: String(value),
-          percent: String(percent),
-        }),
-      formatLegend: (slice) => `${slice.name}　${String(slice.value)}`,
-    }),
-    [rows, t],
-  );
+  const spec = useMemo<PieSpec>(() => pieSpecOf(t, rows), [rows, t]);
   const { containerRef, failed } = useChart(spec);
-  if (total <= 0) {
-    return null;
-  }
   const totalLabel = t("pieTotal", { total: String(total) });
   const pieAria = t("pieAria", {
     label: t("tableReasons"),
@@ -580,12 +571,14 @@ export function ReasonsTable(props: {
         { key: "count", label: t("colCount"), numeric: true, width: 80 },
         { key: "share", label: t("colShareTotal"), numeric: true, width: 96 },
       ],
-      rows: rows.map((row) => [
-        { text: row.reason },
-        { text: String(row.count) },
-        { text: formatPct((row.count / total) * 100) },
-      ]),
-      rowKeys: rows.map((row) => row.reason),
+      rows: rows.map((row) => ({
+        key: row.reason,
+        cells: [
+          { text: row.reason, ratio: 0 },
+          { text: String(row.count), ratio: 0 },
+          { text: formatPct((row.count / total) * 100), ratio: 0 },
+        ],
+      })),
       foot: footLabel,
       caption: t("reasonsTableCaption"),
     }),

@@ -98,7 +98,7 @@ export async function loadLegacyAccumulator(
     try {
       await domain.close();
     } catch {
-      // 还名字失败：这条路径本来就要退场，多说一层只会埋掉真正的成因。
+      // gates-allow: 还名字失败：这条路径本来就要退场，多说一层只会埋掉真正的成因。
     }
   }
 }

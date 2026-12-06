@@ -4,18 +4,22 @@ import assert from "node:assert/strict";
 import { createElement } from "react";
 import { createRequire } from "node:module";
 import { describe, it } from "vitest";
-
 import type { CommandRow, FilterRow, SkipReasonRow, WorkdirRow } from "../lib/insights-shape.ts";
 import {
   CommandTable,
   FilterTable,
   ReasonsTable,
+  Suggestions,
   WorkdirTable,
   pieSlicesOf,
+  pieSpecOf,
 } from "../src/insights-tables.ts";
 import { UI_MESSAGES } from "../src/ui-messages.ts";
 import type { Translate } from "../src/ui-messages.ts";
 import { CARD_CSS } from "../src/client-styles.ts";
+
+const CARGO_TEST = "cargo-test";
+const TINY_INPUT = "tiny-input";
 
 // 这个仓没有装 `@types/react-dom`；按运行时取官方服务端渲染器，不为了一个测试改依赖。
 const { renderToStaticMarkup } = createRequire(import.meta.url)("react-dom/server") as {
@@ -99,7 +103,7 @@ describe("按目录表的表名", () => {
 });
 
 describe("过滤器表的覆盖率列", () => {
-  const rows = [filterRow("cargo-test")];
+  const rows = [filterRow(CARGO_TEST)];
 
   it("pipe 形态画覆盖率列", () => {
     const html = markup(createElement(FilterTable, { t, form: "pipe", rows }));
@@ -112,7 +116,7 @@ describe("过滤器表的覆盖率列", () => {
   });
 
   it("负节省量带一句解释，和命令族表用同一个底注", () => {
-    const negative = [{ ...filterRow("cargo-test"), savedTokens: -20, savingsPct: -10 }];
+    const negative = [{ ...filterRow(CARGO_TEST), savedTokens: -20, savingsPct: -10 }];
     const html = markup(createElement(FilterTable, { t, form: "pipe", rows: negative }));
     assert.match(html, /负值表示改写后输出反而变长/u);
   });
@@ -165,5 +169,88 @@ describe("跳过原因表的零计数边界", () => {
       /\.rtkc-details \.dsu-tblWrap tbody td:last-child\{[^}]*box-shadow:9px 0 0 var\(--rtkc-surface\)/u,
       "原因表行必须用不占布局的阴影补上滚动条槽位",
     );
+  });
+});
+
+describe("命令表的负节省量", () => {
+  it("负节省量也带底注", () => {
+    const html = markup(
+      createElement(CommandTable, {
+        t,
+        form: "pipe",
+        rows: [
+          commandRow("git", {
+            savedTokens: -20,
+            savingsPct: -10,
+          }),
+        ],
+      }),
+    );
+
+    assert.match(html, /负值表示改写后输出反而变长/u);
+  });
+});
+
+describe("空表与建议区", () => {
+  it("命令表没有行时走空态，不画只有表头的空壳", () => {
+    const html = markup(createElement(CommandTable, { t, form: "pipe", rows: [] }));
+    assert.match(html, /窗口内没有数据/u);
+    assert.doesNotMatch(html, /<table/u);
+  });
+
+  it("命令表少于首屏上限时没有展开按钮，表脚仍报已展示/共", () => {
+    const html = markup(
+      createElement(CommandTable, { t, form: "pipe", rows: [commandRow("git")] }),
+    );
+    assert.match(html, /已展示 1 \/ 共 1/u);
+    assert.doesNotMatch(html, /rtkc-expand/u);
+  });
+
+  it("建议区空列表给一句「没有建议」，非空列表逐条按语气渲染", () => {
+    const empty = markup(createElement(Suggestions, { t, lines: [] }));
+    assert.match(empty, /没有需要调整的项/u);
+
+    const html = markup(
+      createElement(Suggestions, {
+        t,
+        lines: [
+          {
+            key: "a",
+            messageKey: "suggestPotentialFilter",
+            values: { filter: CARGO_TEST, attempts: 12 },
+            tone: "warn",
+          },
+          {
+            key: "b",
+            messageKey: "suggestUnusedFilter",
+            values: { filter: "rg" },
+            tone: "muted",
+          },
+        ],
+      }),
+    );
+    assert.match(html, /data-tone="warn"/u);
+    assert.match(html, /data-tone="muted"/u);
+    assert.match(html, /cargo-test/u);
+  });
+
+  it("饼图规格把 tooltip 与图例文案交给界面语言", () => {
+    const spec = pieSpecOf(t, [{ reason: TINY_INPUT, count: 2 }]);
+    assert.equal(
+      spec.formatTooltip({ name: TINY_INPUT, value: 2, percent: 40 }),
+      "tiny-input　2 次（40%）",
+    );
+    assert.equal(spec.formatLegend({ name: TINY_INPUT, value: 2 }), "tiny-input　2");
+  });
+
+  it("非有限计数不参与峰值比较，量条按 0 处理", () => {
+    const row = {
+      ...filterRow("bad"),
+      commands: Number.NaN,
+      savedTokens: Number.POSITIVE_INFINITY,
+    };
+    const html = markup(createElement(FilterTable, { t, form: "pipe", rows: [row] }));
+    assert.match(html, /width:0%/u);
+    assert.doesNotMatch(html, /width:NaN/u);
   });
 });

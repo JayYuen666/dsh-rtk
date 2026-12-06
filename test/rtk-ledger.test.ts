@@ -85,6 +85,7 @@ interface CommandRowSeed {
 async function seedLedger(dbPath: string, rows: readonly CommandRowSeed[]): Promise<void> {
   const { DatabaseSync } = await import("node:sqlite");
   const db = new DatabaseSync(dbPath);
+  // gates-allow: 测试临时库的建表/改表语句：只在本用例的 mkdtemp 路径上执行，不是运行期迁移
   db.exec(`CREATE TABLE commands (
     id INTEGER PRIMARY KEY,
     timestamp TEXT NOT NULL,
@@ -123,6 +124,7 @@ async function seedLedger(dbPath: string, rows: readonly CommandRowSeed[]): Prom
 async function seedEmptyDb(dbPath: string): Promise<void> {
   const { DatabaseSync } = await import("node:sqlite");
   const db = new DatabaseSync(dbPath);
+  // gates-allow: 测试临时库的建表/改表语句：只在本用例的 mkdtemp 路径上执行，不是运行期迁移
   db.exec("CREATE TABLE unrelated (x INTEGER)");
   db.close();
 }
@@ -142,6 +144,7 @@ async function seedParseFailures(
 ): Promise<void> {
   const { DatabaseSync } = await import("node:sqlite");
   const db = new DatabaseSync(dbPath);
+  // gates-allow: 测试临时库的建表/改表语句：只在本用例的 mkdtemp 路径上执行，不是运行期迁移
   db.exec(`CREATE TABLE parse_failures (
     id INTEGER PRIMARY KEY,
     timestamp TEXT NOT NULL,
@@ -178,6 +181,7 @@ async function seedRecallEvents(
 ): Promise<void> {
   const { DatabaseSync } = await import("node:sqlite");
   const db = new DatabaseSync(dbPath);
+  // gates-allow: 测试临时库的建表/改表语句：只在本用例的 mkdtemp 路径上执行，不是运行期迁移
   db.exec(`CREATE TABLE recall_events (
     event_id TEXT PRIMARY KEY,
     timestamp TEXT NOT NULL,
@@ -217,6 +221,7 @@ async function seedRecallEvents(
 async function seedRecallDb(dbPath: string, count: number): Promise<number> {
   const { DatabaseSync } = await import("node:sqlite");
   const db = new DatabaseSync(dbPath);
+  // gates-allow: 测试临时库的建表/改表语句：只在本用例的 mkdtemp 路径上执行，不是运行期迁移
   db.exec(`CREATE TABLE recall (
     hash TEXT PRIMARY KEY,
     command TEXT NOT NULL,
@@ -712,6 +717,7 @@ describe("readPrefixLedger", () => {
     const dbPath = path.join(await tempDir(), HISTORY_DB);
     const { DatabaseSync } = await import("node:sqlite");
     const db = new DatabaseSync(dbPath);
+    // gates-allow: 测试临时库的建表/改表语句：只在本用例的 mkdtemp 路径上执行，不是运行期迁移
     db.exec("CREATE TABLE commands (timestamp TEXT NOT NULL, original_cmd TEXT NOT NULL)");
     db.close();
     const ledger = await readPrefixLedger(dbPath, "", {
@@ -750,6 +756,7 @@ describe("readPrefixLedger", () => {
     const dbPath = path.join(await tempDir(), HISTORY_DB);
     await seedLedger(dbPath, [{ at: Date.now() }]);
     const broken: SqliteModule = {
+      // type-escape: refuseConstruction 是恒抛的构造替身，静态签名对不上真的 DatabaseSync 构造器
       DatabaseSync: refuseConstruction as unknown as SqliteModule["DatabaseSync"],
     };
     const warns: string[] = [];
@@ -776,6 +783,7 @@ describe("readPrefixLedger", () => {
     await seedLedger(dbPath, [{ at: Date.now() }]);
     const { DatabaseSync } = await import("node:sqlite");
     const db = new DatabaseSync(dbPath);
+    // gates-allow: 测试临时库的建表/改表语句：只在本用例的 mkdtemp 路径上执行，不是运行期迁移
     db.exec("DROP TABLE commands");
     db.close();
     const warns: string[] = [];
@@ -863,6 +871,7 @@ describe("readPrefixLedger", () => {
       };
     }
     const stub: SqliteModule = {
+      // type-escape: OpenFace 先包一层假 prepare 面再委托真句柄，构造签名与官方不同源
       DatabaseSync: OpenFace as unknown as SqliteModule["DatabaseSync"],
     };
     const warns: string[] = [];
@@ -892,10 +901,13 @@ describe("clearRtkCommands", () => {
     await seedLedger(dbPath, [{ at: Date.now() }]);
     const { DatabaseSync } = await import("node:sqlite");
     const db = new DatabaseSync(dbPath);
+    // gates-allow: 测试临时库的建表/改表语句：只在本用例的 mkdtemp 路径上执行，不是运行期迁移
     db.exec("CREATE TABLE hook_decisions (id INTEGER PRIMARY KEY)");
     db.exec("INSERT INTO hook_decisions (id) VALUES (7)");
+    // gates-allow: 测试临时库的建表/改表语句：只在本用例的 mkdtemp 路径上执行，不是运行期迁移
     db.exec("CREATE TABLE recall_events (event_id TEXT PRIMARY KEY)");
     db.exec("INSERT INTO recall_events (event_id) VALUES ('evt-1')");
+    // gates-allow: 测试临时库的建表/改表语句：只在本用例的 mkdtemp 路径上执行，不是运行期迁移
     db.exec("CREATE TABLE dsh_pipe_days (day TEXT PRIMARY KEY)");
     db.exec("INSERT INTO dsh_pipe_days (day) VALUES ('2026-11-17')");
     db.close();

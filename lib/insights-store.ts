@@ -41,6 +41,7 @@ import type {
 } from "./insights-shape.ts";
 import { LegacySnapshotSchema } from "./insights-shape.ts";
 import type { LegacyAccumulator } from "./legacy-stats.ts";
+import { assertInsightsSchema } from "./insights-schema.ts";
 import type { DatabaseFace, ImportSqlite, StatementFace } from "./sqlite-face.ts";
 import { closeQuietly, openSqlite } from "./sqlite-face.ts";
 import { localDayKey, windowStartDay } from "./time-buckets.ts";
@@ -209,50 +210,6 @@ const BUFFER_LIMIT = 1024;
  * 写的时候我们先认输——用户看到的是「刚才跑的几条没统计上」，而原因完全不可见。
  */
 const BUSY_TIMEOUT_MS = 5000;
-
-/** 建表语句。全部 `IF NOT EXISTS`：多 host 并发打开时谁先建都成立。 */
-const SCHEMA = `
-CREATE TABLE IF NOT EXISTS dsh_meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS dsh_pipe_days (
-  day TEXT PRIMARY KEY, bash_calls INTEGER NOT NULL DEFAULT 0, compressed INTEGER NOT NULL DEFAULT 0,
-  original_tokens INTEGER NOT NULL DEFAULT 0, compressed_tokens INTEGER NOT NULL DEFAULT 0,
-  saved_tokens INTEGER NOT NULL DEFAULT 0, latency_ms_sum INTEGER NOT NULL DEFAULT 0,
-  latency_count INTEGER NOT NULL DEFAULT 0
-);
-CREATE TABLE IF NOT EXISTS dsh_pipe_events (
-  id INTEGER PRIMARY KEY, ts INTEGER NOT NULL, day TEXT NOT NULL, filter TEXT NOT NULL,
-  command_family TEXT NOT NULL, workdir TEXT NOT NULL, status TEXT NOT NULL, reason TEXT NOT NULL,
-  original_tokens INTEGER NOT NULL DEFAULT 0, compressed_tokens INTEGER NOT NULL DEFAULT 0,
-  saved_tokens INTEGER NOT NULL DEFAULT 0, original_bytes INTEGER NOT NULL DEFAULT 0,
-  compressed_bytes INTEGER NOT NULL DEFAULT 0, latency_ms INTEGER NOT NULL DEFAULT 0
-);
-CREATE TABLE IF NOT EXISTS dsh_pipe_skip_reasons (
-  day TEXT NOT NULL, reason TEXT NOT NULL, count INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(day, reason)
-);
-CREATE TABLE IF NOT EXISTS dsh_prefix_days (
-  day TEXT PRIMARY KEY, bash_calls INTEGER NOT NULL DEFAULT 0, gate_skips INTEGER NOT NULL DEFAULT 0,
-  attempts INTEGER NOT NULL DEFAULT 0, rewritten INTEGER NOT NULL DEFAULT 0,
-  no_rewrite INTEGER NOT NULL DEFAULT 0, verify_rejected INTEGER NOT NULL DEFAULT 0,
-  rewrite_error INTEGER NOT NULL DEFAULT 0, timeout INTEGER NOT NULL DEFAULT 0,
-  latency_ms_sum INTEGER NOT NULL DEFAULT 0, latency_count INTEGER NOT NULL DEFAULT 0
-);
-CREATE TABLE IF NOT EXISTS dsh_prefix_gate_reasons (
-  day TEXT NOT NULL, reason TEXT NOT NULL, count INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(day, reason)
-);
-CREATE TABLE IF NOT EXISTS dsh_prefix_events (
-  id INTEGER PRIMARY KEY, ts INTEGER NOT NULL, day TEXT NOT NULL, reason TEXT NOT NULL,
-  command_family TEXT NOT NULL, workdir TEXT NOT NULL, latency_ms INTEGER NOT NULL DEFAULT 0
-);
-CREATE TABLE IF NOT EXISTS dsh_potential_filters (
-  day TEXT NOT NULL, filter TEXT NOT NULL, matches INTEGER NOT NULL DEFAULT 0, PRIMARY KEY(day, filter)
-);
-CREATE TABLE IF NOT EXISTS dsh_last_events (
-  id INTEGER PRIMARY KEY, ts INTEGER NOT NULL, form TEXT NOT NULL, status TEXT NOT NULL,
-  reason TEXT NOT NULL, command_family TEXT NOT NULL, workdir TEXT NOT NULL,
-  filter TEXT, size_bucket TEXT NOT NULL,
-  saved_tokens INTEGER, savings_pct REAL, latency_ms INTEGER
-);
-`;
 
 /** 明细表清单：清表与按天清理共用一份，少写一遍就会漏一张。 */
 const DAY_TABLES = [
@@ -747,7 +704,7 @@ function rollbackQuietly(db: DatabaseFace): void {
   try {
     db.exec("ROLLBACK");
   } catch {
-    // 事务没开成（或连接已断）：这一批就此丢掉，读面仍以 DB 为准。
+    // gates-allow: 事务没开成（或连接已断）：这一批就此丢掉，读面仍以 DB 为准。
   }
 }
 
@@ -906,7 +863,7 @@ function resetTables(db: DatabaseFace): number | undefined {
     db.exec("COMMIT");
   } catch {
     rollbackQuietly(db);
-    next = undefined;
+    return undefined as number | undefined;
   }
   return next;
 }
@@ -994,6 +951,7 @@ function createStore(
       prune(db, now());
     } catch (error) {
       warn?.(`[rtk] insights: cannot prune the stats tables (${describeError(error)})`);
+      return false;
     }
     return false;
   };
@@ -1080,7 +1038,7 @@ function createStore(
 }
 
 /**
- * 在打开成功的库上建 schema、补 dsh_meta、迁移旧账本，然后装配 store。
+ * 在打开成功的库上校验 schema、补 dsh_meta、迁移旧账本，然后装配 store。
  *
  * 单独一段是为了让 `openInsightsStore` 只有一个出口：它的两条路径（成功/失败）都要返回
  * `InsightsStore | undefined`，写成 try 里 return 值、catch 里 return undefined 会撞上
@@ -1090,34 +1048,11 @@ function createStore(
  * @returns store
  */
 
-/** 旧库的 `dsh_last_events` 只有八列；「最近一次」要显示时间、耗时与节省量，这三列在旧库上
- *  由这一次打开补出来。`CREATE TABLE IF NOT EXISTS` 不会给既有表加列，所以迁移必须自己查
- *  `PRAGMA table_info` 再逐列 `ALTER TABLE`——把新列只写进建表语句，旧用户升级后那三格恒为空。 */
-function ensureLastEventColumns(db: DatabaseFace): void {
-  const names = new Set(
-    db
-      .prepare("PRAGMA table_info(dsh_last_events)")
-      .all<{ readonly name: string }>()
-      .map((column) => column.name),
-  );
-  const columns: readonly (readonly [string, string])[] = [
-    ["saved_tokens", "INTEGER"],
-    ["savings_pct", "REAL"],
-    ["latency_ms", "INTEGER"],
-  ];
-  for (const [name, type] of columns) {
-    if (!names.has(name)) {
-      db.exec(`ALTER TABLE dsh_last_events ADD COLUMN ${name} ${type}`);
-    }
-  }
-}
-
 function prepareStore(db: DatabaseFace, options: OpenInsightsStoreOptions): InsightsStore {
   // WAL 是 rtk 自己给这个库设的模式（`src/core/tracking.rs:2083`），这里再设一次是幂等的：
   // 共用一个文件之后，两个进程的连接参数必须一致，否则我们会在它写的时候拿到 SQLITE_BUSY。
   db.exec(`PRAGMA journal_mode=WAL; PRAGMA busy_timeout=${String(BUSY_TIMEOUT_MS)};`);
-  db.exec(SCHEMA);
-  ensureLastEventColumns(db);
+  assertInsightsSchema(db, options.dbPath);
   if (readMeta(db, "schemaVersion") === undefined) {
     writeMeta(db, "schemaVersion", "1");
   }
@@ -1148,7 +1083,7 @@ async function ensureParentDir(file: string): Promise<void> {
   try {
     await mkdir(path.dirname(file), { recursive: true, mode: 0o700 });
   } catch {
-    // 只读 home、父路径是文件……都在这里静止；开库会给出同样的结论。
+    // gates-allow: 只读 home、父路径是文件……都在这里静止；开库会给出同样的结论。
   }
 }
 
@@ -1172,7 +1107,7 @@ export async function openInsightsStore(
     db = await openSqlite(options.dbPath, { timeout: BUSY_TIMEOUT_MS }, options.importSqlite);
     store = prepareStore(db, options);
   } catch (error) {
-    // 打不开的每一种成因（没有 node:sqlite、目录不可写、文件损坏、迁移失败）
+    // gates-allow: 打不开的每一种成因（没有 node:sqlite、目录不可写、文件损坏、迁移失败）
     // 在这里是同一种处置：本次会话没有统计，压缩照常。**但要留一行**：这里是整条统计链
     // 唯一知道自己为什么没起来的地方，静默退场会让页面永远「不可用」而日志一片空白。
     options.warn?.(`[rtk] insights: cannot open ${options.dbPath} (${describeError(error)})`);

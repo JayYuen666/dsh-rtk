@@ -49,6 +49,7 @@ const valueOf = (value: unknown): unknown => {
 };
 
 const resolvedConfig = (): Record<string, unknown> => {
+  // type-escape: plugin.Config 是 schemastery Schema 实例而不是可调用函数，测试按宿主校验期的调用面用
   const schema = plugin.Config as unknown as (
     value: Record<string, unknown>,
   ) => Record<string, unknown>;
@@ -103,6 +104,7 @@ describe("官方契约台架", () => {
       const fake = installFakeRtk(cleanups.dirs, [{ exitCode: 0, stdout: "rtk cargo test" }]);
       const prefixHost = await startPrefixHost({ subprocess: fake.subprocess });
       try {
+        // type-escape: 遮蔽体的运行期字段要逐键断言，按官方工具体类型读不到这些动态键
         const shadow = prefixHost.withAgent("schema-agent") as unknown as Record<string, unknown>;
         const schema = outputSchemaOf(shadow);
         // 前缀门禁已经过：把假 rtk 从 PATH 上撤掉，下面这条 pipe 要用真 rtk。

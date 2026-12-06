@@ -11,6 +11,8 @@ import type { ChartHandle, ChartInput, ChartSpec, PieSpec } from "../src/insight
 import { createChartRuntime } from "../src/insights-chart-lifecycle.ts";
 import type { ChartLifecycleDeps, ChartRuntime } from "../src/insights-chart-lifecycle.ts";
 
+const B_UPDATE = "b:update:bars:light";
+
 interface FakeNode {
   readonly id: string;
 }
@@ -136,7 +138,7 @@ describe("createChartRuntime", () => {
 
     expect(deps.mount).toHaveBeenCalledTimes(2);
     expect(events).toContain("a:dispose");
-    expect(events).toContain("b:update:bars:light");
+    expect(events).toContain(B_UPDATE);
   });
 
   it("spec 变成 undefined：撤掉当前图并清掉失败状态", async () => {
@@ -308,7 +310,7 @@ describe("createChartRuntime", () => {
 
     expect(deps.mount).toHaveBeenCalledTimes(2);
     expect(deps.report.mock.calls.some(([failed]) => failed)).toBe(false);
-    expect(events).toContain("b:update:bars:light");
+    expect(events).toContain(B_UPDATE);
   });
 
   it("loading 先于句柄到达时，挂上那一刻补开；隐藏直接落到句柄", async () => {
@@ -411,5 +413,195 @@ describe("createChartRuntime", () => {
 
     expect(deps.report).not.toHaveBeenCalledWith(true);
     expect(deps.warn).toHaveBeenCalledWith("[rtk] cannot attach the chart", expect.any(Error));
+  });
+
+  it("同一个节点重复 bind 直接早退，不重建也不重挂", async () => {
+    const events: string[] = [];
+    const deps = harness(async (node) => handleFor(node.id, events));
+    deps.runtime.bind(NODE_A);
+    deps.runtime.activate();
+    await flush();
+
+    expect(deps.mount).toHaveBeenCalledOnce();
+
+    deps.runtime.bind(NODE_A);
+    await flush();
+
+    expect(deps.mount).toHaveBeenCalledOnce();
+    expect(events.filter((event) => event === "a:dispose")).toHaveLength(0);
+  });
+
+  it("resize 没有句柄时是空操作，有句柄时转发，抛错只告警", async () => {
+    const deps = harness(async () => handleFor("a", []));
+
+    expect(() => {
+      deps.runtime.resize();
+    }).not.toThrow();
+
+    const resize = vi.fn<() => void>();
+    deps.mount.mockResolvedValueOnce({
+      update: vi.fn<() => void>(),
+      resize,
+      dispose: vi.fn<() => void>(),
+    });
+    deps.runtime.bind(NODE_A);
+    deps.runtime.activate();
+    await flush();
+    deps.runtime.resize();
+
+    expect(resize).toHaveBeenCalledOnce();
+
+    const failing = harness(async () => ({
+      update: vi.fn<() => void>(),
+      resize: () => {
+        throw new Error("resize boom");
+      },
+      dispose: vi.fn<() => void>(),
+    }));
+    failing.runtime.bind(NODE_A);
+    failing.runtime.activate();
+    await flush();
+    failing.runtime.resize();
+
+    expect(failing.warn).toHaveBeenCalledWith("[rtk] cannot resize the chart", expect.any(Error));
+  });
+
+  it("loading 同值不重复下发；show/hide 抛错都只告警", async () => {
+    const showLoading = vi.fn<() => void>(() => {
+      throw new Error("show boom");
+    });
+    const hideLoading = vi.fn<() => void>(() => {
+      throw new Error("hide boom");
+    });
+    const deps = harness(async () => ({
+      update: vi.fn<() => void>(),
+      resize: vi.fn<() => void>(),
+      showLoading,
+      hideLoading,
+      dispose: vi.fn<() => void>(),
+    }));
+    deps.runtime.bind(NODE_A);
+    deps.runtime.activate();
+    await flush();
+
+    deps.runtime.setLoading(false);
+    deps.runtime.setLoading(true);
+    deps.runtime.setLoading(true);
+    await flush();
+
+    expect(showLoading).toHaveBeenCalledOnce();
+    expect(deps.warn).toHaveBeenCalledWith("[rtk] cannot toggle chart loading", expect.any(Error));
+
+    deps.runtime.setLoading(false);
+
+    expect(hideLoading).toHaveBeenCalledWith();
+    expect(deps.warn).toHaveBeenCalledWith("[rtk] cannot toggle chart loading", expect.any(Error));
+  });
+
+  it("卸载后的请求不再向组件报状态", async () => {
+    const deps = harness(async () => handleFor("a", []));
+    deps.runtime.bind(NODE_A);
+    deps.runtime.activate();
+    await flush();
+    deps.runtime.deactivate();
+    deps.report.mockClear();
+
+    deps.runtime.setSpec(undefined);
+    await flush();
+
+    expect(deps.report).not.toHaveBeenCalled();
+  });
+
+  it("挂载期间清空规格：落地实例拆掉并按「没有图」收尾", async () => {
+    const pending = pendingOf<ChartHandle | undefined>();
+    const events: string[] = [];
+    const deps = harness(() => pending.promise);
+    deps.runtime.bind(NODE_A);
+    deps.runtime.activate();
+    await flush();
+
+    deps.runtime.setSpec(undefined);
+    pending.resolve(handleFor("a", events));
+    await flush();
+
+    expect(events).toContain("a:dispose");
+    expect(deps.report).toHaveBeenLastCalledWith(false);
+    expect(deps.report).not.toHaveBeenCalledWith(true);
+  });
+
+  it("挂载期间解绑容器：落地实例拆掉，不报失败", async () => {
+    const pending = pendingOf<ChartHandle | undefined>();
+    const events: string[] = [];
+    const deps = harness(() => pending.promise);
+    deps.runtime.bind(NODE_A);
+    deps.runtime.activate();
+    await flush();
+
+    deps.runtime.bind(null);
+    pending.resolve(handleFor("a", events));
+    await flush();
+
+    expect(events).toContain("a:dispose");
+    expect(deps.report).not.toHaveBeenCalledWith(true);
+  });
+
+  it("取色失败按这一屏没图处理，不发起挂载", async () => {
+    const deps = harness(
+      async () => handleFor("a", []),
+      () => {
+        throw new Error("theme boom");
+      },
+    );
+    deps.runtime.bind(NODE_A);
+    deps.runtime.activate();
+    await flush();
+
+    expect(deps.mount).not.toHaveBeenCalled();
+    expect(deps.warn).toHaveBeenCalledWith(
+      "[rtk] cannot read the chart palette",
+      expect.any(Error),
+    );
+    expect(deps.report).toHaveBeenLastCalledWith(true);
+  });
+
+  it("dispose 抛错只告警，换容器照常继续", async () => {
+    const events: string[] = [];
+    const deps = harness(async (node) =>
+      node.id === "a"
+        ? {
+            update: vi.fn<() => void>(),
+            resize: vi.fn<() => void>(),
+            dispose: () => {
+              throw new Error("dispose boom");
+            },
+          }
+        : handleFor(node.id, events),
+    );
+    deps.runtime.bind(NODE_A);
+    deps.runtime.activate();
+    await flush();
+
+    deps.runtime.bind(NODE_B);
+    await flush();
+
+    expect(deps.warn).toHaveBeenCalledWith("[rtk] cannot dispose the chart", expect.any(Error));
+    expect(events).toContain(B_UPDATE);
+  });
+
+  it("挂载失败连告警本身都抛错时，pump 兜底并报失败", async () => {
+    const deps = harness(async () => {
+      throw new Error("mount boom");
+    });
+    deps.warn.mockImplementation((message) => {
+      if (message === "[rtk] cannot attach the chart") {
+        throw new Error("warn boom");
+      }
+    });
+    deps.runtime.bind(NODE_A);
+    deps.runtime.activate();
+    await flush();
+
+    expect(deps.warn).toHaveBeenCalledWith("[rtk] chart lifecycle failed", expect.any(Error));
+    expect(deps.report).toHaveBeenLastCalledWith(true);
   });
 });

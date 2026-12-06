@@ -189,7 +189,7 @@ describe("宿主依赖的版本形状（升级防线）", () => {
   });
 
   it("engines.node 取宿主自己的地板", () => {
-    assert.equal(manifest.engines?.["node"], "^24.22.3 || >=26.13.1");
+    assert.equal(manifest.engines?.["node"], ">=24.22.3");
   });
 
   it("exports 声明宿主与客户端真正会解析的那三个子路径", () => {

@@ -245,6 +245,7 @@ describe("createDeferredInsights", () => {
   it("store 自己抛错时只留一行 warn，不冒到调用方", async () => {
     const { options, seen } = makeHarness(
       () => () =>
+        // type-escape: store 替身只承载三条会抛错的写入与 close，其余成员不参与这条判据
         Promise.resolve({
           recordPrefix: () => {
             throw new Error(BROKEN);

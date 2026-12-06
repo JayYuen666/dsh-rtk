@@ -727,6 +727,7 @@ describe("b 形态监听器", () => {
         cargoTestWarnHint: "",
         spillSummary: SPILL_SUMMARY_TEXT,
         spillLocation: SPILL_LOCATION_TEXT,
+        // type-escape: 模板缺席就是 undefined，Messages 把这些位声明成 string，只能从这头造出缺失态
         spillRelaxed: undefined as unknown as string,
         spillCapped: "压缩体超过 {cap} 字节、已省掉 {omitted}；完整原文在 {path}。{hint}",
         usageSummary: "",
@@ -797,6 +798,7 @@ describe("b 形态监听器", () => {
         spillSummary: SPILL_SUMMARY_TEXT,
         spillLocation: SPILL_LOCATION_TEXT,
         spillRelaxed: SPILL_RELAXED_TEXT,
+        // type-escape: 验的是帽子模板缺席时退到内置兜底，类型面不允许 undefined
         spillCapped: undefined as unknown as string,
         usageSummary: "",
         skillDescription: "",
@@ -870,6 +872,7 @@ describe("b 形态监听器", () => {
       messages: () => ({
         cargoTestWarnHint: "",
         spillSummary: SPILL_SUMMARY_TEXT,
+        // type-escape: 真宿主实测漏过 spillLocation 那一格，类型面不容 undefined，缺省态只能这样构造
         spillLocation: undefined as unknown as string,
         spillRelaxed: "{omitted} {path} {hint}",
         spillCapped: "{cap} {omitted} {path} {hint}",

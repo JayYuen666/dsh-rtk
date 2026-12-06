@@ -141,7 +141,7 @@ export async function runRtkPipe(options: RtkPipeOptions): Promise<RtkPipeResult
       result = { ok: true, stdout: readStdout(handle) };
     }
   } catch {
-    // ENOENT / provider 失败：保持 ok=false，调用方原样使用未压缩输出。
+    // gates-allow: ENOENT / provider 失败：保持 ok=false，调用方原样使用未压缩输出。
   } finally {
     clearTimeout(timer);
     // terminate 幂等，进程已经退出时是 no-op。
@@ -200,7 +200,7 @@ export async function runRtkHook(options: RtkHookOptions): Promise<RtkPipeResult
       }
     }
   } catch {
-    // ENOENT / provider 失败：保持 ok=false，调用方回落到本地窗口。
+    // gates-allow: ENOENT / provider 失败：保持 ok=false，调用方回落到本地窗口。
   } finally {
     clearTimeout(timer);
     handle?.terminate();
@@ -264,7 +264,7 @@ export async function runRtkPipelineValidate(
         ? { ok: true, diagnostics: "" }
         : { ok: false, diagnostics: stdout };
   } catch {
-    // ENOENT / provider 失败：保持失败但无诊断；调用方只报「问不到」，不编造 TOML 错误。
+    // gates-allow: ENOENT / provider 失败：保持失败但无诊断；调用方只报「问不到」，不编造 TOML 错误。
   } finally {
     clearTimeout(timer);
     handle?.terminate();
@@ -303,7 +303,7 @@ export async function runRtkRewrite(exec: RtkRewriteExec): Promise<RtkRewriteRes
           ? { exitCode: outcome.exitCode, stdout }
           : { exitCode: null, stdout: "" };
     } catch {
-      // spawn 失败（ENOENT 等）：上层按原样执行，所以这里什么都不给。
+      // gates-allow: spawn 失败（ENOENT 等）：上层按原样执行，所以这里什么都不给。
     } finally {
       handle?.terminate();
     }

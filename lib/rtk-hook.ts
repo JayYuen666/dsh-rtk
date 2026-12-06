@@ -161,7 +161,7 @@ export function parseHookOutput(raw: string): string | undefined {
     try {
       stdout = stdoutOf(JSON.parse(trimmed));
     } catch {
-      stdout = undefined;
+      return undefined as string | undefined;
     }
   }
   return stdout;

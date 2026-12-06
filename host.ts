@@ -7,7 +7,7 @@
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import Schema from "@deepseek-ai/schemastery";
-import type { Agent } from "@deepseek-ai/dsh-agent";
+import type { Agent, SessionStartSource } from "@deepseek-ai/dsh-agent";
 import { createUserMessage } from "@deepseek-ai/dsh-llm";
 import type { ContextFormed, UserMessage } from "@deepseek-ai/dsh-llm";
 import type { SubprocessHandle, SubprocessSpawnSpec } from "@deepseek-ai/dsh-subprocess";
@@ -136,7 +136,7 @@ export interface WorkingDirectoryFace {
 }
 
 /**
- * 工具注册表里本插件唯一用到的那一枚方法。
+ * 工具注册表里本插件唯一用到的那一枚**公开**方法。
  *
  * 只有 `get`：注册遮蔽体走的是 `agent.ctx.tools`（per-agent 作用域），不是这个全局表。
  * 返回 `unknown` 而不是宿主的 `ToolDefinition`：那个类型是编译期承诺而非运行期事实，
@@ -147,8 +147,9 @@ export interface WorkingDirectoryFace {
  * `include:tool-bash` 是 disabled）。所以遮蔽层取定义时必须把当前 agent 传进来，
  * 缺了它恒取不到、整层静默失效。类型上留成必填，正是为了让「忘了传」在编译期就红。
  *
- * PTC 根在同一作用域里只公开 `run_code`，不会公开 `bash`；因此「取不到 bash」还要再区分
- * 普通缺失与 PTC 根。前者保持原有的诊断日志，后者明确降级并让 Insights 报出原因。
+ * PTC 根在同一作用域里只公开 `run_code`，`get()` 不会返回 `bash`。原始注册面由
+ * {@link toolRegisteredOrUndefined} 单独探测；它不在这份公开接口里，也不改变本类型
+ * 「只取公开 `get`」的边界。
  */
 export interface ToolsFace {
   readonly get: (name: string, scope?: Agent) => unknown;
@@ -172,9 +173,59 @@ export function toolOrUndefined(tools: ToolsFace, name: string, agent: Agent): u
   try {
     result = tools.get(name, agent);
   } catch {
-    // 没有可用根注册表：按「没有这枚工具」处理，结果保持 undefined。
+    // gates-allow: 没有可用根注册表：按「没有这枚工具」处理，结果保持 undefined。
   }
   return result;
+}
+
+/**
+ * 宿主 `ToolsService` 的**未公开** per-scope 注册解析面。
+ *
+ * PTC 根把 `get()` 投影成只有 `run_code`，但 preset 里的 `bash` 仍是一份注册：它就在
+ * `ToolsService.registrations` 里，PTC 的 `bindingEntries` 也把它当绑定来源。dsh-rtk
+ * 要遮蔽 bash 就必须拿到这份原始定义，而公开的 `get()` 在 PTC 下永远拿不到它。
+ *
+ * 0.2.3-alpha.3 的已发布 `@deepseek-ai/dsh-tools/lib/index.js` 里，`ToolsService.prototype`
+ * 仍有 `registered(name, scope)`；`registrations.get` 也是
+ * `(name, scope) => this.registered(name, scope)`。两个名字都是 TypeScript private、不是
+ * `#private`，所以运行期可读。这里只把它当**兼容桥**：宿主将来若公开
+ * `getRegistered`，优先走公开面；两个名字都没有时返回 undefined，让调用方回到原有降级，
+ * 不把插件打成装配失败。
+ */
+const RAW_TOOL_RESOLVERS = ["getRegistered", "registered"] as const;
+
+/**
+ * 按 scope 取一枚**原始注册**，不经过 root 的入口投影。
+ *
+ * 与 {@link toolOrUndefined} 的分工：后者回答「这个 scope 能直接调用什么」，PTC 下只有
+ * `run_code`；这个回答「这个 scope 实际注册了什么」，PTC 下仍有 `bash`。只给 prefix 的
+ * 遮蔽层做能力探测，不参与工具调用本身。
+ *
+ * 用 `Reflect.get` 读方法名而不是把 `ToolsFace` 断言成另一个接口：`registered` /
+ * `getRegistered` 不在公开类型里，运行期按名字探测才是这里真正想表达的事。
+ *
+ * @param tools - 宿主工具服务面
+ * @param name - 要查的注册名
+ * @param agent - 查看方 agent
+ * @returns 原始注册；宿主没有这个解析面、该作用域没有这份注册、或被 restrict 时为 undefined
+ */
+export function toolRegisteredOrUndefined(tools: ToolsFace, name: string, agent: Agent): unknown {
+  let found: unknown;
+  for (const key of RAW_TOOL_RESOLVERS) {
+    const resolve: unknown = Reflect.get(tools, key);
+    if (typeof resolve === "function") {
+      try {
+        const result: unknown = Reflect.apply(resolve, tools, [name, agent]);
+        if (result !== undefined) {
+          found = result;
+          break;
+        }
+      } catch {
+        // gates-allow: 宿主没有这个作用域的注册表，或解析冲突：按「没有」处理。
+      }
+    }
+  }
+  return found;
 }
 
 /**
@@ -233,7 +284,13 @@ export type PostExecuteListener = (
 
 /** 本插件订阅的两个事件及其载荷。键集就是 `HostContext.on` 的重载面。 */
 export interface HostEvents {
-  readonly "agent/created": (payload: { agent: Agent }) => void;
+  readonly "agent/created": (payload: {
+    agent: Agent;
+    /** 新建、恢复、clear 或 compact：alpha.4 起与宿主 runtime-types 的同一载荷对齐。 */
+    source: SessionStartSource;
+    /** 工厂初始化取消信号；宿主未提供时缺省。 */
+    signal?: AbortSignal;
+  }) => void;
   readonly "tools/post-execute": PostExecuteListener;
   /** 工具图变化（preset 重新组合、别家条目增删）。复核遮蔽层是否仍然生效用这一条。 */
   readonly "tools/change": () => void;
@@ -373,8 +430,10 @@ export interface PrefixDeps {
   /**
    * 当前 agent 是 PTC 根时通知装配层一次。
    *
-   * PTC 根只公开 `run_code`，没有可遮蔽的 `bash`；这不是普通缺失，Insights 必须把它
-   * 显示成明确的降级原因。回调放在依赖面而不是配置面：它是装配期观察结果，不是用户配置。
+   * PTC 根的公开 `get()` 只返回 `run_code`。若连原始注册面也拿不到 bash（宿主没有
+   * `registered`/`getRegistered`，或这份注册被 restrict），prefix 才真正不可用；这不是
+   * 普通缺失，Insights 必须把它显示成明确的降级原因。回调放在依赖面而不是配置面：
+   * 它是装配期观察结果，不是用户配置。
    */
   readonly onPtcRoot?: (() => void) | undefined;
 }
@@ -482,6 +541,11 @@ const RTK_SHADOW_MARKER = Symbol.for("jayyuen66.dsh-rtk.shadow");
 /**
  * 按候选顺序取第一枚可遮蔽的 shell 工具。
  *
+ * 先走公开的 `get()`；PTC 根下它只返回 `run_code`，所以再回退到
+ * {@link toolRegisteredOrUndefined} 拿 preset 的原始注册。后者不是「另一套工具」：
+ * 同一份定义已经由 `ctx.tools.setRoot()` 交给 PTC 根，注册进 agent 作用域的遮蔽体
+ * 会被根的 `bindingEntries` 当成 nearer binding 解析到。
+ *
  * 返回 `name` 只用于两件事：替身注册后的自检要按**同一个名字**再读一次；诊断信息里点名
  * 到底是哪一枚工具。判定标准与 `isToolDefinition` 一致（那是宿主 register 的硬要求）。
  */
@@ -491,9 +555,14 @@ function resolveShellTool(
 ): { readonly name: string; readonly definition: ToolDefinition } | undefined {
   let resolved: { readonly name: string; readonly definition: ToolDefinition } | undefined;
   for (const name of SHELL_TOOL_CANDIDATES) {
-    const definition = toolOrUndefined(tools, name, agent);
-    if (isToolDefinition(definition)) {
-      resolved = { name, definition };
+    const direct = toolOrUndefined(tools, name, agent);
+    if (isToolDefinition(direct)) {
+      resolved = { name, definition: direct };
+      break;
+    }
+    const registered = toolRegisteredOrUndefined(tools, name, agent);
+    if (isToolDefinition(registered)) {
+      resolved = { name, definition: registered };
       break;
     }
   }
@@ -558,7 +627,7 @@ export async function readRtkVersion(ctx: HostContext): Promise<string | undefin
     // 三条同时成立才算探到版本：没被信号杀、退出码 0、读到了非空文本。
     text = outcome.signal === null && outcome.exitCode === 0 && raw !== "" ? raw : undefined;
   } catch {
-    // ENOENT / provider 失败：探不到就是探不到，装配照常。
+    // gates-allow: ENOENT / provider 失败：探不到就是探不到，装配照常。
   } finally {
     clearTimeout(timer);
     // 幂等：已经退出的进程再 terminate 一次是空操作。
@@ -644,6 +713,7 @@ function safeRecord(record: () => void, log: ((line: string) => void) | undefine
   try {
     record();
   } catch (error) {
+    // gates-allow: 统计落库是旁路；失败记一条日志后继续，调用点没有可返回的结果
     log?.(`[rtk] insights: record failed (${String(error)})`);
   }
 }
@@ -1011,9 +1081,10 @@ export function installPrefixShadow(
     // 读成 `unknown` 再收窄：`get` 的返回类型是宿主的编译期承诺，不是运行期事实。
     const shell = resolveShellTool(ctx.tools, agent);
     if (shell === undefined) {
-      // PTC 根只公开 `run_code`，没有可直接遮蔽的 shell。先按同一 agent 作用域确认
-      // 这一点：确认后明确降级，不去尝试未公开的子调用绑定；pipe 的 post-execute
-      // 监听与统计读面仍照常装配。
+      // PTC 根的公开 `get()` 只返回 `run_code`；原始注册面若也拿不到 bash，才明确降级。
+      // 走到这里说明：要么宿主没有 `registered`/`getRegistered` 这个解析面，要么这份
+      // bash 被 `tools.restrict()` 隐藏了。两种情况下都不能盲写一个 shadow（那会丢掉
+      // sandbox、审批、后台任务、spill 等治理），只播报并继续装 pipe。
       //
       // 普通缺失**必须**走 `report`（log + warn）：默认 `logFilterMode: off` 下 `options.log`
       // 是 undefined，这一句曾经等于不存在——真机症状正是「卡片上开着、统计里 0 次、日志里
@@ -1022,7 +1093,7 @@ export function installPrefixShadow(
       if (isToolDefinition(runCode)) {
         deps.onPtcRoot?.();
         report(
-          "[rtk] prefix: PTC root exposes run_code without bash; prefix shadow not installed; pipe remains available (use a native tool root for prefix)",
+          "[rtk] prefix: PTC root exposes run_code but no visible bash registration; prefix shadow not installed; pipe remains available",
         );
       } else {
         // 这是「配置开着、却没有 shell 可遮蔽」的常态失败：记进 health，卡片才不会把
@@ -1134,10 +1205,13 @@ export function installPrefixShadow(
     // **装完立刻验一次**。宿主 register 的返回与「这个 agent 视图里现在解析到谁」是两件事，
     // 换作用域、层间覆盖、同名定义被别的条目替换，都会让下一次 `get` 拿到别人那份。
     // 这一步是本次真机故障唯一能在默认配置下自证的探针：读到不是我们的替身就当场播报。
-    const resolved = toolOrUndefined(ctx.tools, shell.name, agent);
-    /* v8 ignore next 6 —— 真宿主里 register 成功之后 get 必然解析回这份替身；这一格是给
+    //
+    // PTC 下公开的 `get` 仍只返回 `run_code`，所以这里必须走同一个 raw-aware 解析器；
+    // 宿主没有 raw 解析面时读不到任何东西，不能把「读不到」误报成「被别的定义顶掉」。
+    const resolved = resolveShellTool(ctx.tools, agent)?.definition;
+    /* v8 ignore next 6 —— 真宿主里 register 成功之后 raw 解析器必然解析回这份替身；这一格是给
        「层间覆盖 / 作用域被换掉」留下的现场播报，沙箱复现不出来 */
-    if (!isRtkShadow(resolved)) {
+    if (resolved !== undefined && !isRtkShadow(resolved)) {
       deps.health.failed = true;
       report(
         `[rtk] prefix: the ${shell.name} shadow was registered but this agent still resolves another definition; command rewriting may not run`,
@@ -1548,6 +1622,7 @@ function safeRecordPipe(
   try {
     deps.insights.recordPipe(record());
   } catch (error) {
+    // gates-allow: 统计落库是旁路；失败记一条日志后继续，调用点没有可返回的结果
     log?.(`[rtk] insights: record failed (${String(error)})`);
   }
 }
@@ -2285,7 +2360,7 @@ async function decide(
   try {
     output = await applyPipeDecision(input, decision, output);
   } catch (error) {
-    // 诊断开关打开时把成因写出来：默认吃掉异常是对的（帮忙不该毁掉这次调用），
+    // gates-allow: 诊断开关打开时把成因写出来：默认吃掉异常是对的（帮忙不该毁掉这次调用），
     // 但**完全无声**会让「为什么这次没压」变成只能靠猜。
     input.options.log?.(`[rtk] pipe: internal error (${String(error)})`);
     // 监听器抛异常会被 pipeline 收成 isError 结果——那等于「插件想帮忙」反而毁掉这次调用，
@@ -2861,8 +2936,9 @@ function apply(ctx: unknown, config: Config): void {
   //    正确性靠「读后即删」而不是容量。
   const rewriteCache = createRewriteCache(config.rewriteCacheSize);
   const rewrittenCalls = createRewrittenCalls(512);
-  // PTC 根没有 bash 可遮蔽；一旦某个 agent 命中这个形状，当前装配周期内的 Insights
-  // 都把 prefix 标成明确不可用。状态由 agent 创建/晚装载补装两条路径共同写入。
+  // PTC 根的公开 get() 只返回 run_code；原始注册面若也拿不到 bash，才把 prefix 标成
+  // 明确不可用。状态由 agent 创建/晚装载补装两条路径共同写入；拿到原始 bash 时这里保持
+  // false，shadow 照常安装。
   let prefixPtc = false;
   // 遮蔽层的安装记录（与 `prefixPtc` 同一时机写入）。分开两份而不是合成一个枚举：
   // 一台 host 里可以并存「某个 agent 是 PTC 根」与「另一个 agent 上装成了」两种情况，

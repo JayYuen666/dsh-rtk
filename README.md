@@ -11,8 +11,8 @@
   <a href="https://www.npmjs.com/package/@jayyuen66/dsh-rtk"><img src="https://img.shields.io/npm/d18m/@jayyuen66/dsh-rtk?style=flat-square" alt="npm downloads (total)" /></a>
   <a href="https://github.com/JayYuen666/dsh-rtk/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/JayYuen666/dsh-rtk/ci.yml?branch=main&style=flat-square&label=ci" alt="ci" /></a>
   <img src="https://img.shields.io/badge/license-MIT-4c1?style=flat-square" alt="MIT" />
-  <img src="https://img.shields.io/badge/node-%5E24.22.3%7C%7C%3E%3D26.13.1-4c1?style=flat-square&logo=nodedotjs&logoColor=white" alt="node" />
-  <img src="https://img.shields.io/badge/dsh-%5E0.2.3--alpha.3-658EFF?style=flat-square" alt="dsh" />
+  <img src="https://img.shields.io/badge/node-%3E%3D24.22.3-4c1?style=flat-square&logo=nodedotjs&logoColor=white" alt="node" />
+  <img src="https://img.shields.io/badge/dsh-%5E0.2.3--alpha.4-658EFF?style=flat-square" alt="dsh" />
   <a href="https://github.com/deepseek-ai/deepseek-harness"><img src="https://img.shields.io/badge/powered_by_dsh-4D6BFE?style=flat-square&logo=deepseek&logoColor=white" alt="powered by dsh" /></a>
 </p>
 
@@ -30,25 +30,6 @@
 ---
 
 **A [dsh](https://github.com/deepseek-ai/deepseek-harness) plugin that puts the local `rtk` binary between a shell tool and the model. rtk itself stays on your machine; the plugin only orchestrates it.**
-
-## <img src="https://api.iconify.design/lucide/file-text.svg?color=%23658EFF&height=22" height="22" width="22" align="absmiddle" alt="" /> Contents
-
-- [ What it does](#-what-it-does)
-- [ Install](#-install)
-- [ Verify it is live](#-verify-it-is-live)
-- [ What it does not provide](#-what-it-does-not-provide)
-- [ Enabling it in dsh](#-enabling-it-in-dsh)
-- [ The two shapes](#-the-two-shapes)
-- [ What the model is told](#-what-the-model-is-told)
-- [ Settings](#-settings)
-- [ Insights](#-insights)
-- [ Support surface](#-support-surface)
-- [ External dependency](#-external-dependency)
-- [ Data and privacy](#-data-and-privacy)
-- [ Known boundaries](#-known-boundaries)
-- [ Development](#-development)
-- [ Feedback](#feedback)
-- [ License](#-license)
 
 ## <img src="https://api.iconify.design/lucide/shield.svg?color=%23658EFF&height=22" height="22" width="22" align="absmiddle" alt="" /> What it does
 
@@ -68,11 +49,10 @@ dsh plugin --profile web add @jayyuen66/dsh-rtk
 
 Remove with `dsh plugin --profile web remove @jayyuen66/dsh-rtk`. The package is on the public npm registry; no credentials, no scoped-registry line.
 
-- **Node.js `^24.22.3 || >=26.13.1`** (ESM-only; `engines.node` follows the host floor, so the installer refuses a Node the host itself cannot start).
-- **Host `dsh` on the `0.2.3-alpha.3` line.** The host reads `engines.dsh` (`^0.2.3-alpha.3`) and it **decides alone** — with that field present, compatibility is judged before `peerDependencies` is ever consulted, prereleases included. Any `0.2.x` at or above `0.2.3-alpha.3` passes the host gate; `0.2.2` and anything older does not. Strict npm peer resolution likewise accepts nothing below `0.2.3-alpha.3`, and on the prerelease side only the `0.2.3` tuple (`0.2.3-alpha.3` onward) — a later minor's prerelease such as `0.2.4-rc.1` waits for its stable release. `0.3.0` and later need the risk grant `dsh plugin --profile <p> allow-version <pkg>@<ver> --dsh-version <exact> --accept-risk`. The support window rolls: at publish time this package is checked against every released host version inside the window — the judgement is the host's `--dump-config` layer line for this package, while the settings card and its namespace calls are verified once in full on the release's development baseline — and re-verified once the window moves, so the version number in this bullet is not a standing promise.
-- **No `@deepseek-ai/*` under `dependencies`, by contract** (`test/publish-manifest.test.ts`). Profiles install with `nodeLinker: hoisted` and `autoInstallPeers: false`, so a host package there becomes a real second copy; `@deepseek-ai/dsh-tools` once keyed its scheduler with a plain `Symbol` on the `0.2.2` host line (removed in `0.2.3`), so **every native tool call throws** in that profile while build, typecheck and coverage stay green. The `@deepseek-ai/dsh*` peers carry the same support-window range (`^0.2.3-alpha.3`), while the exact pins in `devDependencies` are the compile-time discipline against a second host type surface — not a claim the host consults.
-- **`rtk >= 1.2.1` on `PATH`.** This is the one runtime dependency outside npm: `brew install rtk` on macOS/Linux, `winget install rtk-ai.rtk` on Windows. Without it the plugin still loads and every compression path fails open.
-- **What ships**: `host.js`, `client.js`, the package-local on-demand chunk `client.insights-echarts.js`, `cordis.patch.yml`, `icon.svg`, both READMEs, `CHANGELOG.md`, `THIRD_PARTY_NOTICES.md`, `locale/zh.json` + `locale/en.json`, and `docs/` (both DETAIL files). Artifacts are rebuilt by `prepack`, never committed.
+- **Node.js `>=24.22.3`** (ESM-only; `engines.node` is this package's uniform floor; the host's own range still governs whether the host starts).
+- **Host `dsh` on the `0.2.3-alpha.4` line.** The host reads `engines.dsh` (`^0.2.3-alpha.4`) and **decides alone**, prereleases included; `0.3.0` and later need the explicit risk grant `dsh plugin --profile <p> allow-version <pkg>@<ver> --dsh-version <exact> --accept-risk`. The support window rolls: this package is verified against every released host version inside the window at publish time and re-verified once the window moves, so the version number in this bullet is not a standing promise.
+- **No `@deepseek-ai/*` under `dependencies`** (`test/publish-manifest.test.ts`); host packages sit in `peerDependencies` (same `^0.2.3-alpha.4` window as `engines.dsh`) and exact-pinned `devDependencies`, and the build externalizes all manifest tables. `prepack` rebuilds the artifacts, which are never committed.
+- **`rtk >= 1.2.1` must be on `PATH`.** It is the only runtime dependency beyond npm: `brew install rtk` on macOS/Linux, `winget install rtk-ai.rtk` on Windows. Without it the plugin still loads and every compression path fails open. CI runs the real CLI circuits against both 1.2.1 and 1.3.0.
 
 ## <img src="https://api.iconify.design/lucide/circle-check.svg?color=%23658EFF&height=22" height="22" width="22" align="absmiddle" alt="" /> Verify it is live
 
@@ -91,12 +71,9 @@ Remove with `dsh plugin --profile web remove @jayyuen66/dsh-rtk`. The package is
 
 ## <img src="https://api.iconify.design/lucide/plug.svg?color=%23658EFF&height=22" height="22" width="22" align="absmiddle" alt="" /> Enabling it in dsh
 
-- `dsh.bundle.patch` points at `cordis.patch.yml`, whose `insert:` block carries a `- id: dsh-plugin-shared` supplier row (keep it enabled; disabling it removes the cards' shared component supply) plus the `- id: rtk` entry with `name: "@jayyuen66/dsh-rtk"` — the **bare package name** is what makes the host scan the client half. The card components come from the shared client row, externalized as `@jayyuen66/dsh-plugin-shared/client`; the host module table provides `react`, `zod` and that shared row.
-
-Bundle order decides it too: from alpha.3 on, when several bundles insert the same `dsh-plugin-shared` row, the first bundle in `dsh.profile.bundles` that declares the dependency decides which copy loads. Keep that copy at or above the version this package declares, and upgrade mixed old/new plugin sets together. From this release on, the client stylesheets (`meta.stylesheets`), `ProgressBar` and the save-path `useInvalidFields.clear({ guard })` require shared `0.3.3` or later; the `^0.3.1` / `^0.3.2` ranges only keep older plugins compatible, so treat `0.3.3` as the effective floor for releases and single-repository CI.
-- A missing injected surface keeps cordis from activating the entry (startup diagnostic: `pending (waiting for service: …)`); a malformed ctx throws `required services … missing` from apply.
-- Deployment defaults go on the registration line's `config:`; precedence is card runtime value > row config > schema `.default()`.
-- **The master switch follows rtk readiness.** Until you set `enabled` explicitly, it stays off when rtk is missing or below the supported floor and turns on once a supported rtk is detected. `prefix` is the default form. Turn the switch off manually to pin it off, or on to pin it on; both the switch and the form selector take effect on the next tool call.
+- The bundle patch carries the `- id: dsh-plugin-shared` supplier row (keep it enabled; disabling it removes the cards' shared component supply) and a bare-name `- id: rtk` entry. This package declares `^0.3.4`; a profile `overrides` pin must not go lower.
+- A missing injection surface leaves the entry inactive (`pending (waiting for service: …)`); `settings` / `tools` / `subprocess` / `workingDirectory` are in `inject`, while `spillStore` / `sandboxPolicy` / `storageDomain` are read through `ctx.get()` and degrade gracefully.
+- Precedence: card value > row `config:` > schema default. `enabled` has no static default: unset, it follows rtk readiness (off when missing or too old, on once a supported version is found); a manual toggle pins it. Switches and shape selection apply on the next tool call.
 
 ## <img src="https://api.iconify.design/lucide/sliders-horizontal.svg?color=%23658EFF&height=22" height="22" width="22" align="absmiddle" alt="" /> The two shapes
 
@@ -109,9 +86,9 @@ Bundle order decides it too: from alpha.3 on, when several bundles insert the sa
 | Compound commands | rewritten segment by segment: only the output-bearing segment changes | the whole command's output is compressed together |
 | Default | on when `enabled` is on | off — it changes what the model sees, so it is turned on deliberately |
 
-The prefix shape shadows the first shell the agent really exposes: `bash`, then `pwsh`. Windows hosts are the normal shape for the second one — the official `tool-bash` is disabled there by design, so `pwsh` is what the agent gets, and rewriting works through it. Whatever keeps the shadow from being installed is reported once at the default log level (`rtk` missing from `PATH`, no shell tool at all, `enabledForms` without `prefix`, or a rejected registration), and `tools/change` re-checks live agents so a later registration cannot quietly displace the shadow. A PTC root is a separate case: it exposes only `run_code`, so the plugin does not install the prefix shadow and does not attempt to bind unpublished sub-call hooks. It reports the degradation in the host log and in Insights with the `prefixPtc` reason code; pipe remains available. Switch the agent to a native tool root to enable command rewriting.
+The prefix shape shadows the first shell the agent really exposes (`bash`, then `pwsh`; Windows hosts normally see the latter). Whatever keeps the shadow from being installed (`rtk` missing from `PATH`, no shell tool, `enabledForms` without `prefix`, a rejected registration) is reported once at the default log level, and `tools/change` re-checks live agents so a later registration cannot quietly displace it. A PTC root only exposes `run_code`, so it goes through the plugin-side raw registration bridge and keeps `pipe` available; it falls back to `prefixPtc` with `pipe` intact when the host stops exposing its per-scope resolver.
 
-Compound handling under `prefix` deserves its own paragraph: rtk already rewrites segment by segment (`rewrite_compound` in `discover/registry.rs`), and `cd /tmp && cargo test` measurably becomes `cd /tmp && rtk cargo test`. The plugin splits both the original command and the product into segments, requires the **separator sequence to match one for one**, and runs P1–P4 on **each** segment (a segment that was not touched must be byte-identical; the touched one may only gain a leading `rtk `, with transparent wrappers such as `env`, `command`, `time`, `nohup` and leading variable assignments allowed to stay before it — `env FOO=1 cargo test` becomes `env FOO=1 rtk cargo test`; wrappers that change exit-code or output semantics such as `sudo`, `uv run`, `timeout`, `nice` and `xargs` are rejected). Anything else is rejected and the original command runs.
+Compound commands are rewritten segment by segment: the separator sequence of the original and of rtk's product must match one for one, and every segment runs P1–P4 (untouched segments byte-identical; a touched one may only gain a leading <code>rtk </code>, with `env` / `command` / `time` / `nohup` and variable assignments allowed before it, while wrappers that change exit code or output semantics such as `sudo` / `uv run` / `timeout` / `nice` / `xargs` are rejected). Anything else runs the original command.
 
 ## <img src="https://api.iconify.design/lucide/message-square-text.svg?color=%23658EFF&height=22" height="22" width="22" align="absmiddle" alt="" /> What the model is told
 
@@ -148,19 +125,9 @@ The left sidebar gains an rtk page. **The two shapes are reported separately and
 - **Why this one was not compressed**: the latest event plus the top reasons in the window.
 - **Detail tables**: prefix by the command families of the segments that were actually rewritten, plus working directory; pipe by filter, command family and working directory. A compound command only counts the segments that really got the `rtk` prefix — rtk's own ledger is one row per segment, so `cd x && rtk git diff && rtk cargo test` lands as two rows (`git diff`, `cargo test`) and `cd x` has none.
 - **Suggestions**: low-yield filters, enabled-but-never-hit filters, disabled-but-clearly-compressible filters, low-yield command families.
-- **Data note**: the start date, and the concrete reason when a ledger cannot be read (read-only sandbox, missing database, unreadable file, unexpected shape), or when the agent uses a PTC root, when rewriting is switched off, or when it is on but the shadow was never installed.
+- **Data note**: the start date, and the concrete reason when a ledger cannot be read (read-only sandbox, missing database, unreadable file, unexpected shape), or when the agent uses a PTC root without a visible raw `bash` registration, when rewriting is switched off, or when it is on but the shadow was never installed.
 
 Charts use [Apache ECharts](https://echarts.apache.org/) 6.1, **loaded on demand**: it is not in the entry bundle at all, and only opening this page downloads the half-megabyte charting code as a package-local chunk (`client.insights-echarts.js`, pulled by the host through `require.async`; switching tabs does not download it twice). The two-bar chart on the settings card shares the same chunk. License and copyright notices are in `THIRD_PARTY_NOTICES.md`.
-
-## <img src="https://api.iconify.design/lucide/monitor.svg?color=%23658EFF&height=22" height="22" width="22" align="absmiddle" alt="" /> Support surface
-
-`engines.dsh` and the `@deepseek-ai/dsh*` peers are `^0.2.3-alpha.3` (one line, no union); `@deepseek-ai/schemastery` peer is `^3.20.0-alpha.2`; `engines.node` is `^24.22.3 || >=26.13.1`.
-
-The test suite and the real rtk circuits run on macOS, Linux and Windows; the `pipe` shape assembles wherever `rtk` is on `PATH`, while the `prefix` shape additionally needs the agent's `bash` tool. Under a PTC root, which exposes only `run_code`, prefix is explicitly unavailable and pipe remains active. CI installs rtk 1.2.1 and 1.3.0 in a matrix on all three runners from the official release assets (sha256 checked) and runs the real CLI circuits with `DSH_RTK_TEST_MODE=real`.
-
-## <img src="https://api.iconify.design/lucide/cpu.svg?color=%23658EFF&height=22" height="22" width="22" align="absmiddle" alt="" /> External dependency
-
-rtk 1.2.1 is the minimum supported baseline; every claim in this repository is measured against both 1.2.1 and 1.3.0. The plugin requires `>= 1.2.1`; below that it reports the version it found and does nothing. CI pins both versions (official release assets, sha256 checked) and runs the real CLI circuits against each.
 
 ## <img src="https://api.iconify.design/lucide/lock.svg?color=%23658EFF&height=22" height="22" width="22" align="absmiddle" alt="" /> Data and privacy
 
@@ -186,7 +153,8 @@ rtk 1.2.1 is the minimum supported baseline; every claim in this repository is m
 
 ```sh
 pnpm install --ignore-scripts
-pnpm run check          # typecheck + lint + build + test + fmt:check
+pnpm run check          # check:pre (gates, source only) + build + test + check:post (coverage, assembly)
+pnpm run check:ci  # same chain without the trailing check:post — what CI runs; assembly evidence needs a real host (721M) and is recorded locally
 ```
 
 `pnpm --config.verify-deps-before-run=false run smoke dsh-rtk` from the umbrella workspace mounts the package into a sandbox `DSH_HOME`; the accepted signal is the `--dump-config` layer line.

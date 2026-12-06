@@ -204,7 +204,7 @@ export async function resolveWorkdir(
       const ensured = await ensure(agent);
       resolved = typeof ensured === "string" && ensured !== "" ? ensured : undefined;
     } catch {
-      // 服务缺席或 ensure 抛错：退下一级，绝不因此拒绝执行命令。
+      // gates-allow: 服务缺席或 ensure 抛错：退下一级，绝不因此拒绝执行命令。
     }
     if (resolved === undefined) {
       const raw = headerCwd(agent);

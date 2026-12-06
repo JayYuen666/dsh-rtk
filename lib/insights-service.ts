@@ -119,7 +119,7 @@ export interface InsightsServiceDeps {
   readonly status: () => StatsStatus;
   /** 部署默认的沙箱模式；`undefined` = 这个宿主没有该服务。 */
   readonly sandboxMode: () => string | undefined;
-  /** 当前装配周期内是否确认存在 PTC 根（只暴露 run_code、没有 bash）。 */
+  /** 当前装配周期内是否确认存在 PTC 根，且连原始注册面也拿不到 bash。 */
   readonly prefixPtc: () => boolean;
   /**
    * 命令改写这一层在运行期有没有装上（`off` / `ok` / `unmounted`）。
@@ -890,7 +890,7 @@ function prefixResponseOf(shared: SharedRead): InsightsResponse {
   };
 }
 
-/** 账本读面：PTC 根没有 prefix，read-only 也不读 rtk 的库。 */
+/** 账本读面：PTC 根连原始 bash 注册都拿不到时 prefix 不可用；read-only 也不读 rtk 的库。 */
 async function readLedger(
   deps: InsightsServiceDeps,
   request: InsightsRequest,
@@ -1057,12 +1057,12 @@ export function createInsightsService(deps: InsightsServiceDeps): InsightsServic
       try {
         await deps.store()?.reset();
       } catch {
-        // 库打不开或写锁被占：pipe 侧会如实报 unavailable 或空窗口。
+        // gates-allow: 库打不开或写锁被占：pipe 侧会如实报 unavailable 或空窗口。
       }
       try {
         await deps.ledger.clear();
       } catch {
-        // 账本不存在或不可写：prefix 侧照旧显示读到的那一份。
+        // gates-allow: 账本不存在或不可写：prefix 侧照旧显示读到的那一份。
       }
       return overview();
     },

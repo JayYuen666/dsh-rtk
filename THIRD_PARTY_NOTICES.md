@@ -39,7 +39,7 @@ render time, through a CSS mask — the shape and alpha channel are the upstream
 
 | Package | License | Why it is here |
 | --- | --- | --- |
-| `@jayyuen66/dsh-plugin-shared`（catalog，伞根 ^0.3.3） | MIT | Shared build layer and settings-card primitives. The card components are supplied by the shared client row, externalized as `@jayyuen66/dsh-plugin-shared/client`; `react` and `zod` stay external to the host module table. |
+| `@jayyuen66/dsh-plugin-shared`（catalog，伞根 ^0.3.4） | MIT | Shared build layer and settings-card primitives. The card components are supplied by the shared client row, externalized as `@jayyuen66/dsh-plugin-shared/client`; `react` and `zod` stay external to the host module table. |
 | `zod` | MIT | Strict codecs for the settings card and the statistics records. Externalized in `client.js`; the host supplies the single instance. |
 
 ## Apache ECharts
@@ -58,7 +58,7 @@ render time, through a CSS mask — the shape and alpha channel are the upstream
 
 ### NOTICE (upstream, verbatim)
 
-```
+```text
 Apache ECharts
 Copyright 2017-2026 The Apache Software Foundation
 
@@ -68,7 +68,7 @@ The Apache Software Foundation (https://www.apache.org/).
 
 ### License (upstream, verbatim)
 
-```
+```text
 
                                  Apache License
                            Version 2.0, January 2004

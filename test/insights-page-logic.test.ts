@@ -29,6 +29,7 @@ import {
   chartLabelsOf,
   chartModeOf,
   dataStartOf,
+  errorMessageOf,
   granularityKeyOf,
   hasLatencyOf,
   isEmptyWindow,
@@ -918,5 +919,13 @@ describe("空窗口判据", () => {
     // 有调用但没省下任何 token：不是空窗口，那是「一直在试但没收益」，必须照常显示。
     assert.equal(isEmptyWindow({ ...TOTALS, bashCalls: 3, attempts: 3, savedTokens: 0 }), false);
     assert.equal(isEmptyWindow(TOTALS), false);
+  });
+});
+
+describe("errorMessageOf", () => {
+  it("error 取 message，非 Error 落 String", () => {
+    assert.equal(errorMessageOf(new Error("boom")), "boom");
+    assert.equal(errorMessageOf("boom"), "boom");
+    assert.equal(errorMessageOf(42), "42");
   });
 });

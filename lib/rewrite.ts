@@ -112,6 +112,7 @@ export function createRewriter(
       try {
         fresh = interpret(await deps.runRewrite(command, signal));
       } catch {
+        // gates-allow: 子进程没起来按 original 结果继续走缓存与统计，return 会跳过那段
         fresh = { kind: "original", reason: SPAWN_FAILED };
       }
       const transient = fresh.kind === "original" && TRANSIENT_REASONS.has(fresh.reason);

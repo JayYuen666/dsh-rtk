@@ -91,7 +91,7 @@ export async function spillOriginal(
       });
       spilled = { locator: ref.locator, bytes: ref.bytes, retrievalHint: ref.retrievalHint };
     } catch {
-      // 没有后端时当作没落库：压缩本身照常生效，只是没有取回通道。
+      // gates-allow: 没有后端时当作没落库：压缩本身照常生效，只是没有取回通道。
     }
   }
   return spilled;

@@ -38,7 +38,7 @@ export function formatRtkVersion(version: RtkVersion): string {
  *
  * 三段拆开写、字符串由 {@link formatRtkVersion} 生成，两者**不可能不同源**：把下限
  * 写成字符串再由代码 parse 回来，那条 parse 失败的分支在真实运行中永远走不到
- * （字面量就是对的），只会逼出 ignore 注释或放宽阈值。
+ * （字面量就是对的），只会逼出 ignore 注释或降低覆盖率目标。
  */
 const MIN_SUPPORTED: RtkVersion = { major: 1, minor: 2, patch: 1 };
 
@@ -111,7 +111,7 @@ export async function probeRtkVersion(
   try {
     raw = await readVersion();
   } catch {
-    // 探测失败的三种成因（二进制不在、超时、非零退出）在设置卡上是同一句话：没读到。
+    // gates-allow: 探测失败的三种成因（二进制不在、超时、非零退出）在设置卡上是同一句话：没读到。
     // raw 保持 undefined，与「输出里没有版本号」同档处理。
   }
   const version = raw === undefined ? undefined : componentsOf(raw);

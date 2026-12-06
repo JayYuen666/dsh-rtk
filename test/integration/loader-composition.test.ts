@@ -119,6 +119,7 @@ async function loadRtk(dataDir: string): Promise<Loaded> {
     change: async (): Promise<string> => dataDir,
   });
 
+  // type-escape: ctx.loader 的官方类型面是 Loader 服务，测试要替换 internal 导入面，只能用窄的 LoaderFace
   const loader = ctx.loader as unknown as LoaderFace;
   const internalImport = async (specifier: string): Promise<unknown> => {
     if (specifier !== PACKAGE_NAME) {

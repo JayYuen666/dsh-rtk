@@ -190,7 +190,7 @@ if (invokedDirectly(import.meta.filename)) {
   try {
     await main();
   } catch (error) {
-    // 用 exitCode 而不是 process.exit：后者会在 stdout/stderr 管道被占满时截断错误输出。
+    // gates-allow: 用 exitCode 而不是 process.exit：后者会在 stdout/stderr 管道被占满时截断错误输出。
     console.error(error);
     process.exitCode = 1;
   }

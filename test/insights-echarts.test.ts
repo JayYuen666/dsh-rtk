@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Mock } from "vitest";
 
 import { chartModule } from "../src/insights-echarts.ts";
-import type { ChartSpec } from "../src/insights-chart-spec.ts";
+import type { ChartSpec, PieSpec } from "../src/insights-chart-spec.ts";
 
 const echartsMocks = vi.hoisted(() => ({
   init: vi.fn<(...args: unknown[]) => unknown>(),
@@ -144,7 +144,7 @@ describe("chart chunk failure cleanup", () => {
       expect.objectContaining({
         text: "",
         color: "#111111",
-        maskColor: "rgba(127,127,127,.12)",
+        maskColor: "#444444",
       }),
     );
 
@@ -337,6 +337,14 @@ describe("chart chunk failure cleanup", () => {
         { offset: 1, color: "#112233" },
       ],
     });
+
+    const lineTooltip = (
+      option.series[1] as {
+        readonly tooltip?: { readonly valueFormatter?: (value: number) => string };
+      }
+    ).tooltip?.valueFormatter;
+
+    expect(lineTooltip?.(63.96)).toBe("64%");
     expect(option.series[1]?.areaStyle?.color).toStrictEqual({
       type: "linear",
       x: 0,
@@ -377,5 +385,273 @@ describe("chart chunk failure cleanup", () => {
       { offset: 0, color: "red" },
       { offset: 1, color: "red" },
     ]);
+  });
+});
+
+describe("图表块挂载边界", () => {
+  it("init 抛错后第二次反查容器也抛错时保留原始错误", () => {
+    const error = new Error("init boom");
+    echartsMocks.init.mockImplementation(() => {
+      throw error;
+    });
+    echartsMocks.getInstanceByDom.mockReturnValueOnce(undefined).mockImplementationOnce(() => {
+      throw new Error("fake DOM");
+    });
+
+    expect(() => chartModule.mountChart(NODE, SPEC)).toThrow(error);
+  });
+
+  it("紧凑档只留三条刻线、柱更宽，并带组合图的右轴", () => {
+    const chart = fakeChart();
+    installChart(chart);
+    chartModule.mountChart(NODE, {
+      ...SPEC,
+      kind: "combo",
+      compact: true,
+      line: { name: "line", values: [2] },
+    });
+
+    const option = chart.setOption.mock.calls[0]?.[0] as {
+      readonly grid: { readonly left: number };
+      readonly yAxis: readonly {
+        readonly name?: string;
+        readonly axisLabel?: { readonly fontSize?: number };
+      }[];
+      readonly series: readonly { readonly barWidth?: number }[];
+    };
+
+    expect(option.grid.left).toBe(26);
+    expect(option.yAxis).toHaveLength(2);
+    expect(option.yAxis[0]?.name).toBeUndefined();
+    expect(option.yAxis[0]?.axisLabel?.fontSize).toBe(9);
+    expect(option.series[0]?.barWidth).toBe(20);
+  });
+
+  it("柱图 update 遇到饼图规格时原样忽略", () => {
+    const chart = fakeChart();
+    const pie: PieSpec = {
+      kind: "pie",
+      slices: [],
+      colors: ["#fff"],
+      textColor: "#111",
+      labelColor: "#222",
+      tooltipBg: "#fff",
+      tooltipText: "#111",
+      gridColor: "#ddd",
+      lineColor: "#ccc",
+      cardColor: "#fff",
+      pageColor: "#111",
+      pageInactiveColor: "#999",
+      formatTooltip: () => "",
+      formatLegend: () => "",
+    };
+    installChart(chart);
+    const handle = chartModule.mountChart(NODE, SPEC);
+
+    handle.update(pie);
+
+    expect(chart.setOption).toHaveBeenCalledOnce();
+  });
+
+  it("窗口 resize 回调与句柄 resize 都直达实例", () => {
+    const chart = fakeChart();
+    installChart(chart);
+    let listener: (() => void) | undefined;
+    vi.stubGlobal("addEventListener", (_type: string, listenerFn: () => void) => {
+      listener = listenerFn;
+    });
+    vi.stubGlobal("removeEventListener", vi.fn());
+
+    const handle = chartModule.mountChart(NODE, SPEC);
+    listener?.();
+    handle.resize();
+
+    expect(chart.resize).toHaveBeenCalledTimes(2);
+  });
+});
+
+function pieSpec(
+  formatTooltip: (slice: { name: string; value: number; percent: number }) => string,
+): PieSpec {
+  return {
+    ...SPEC,
+    kind: "pie" as const,
+    slices: [
+      { name: "a", value: 3 },
+      { name: "b", value: 1 },
+    ],
+    labelColor: "#333333",
+    lineColor: "#777777",
+    cardColor: "#888888",
+    pageColor: "#999999",
+    pageInactiveColor: "#aaaaaa",
+    formatTooltip,
+    formatLegend: (slice: { name: string; value: number }) =>
+      `${slice.name}=${String(slice.value)}`,
+  };
+}
+
+describe("饼图回调与运行时边界", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.clearAllMocks();
+  });
+
+  it("饼图 tooltip/legend 的回调在缺字段与未知名字时都不抛", () => {
+    const chart = fakeChart();
+    installChart(chart);
+    chartModule.mountPie(
+      NODE,
+      pieSpec((slice) => `${slice.name}:${String(slice.value)}:${String(slice.percent)}`),
+    );
+
+    const option = chart.setOption.mock.calls[0]?.[0] as {
+      readonly tooltip: { readonly formatter: (params: unknown) => string };
+      readonly legend: { readonly formatter: (name: string) => string };
+    };
+
+    expect(option.tooltip.formatter({})).toBe(":0:0");
+    expect(option.legend.formatter("a")).toBe("a=3");
+    expect(option.legend.formatter("missing")).toBe("missing");
+  });
+
+  it("饼图 update 只接管饼图规格，柱图规格原样忽略", () => {
+    const chart = fakeChart();
+    installChart(chart);
+    const handle = chartModule.mountPie(
+      NODE,
+      pieSpec(() => ""),
+    );
+
+    handle.update(SPEC);
+
+    expect(chart.setOption).toHaveBeenCalledOnce();
+
+    handle.update(pieSpec(() => "second"));
+
+    expect(chart.setOption).toHaveBeenCalledTimes(2);
+    expect(chart.setOption.mock.calls[1]?.[1]).toBeUndefined();
+  });
+
+  it("饼图句柄的 resize/loading/dispose 都直达实例且 dispose 幂等", () => {
+    const chart = fakeChart();
+    installChart(chart);
+    const handle = chartModule.mountPie(
+      NODE,
+      pieSpec(() => ""),
+    );
+
+    handle.resize();
+    handle.showLoading?.();
+    handle.hideLoading?.();
+    handle.dispose();
+    handle.dispose();
+
+    expect(chart.resize).toHaveBeenCalledOnce();
+    expect(chart.showLoading).toHaveBeenCalledOnce();
+    expect(chart.hideLoading).toHaveBeenCalledOnce();
+    expect(chart.dispose).toHaveBeenCalledOnce();
+  });
+
+  it("半成品清理自己抛错时只告警，原 setOption 错误照旧上抛", () => {
+    const chart = fakeChart();
+    installChart(chart);
+    const warn = vi.spyOn(console, "warn").mockReturnValue(undefined);
+    chart.setOption.mockImplementation(() => {
+      throw new Error(PIE_SET_OPTION_BOOM);
+    });
+    chart.dispose.mockImplementation(() => {
+      throw new Error("dispose boom");
+    });
+
+    expect(() =>
+      chartModule.mountPie(
+        NODE,
+        pieSpec(() => ""),
+      ),
+    ).toThrow(PIE_SET_OPTION_BOOM);
+    expect(warn).toHaveBeenCalledWith("[rtk] cannot dispose a half-built chart", expect.any(Error));
+
+    warn.mockRestore();
+  });
+
+  it("matchMedia 抛错按无偏好处理，matches=true 时关掉进场动画", () => {
+    const chart = fakeChart();
+    installChart(chart);
+    vi.stubGlobal("matchMedia", () => {
+      throw new Error("media boom");
+    });
+    chartModule.mountChart(NODE, SPEC);
+    const failed = chart.setOption.mock.calls[0]?.[0] as { readonly animation?: boolean };
+
+    expect(failed.animation).toBe(true);
+
+    vi.unstubAllGlobals();
+    vi.stubGlobal("matchMedia", () => ({ matches: true }));
+    chart.setOption.mockClear();
+    chartModule.mountChart(NODE, SPEC);
+    const reduced = chart.setOption.mock.calls[0]?.[0] as {
+      readonly animation?: boolean;
+      readonly animationDuration?: number;
+    };
+
+    expect(reduced.animation).toBe(false);
+    expect(reduced.animationDuration).toBe(0);
+  });
+
+  it("渐变遇到非 hex 的第二色时 alpha 原样保留", () => {
+    const chart = fakeChart();
+    installChart(chart);
+    chartModule.mountChart(NODE, {
+      ...SPEC,
+      kind: "combo",
+      colors: ["#111111", "blue"],
+      line: { name: "line", values: [2] },
+    });
+
+    const option = chart.setOption.mock.calls[0]?.[0] as ChartOption;
+
+    expect(option.series[1]?.areaStyle?.color?.colorStops).toStrictEqual([
+      { offset: 0, color: "blue" },
+      { offset: 1, color: "blue" },
+    ]);
+  });
+
+  it("注册/移除窗口监听器失败都不影响挂载与拆卸", () => {
+    const chart = fakeChart();
+    installChart(chart);
+    vi.stubGlobal("addEventListener", () => {
+      throw new Error("add boom");
+    });
+    const remove = vi.fn<(type: string, listener: () => void) => void>(() => {
+      throw new Error("remove boom");
+    });
+    vi.stubGlobal("removeEventListener", remove);
+
+    const handle = chartModule.mountChart(NODE, SPEC);
+
+    expect(() => {
+      handle.dispose();
+    }).not.toThrow();
+    expect(chart.dispose).toHaveBeenCalledOnce();
+    // add 抛错时 detach 仍会调用 remove：拆路径不因注册失败而留下半截状态。
+    expect(remove).toHaveBeenCalledOnce();
+  });
+
+  it("饼图在 reduced-motion 下也关掉进场动画", () => {
+    const chart = fakeChart();
+    installChart(chart);
+    vi.stubGlobal("matchMedia", () => ({ matches: true }));
+    chartModule.mountPie(
+      NODE,
+      pieSpec(() => ""),
+    );
+    const option = chart.setOption.mock.calls[0]?.[0] as {
+      readonly animation?: boolean;
+      readonly animationDuration?: number;
+    };
+
+    expect(option.animation).toBe(false);
+    expect(option.animationDuration).toBe(0);
   });
 });

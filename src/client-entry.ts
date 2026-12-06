@@ -249,6 +249,16 @@ function CardKpi(props: { t: Translate; row: CardKpiRow }): ReactNode {
  * 读数缺席（remote 未连接 / 库打不开 / 首读还没回来）时给一行说明，不判错：
  * 压缩本身不依赖统计，卡片上没有数字不等于功能坏了。
  */
+function availabilityNoteOf(t: Translate, reasons: readonly AvailabilityReason[]): ReactNode {
+  // 首个原因已经足够说明这一屏为什么没有数：后面的原因是同一件事的下一层。
+  // 不补一个假的 fallback 码；空列表就是没有可说的原因。
+  const [reason] = reasons;
+  if (reason === undefined) {
+    return null;
+  }
+  return createElement("p", { className: "rtkc-note" }, t(CARD_AVAILABILITY_KEYS[reason]));
+}
+
 function StatsSummaryLine(props: { t: Translate; overview: StatsOverview | undefined }): ReactNode {
   const { t, overview } = props;
   if (overview === undefined) {
@@ -268,13 +278,7 @@ function StatsSummaryLine(props: { t: Translate; overview: StatsOverview | undef
     cells,
     // 只有非 ok 才补一句：正常状态不该被一句提示占位。原因是**码**，句子在这里、按界面
     // 语言拼（service 拼中文的话，en 宿主这张卡上就是一段中文）。
-    availability.reasons.length === 0
-      ? null
-      : createElement(
-          "p",
-          { className: "rtkc-note" },
-          t(CARD_AVAILABILITY_KEYS[availability.reasons[0] ?? "pipeUnavailable"]),
-        ),
+    availabilityNoteOf(t, availability.reasons),
   );
 }
 
@@ -332,12 +336,16 @@ function CardChart(props: { t: Translate; overview: StatsOverview | undefined })
   // `failed → false` 只收起提示，不会重建图表节点。
   const failedReason = t("loadFailedChart");
   const note = failed
-    ? createElement("p", { className: "rtkc-note" }, t("loadFailed", { reason: failedReason }))
+    ? createElement(
+        "p",
+        { key: "note", className: "rtkc-note" },
+        t("loadFailed", { reason: failedReason }),
+      )
     : null;
   return createElement(
     Fragment,
     null,
-    createElement("div", { className: "rtkc-card-chart", ref: containerRef }),
+    createElement("div", { key: "chart", className: "rtkc-card-chart", ref: containerRef }),
     note,
   );
 }
@@ -478,7 +486,9 @@ async function writeField(
   if (key === "warnHint") {
     return set("warnHint", draft !== false);
   }
-  return set("rewriteHostEnv", typeof draft === "string" ? draft : "");
+  // 到这里只剩文本字段：调用方是 `TextField`，它只会交出字符串；`String` 兜住
+  // 外部直接调用 `writeField` 时传进来的其他原始值，不再为不可达的类型分支留一条死路。
+  return set("rewriteHostEnv", String(draft));
 }
 
 /** 一个键的落盘动作：草稿不存在（= 用户清空）走 unset 恢复默认，否则写。 */
@@ -780,14 +790,15 @@ function useStatsRefresh(reader: StatsReader | undefined): {
       try {
         setOverview(await reader.overview());
       } catch {
-        // 读面报错不清空已显示的数字：保留上一次成功的读数，比闪成「未连接」更少误导。
+        // gates-allow: 读面报错不清空已显示的数字：保留上一次成功的读数，比闪成「未连接」更少误导。
       }
       // 状态与统计各读各的：一条失败不该把另一条也抹掉（统计读面缺席时压缩照常，
       // 而 rtk 装没装正是用户最需要看到的那一句）。
       try {
         setStatus(await reader.status());
       } catch {
-        // 同上：轮询失败不代表 rtk 被卸载，保留上一份状态直到下一次成功读到。
+        // gates-allow: 轮询失败不代表 rtk 被卸载（网关抖动、会话还没结果都会走这里），保留
+        // 上一份已显示的状态；这个回调和上面读统计那条各自独立，一条失败不抹另一条。
       }
     } finally {
       refreshing.current = false;
@@ -821,7 +832,7 @@ function useStatsRefresh(reader: StatsReader | undefined): {
     try {
       setStatus(await reader.status());
     } catch {
-      // 探测失败保留上一份状态：按钮的可重复点击本身就是反馈，不把已显示的就绪行抹掉。
+      // gates-allow: 探测失败保留上一份状态：按钮的可重复点击本身就是反馈，不把已显示的就绪行抹掉。
     } finally {
       setDetecting(false);
     }
@@ -834,6 +845,7 @@ function useStatsRefresh(reader: StatsReader | undefined): {
     try {
       setOverview(await reader.reset());
     } catch {
+      // gates-allow: 重置失败按"没有总览"显示；effect 回调没有可返回的结果
       setOverview(undefined);
     }
   }, [reader]);
@@ -881,6 +893,7 @@ function RtkCard(props: CardSlotProps): ReactNode {
       setTouched((prev) => withoutKeys(prev, dirty));
       invalid.clear({ guard: invalidAtSubmit });
     } catch (error) {
+      // gates-allow: 写失败已经把原因显示在 UI 上；finally 还要清 busy
       setSaveError(t("saveFailed", { reason: errorText(error) }));
     } finally {
       setBusy(false);
@@ -1017,7 +1030,7 @@ function RtkTrailing(props: {
           setSaved(overview.today.prefix.savedTokens + overview.today.pipe.savedTokens);
         }
       } catch {
-        // 导航尾只是附加信息：读不到就保持上一次的读数或空着。
+        // gates-allow: 导航尾只是附加信息：读不到就保持上一次的读数或空着。
       }
     };
     void read();
@@ -1051,7 +1064,7 @@ function RtkPanelSection(props: {
           setOverview(value);
         }
       } catch {
-        // 侧栏小节可缺席，读不到就不画。
+        // gates-allow: 侧栏小节可缺席，读不到就不画。
       }
     };
     void read();

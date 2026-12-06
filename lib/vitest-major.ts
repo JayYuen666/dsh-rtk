@@ -70,7 +70,7 @@ function readMajorIn(dir: string): number | undefined {
         ? (parsed as { version?: unknown }).version
         : undefined;
   } catch {
-    // 文件不存在 / 不是 JSON / 没权限，一律当这一层没有。
+    // gates-allow: 文件不存在 / 不是 JSON / 没权限，一律当这一层没有。
     version = "unreadable";
   }
   return majorOf(version);

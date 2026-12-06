@@ -1,3 +1,4 @@
+import { INSIGHTS_THEME_CSS } from "./insights-theme.ts";
 import { RTK_LOGO_DATA_URI } from "./rtk-icon.ts";
 
 /** 卡片自有样式；共享卡片样式由 shared 客户端行通过 meta.stylesheets 注册。 */
@@ -14,15 +15,13 @@ export const CARD_CSS = [
   ".rtkc-kpi-unit{font-size:11px;line-height:1.4;color:var(--dsw-alias-label-secondary,inherit)}",
   ".rtkc-kpi-sep{font-size:11px;color:var(--dsw-alias-label-secondary,inherit);opacity:.6;margin:0 2px}",
   ".rtkc-kpi-meter{display:flex;align-items:center;gap:8px}",
-  ".rtkc-kpi-bar{flex:1;height:4px;border-radius:2px;background:var(--dsw-alias-border-l3,rgba(127,127,127,.28));overflow:hidden}",
-  ".rtkc-kpi-bar-fill{display:block;height:100%;border-radius:2px;background:linear-gradient(90deg,rgba(255,255,255,.55),rgba(255,255,255,0)),var(--rtkc-chart-bar);transition:width .2s ease-out}",
+  ".rtkc-kpi-bar{flex:1;height:4px;border-radius:2px;background:var(--dsw-alias-border-l3);overflow:hidden}",
+  ".rtkc-kpi-bar-fill{display:block;height:100%;border-radius:2px;background:linear-gradient(90deg,color-mix(in srgb,var(--dsw-alias-label-primary-foreground) 55%,transparent),transparent),var(--rtkc-chart-bar);transition:width .2s ease-out}",
   ".rtkc-kpi-rate{font-size:12px;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-primary,inherit);min-width:44px;text-align:right}",
   ".rtkc-kpi-idle{font-size:12px;line-height:1.5;color:var(--dsw-alias-label-secondary,inherit)}",
   `.rtkc-icon{display:inline-block;background-color:currentColor;-webkit-mask-size:100% 100%;mask-size:100% 100%;-webkit-mask-repeat:no-repeat;mask-repeat:no-repeat;-webkit-mask-image:url(${RTK_LOGO_DATA_URI});mask-image:url(${RTK_LOGO_DATA_URI})}`,
   // ---- Insights 页 ----
-  ":root{--rtkc-chart-bar:#3b6ef6;--rtkc-chart-line:#b45309;--rtkc-chart-text:#667085;--rtkc-chart-grid:rgba(0,0,0,.12);--rtkc-chart-tooltip-bg:#fff;--rtkc-chart-tooltip-text:#1c1d22;--rtkc-gap:12px}",
-  "body{--rtkc-surface:var(--dsu-surface,#fff);--rtkc-tile:var(--dsu-tile,#f5f5f5);--rtkc-line:var(--dsu-line,rgba(0,0,0,.12));--rtkc-hover:var(--dsu-hover,rgba(0,0,0,.06));--rtkc-raised:var(--dsu-surface,#fff);--rtkc-chart-bar:var(--dsw-alias-state-business-primary,#3b6ef6);--rtkc-chart-line:#b45309;--rtkc-chart-text:var(--dsu-chart-text,#65676b);--rtkc-chart-grid:rgba(0,0,0,.12);--rtkc-chart-tooltip-bg:var(--dsu-tip-surface,#fff);--rtkc-chart-tooltip-text:var(--dsu-tip-ink,#1c1d22)}",
-  "body[data-ds-dark-theme]{--rtkc-chart-line:#f59e0b;--rtkc-chart-grid:rgba(255,255,255,.12);--rtkc-chart-tooltip-bg:var(--dsu-tip-surface,#2c2c2e);--rtkc-chart-tooltip-text:var(--dsu-tip-ink,#fff)}",
+  INSIGHTS_THEME_CSS,
   ".rtkc-page{display:flex;flex-direction:column;gap:var(--rtkc-gap);padding:4px 0 12px}",
   ".rtkc-page[data-panel]{flex:1 1 auto;min-height:0;box-sizing:border-box;overflow-y:auto;overflow-x:hidden;scrollbar-gutter:stable;padding:0;--dsh-scrollbar-width:9px;--dsh-scrollbar-thumb-border:2px;--dsh-scrollbar-thumb:var(--dsw-alias-scrollbar-bg-l2);--dsh-scrollbar-thumb-hover:var(--dsw-alias-scrollbar-hover-l2)}",
   ".rtkc-column{width:100%;max-width:908px;box-sizing:border-box;margin:0 auto;display:flex;flex-direction:column;gap:14px;padding:12px 24px;container-type:inline-size}",
@@ -40,7 +39,7 @@ export const CARD_CSS = [
   ".rtkc-page-sub{margin:1px 0 0;font-size:12px;color:var(--dsw-alias-label-tertiary,inherit);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}",
   ".rtkc-updated{font-size:12px;color:var(--dsw-alias-label-tertiary,inherit);white-space:nowrap}",
   ".rtkc-refresh{font:inherit;font-size:12px;box-sizing:border-box;height:28px;line-height:1;padding:0 10px;border-radius:6px;border:.5px solid var(--rtkc-line);background:var(--rtkc-surface);color:var(--dsw-alias-label-secondary,inherit);cursor:pointer;transition:background .12s,border-color .12s,color .12s}",
-  ".rtkc-refresh:hover:not(:disabled){background:var(--rtkc-hover);border-color:var(--dsw-alias-border-l3,rgba(127,127,127,.42));color:var(--dsw-alias-label-primary,inherit)}",
+  ".rtkc-refresh:hover:not(:disabled){background:var(--rtkc-hover);border-color:var(--dsw-alias-border-l3);color:var(--dsw-alias-label-primary,inherit)}",
   ".rtkc-refresh:disabled{opacity:.55;cursor:default}",
   ".rtkc-page-controls{display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:10px 16px;margin-bottom:2px}",
   ".rtkc-controls{display:flex;flex-wrap:wrap;align-items:center;gap:8px}",
@@ -51,7 +50,7 @@ export const CARD_CSS = [
   ".rtkc-subtitle{font-size:14px;font-weight:600;letter-spacing:.02em;color:var(--dsw-alias-label-primary,inherit);margin:0 0 10px}",
   ".rtkc-kpis{display:grid;grid-template-columns:repeat(auto-fit,minmax(104px,1fr));gap:10px}",
   ".rtkc-kpi{display:flex;flex-direction:column;gap:4px;padding:10px 12px;border-radius:9px;background:var(--rtkc-tile);border:1px solid var(--rtkc-line);transition:border-color .12s,transform .12s}",
-  ".rtkc-kpi:hover{border-color:var(--dsw-alias-border-l3,rgba(127,127,127,.42))}",
+  ".rtkc-kpi:hover{border-color:var(--dsw-alias-border-l3)}",
   ".rtkc-kpi-label{font-size:11px;line-height:1.4;color:var(--dsw-alias-label-secondary,inherit);white-space:nowrap}",
   ".rtkc-kpi-value{font-size:17px;line-height:1.25;font-weight:600;font-variant-numeric:tabular-nums}",
   ".rtkc-chart-wrap{position:relative}",
@@ -103,7 +102,7 @@ export const CARD_CSS = [
   ".rtkc-hbar{display:grid;grid-template-columns:minmax(0,220px) 1fr 56px;gap:12px;align-items:center;font-size:12px}",
   ".rtkc-hbName{color:var(--dsw-alias-label-secondary,inherit);font-family:var(--dsw-font-mono,monospace);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}",
   ".rtkc-hbTrack{height:12px;border-radius:999px;background:var(--rtkc-hover);overflow:hidden}",
-  ".rtkc-hbFill{display:block;height:100%;border-radius:999px;background:linear-gradient(90deg,rgba(255,255,255,.55),rgba(255,255,255,0)),var(--rtkc-chart-bar)}",
+  ".rtkc-hbFill{display:block;height:100%;border-radius:999px;background:linear-gradient(90deg,color-mix(in srgb,var(--dsw-alias-label-primary-foreground) 55%,transparent),transparent),var(--rtkc-chart-bar)}",
   ".rtkc-hbVal{text-align:right;font-variant-numeric:tabular-nums;color:var(--dsw-alias-label-primary,inherit)}",
   ".rtkc-page[data-panel] .dsu-tbl{font-size:14px}",
   ".rtkc-page[data-panel] .dsu-tbl th{white-space:nowrap;padding:8px 12px;background-color:var(--rtkc-surface);background-image:linear-gradient(var(--rtkc-tile),var(--rtkc-tile))}",

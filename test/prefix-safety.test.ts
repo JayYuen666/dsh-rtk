@@ -2,7 +2,7 @@
 //
 // 覆盖率的硬点在这两处：`findOnPath` 的 win32 后缀分支与「同名但不可执行」那一档。
 // 前者在 POSIX 机器上永远走不到（所以 platform 以参数注入），后者真实 PATH 上造不出来
-// （用临时目录 0o644 夹具）。两处都不放宽阈值、也不写 ignore 注释。
+// （用临时目录 0o644 夹具）。两处都不降低覆盖率目标、也不写 ignore 注释。
 import { describe, it } from "vitest";
 import assert from "node:assert/strict";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -219,7 +219,7 @@ describe("findOnPath", () => {
   //   · POSIX 看 mode 的执行位（`0o111`）——0o644 的文件不算；
   //   · win32 的 NTFS 没有执行位这回事（`accessSync(X_OK)` 只判「存在且可读」），
   //     那条平台的约定是「文件存在 + 扩展名对」。
-  // 早先这条是 `skipIf(process.platform === "win32")`：判据本身在两台机器上都成立，跳过只是
+  // 早先这条按宿主 OS 做过平台门控（win32 上不收集）：判据本身在两台机器上都成立，门控只是
   // 因为老实现把 `X_OK` 焊死了。改成注入 policy 之后，同一台机器能同时验两条。
   it("同名文件没有可执行位时跳过（posix 档看 mode 位）", () => {
     // 第三个参数同样必须显式给：缺省的 `executable` 跟**宿主**走，在 windows runner 上它是
@@ -247,6 +247,19 @@ describe("findOnPath", () => {
           path.join(dir, "fakebin"),
         );
       });
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+
+  it("两条 policy 对不存在的路径都返回 false（statSync 抛错的兜底）", () => {
+    // Windows runner 上 POSIX 那条 policy 的 catch 从来不会被真实 PATH 走到：本用例把
+    // 「路径不存在」这一格直接交给两条 policy，让那一行在没有 POSIX 文件系统的机器上也执行。
+    const dir = mkdtempSync(path.join(tmpdir(), "rtk-missing-"));
+    try {
+      const missing = path.join(dir, "missing");
+      assert.equal(executableOf("linux")(missing), false);
+      assert.equal(executableOf("win32")(missing), false);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

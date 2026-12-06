@@ -73,7 +73,7 @@ export function closeQuietly(db: DatabaseFace | undefined): void {
   try {
     db?.close();
   } catch {
-    // 刻意吞掉：句柄泄漏比误判「库读坏了」更可接受，且下一次 open 会重建。
+    // gates-allow: 刻意吞掉：句柄泄漏比误判「库读坏了」更可接受，且下一次 open 会重建。
   }
 }
 

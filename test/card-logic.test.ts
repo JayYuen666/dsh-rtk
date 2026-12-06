@@ -67,6 +67,7 @@ function scope(
       }
     },
   };
+  // type-escape: 替身只实现 SettingScope 的读取面并多一个 push，接口其余成员在测试里不参与判据
   return form as unknown as SettingScope & {
     readonly push: (value: Record<string, unknown>) => void;
   };
@@ -91,6 +92,7 @@ describe("cardStore", () => {
       // 空退订：替身没有订阅者，返回一个什么都不做的 disposer 就是全部义务。
       subscribe: () => noop,
     };
+    // type-escape: pending 只给 loading 快照与空订阅，验的是首个快照之前这条路径，完整 scope 用不上
     const snap = cardStore(pending as unknown as SettingScope).getSnapshot();
     assert.equal(snap.status, "loading");
     assert.deepEqual(snap.value, {});

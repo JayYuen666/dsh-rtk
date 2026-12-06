@@ -68,7 +68,7 @@ export function createDeferredInsights(options: DeferredInsightsOptions): Deferr
     try {
       each(store);
     } catch (error) {
-      // 走到这里说明缓冲层自己抛了（正常路径不会：store 内部只做数组 push 与定时器）。
+      // gates-allow: 走到这里说明缓冲层自己抛了（正常路径不会：store 内部只做数组 push 与定时器）。
       // 不吞成静默：这种异常意味着统计面坏了，但工具调用不该受影响。
       options.warn(`[rtk] insights: record failed (${String(error)})`);
     }
@@ -98,7 +98,7 @@ export function createDeferredInsights(options: DeferredInsightsOptions): Deferr
       try {
         legacy = await options.legacy();
       } catch (error) {
-        // 旧账本读不出来不该拖垮新库：没有 legacy 段就没有 legacy 段，其余照常。
+        // gates-allow: 旧账本读不出来不该拖垮新库：没有 legacy 段就没有 legacy 段，其余照常。
         options.warn(`[rtk] insights: cannot read the legacy accumulator (${String(error)})`);
       }
     }

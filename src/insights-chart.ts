@@ -10,6 +10,7 @@
 // 这一段全是**结构核对**而不是类型断言：chunk 与入口分别构建、分别发布，版本错配时它可能
 // 只导出了半个模块。用谓词逐层判形状，错配就退化成「没有图表」，而不是在渲染中途抛。
 import type { ChartHandle, ChartInput, ChartSpec, PieSpec } from "./insights-chart-spec.ts";
+import { themeDefault } from "./insights-theme.ts";
 
 /** 宿主工厂注入的模块加载器；本文件只用到 `async`。 */
 declare const require: {
@@ -28,7 +29,7 @@ export type ChartFunction = (...args: readonly unknown[]) => unknown;
 export interface LoadedChartModule {
   readonly receiver: Record<string, unknown>;
   readonly mountChart: ChartFunction;
-  readonly mountPie: ChartFunction | undefined;
+  readonly mountPie?: ChartFunction;
 }
 
 /** 入口只依赖这一位；测试可以注入假加载器，不必碰宿主的 `require.async`。 */
@@ -52,20 +53,28 @@ const isFunction = (value: unknown): value is ChartFunction => typeof value === 
  * 入口与 chunk 是两个构建产物，不能因为对方某个导出是带 getter 的访问器就把整次挂载
  * reject 掉；这里读一次、把函数抓在手里，后面不再重复触碰 getter。
  */
-function readMember(value: unknown, key: string): unknown {
+function readMember(value: Record<string, unknown>, key: string): unknown {
   let result: unknown;
-  if (isObject(value)) {
-    try {
-      result = value[key];
-    } catch {
-      result = undefined;
-    }
+  try {
+    result = value[key];
+  } catch {
+    // gates-allow: getter 抛错按"成员缺失"处理，不能把整次挂载 reject 掉
+    result = undefined;
   }
   return result;
 }
 
+/** 日志不能反过来把加载/挂载打挂：宿主替换 console 的实现抛错时按没写成功处理。 */
+function warn(message: string): void {
+  try {
+    console.warn(message);
+  } catch {
+    // gates-allow: 日志本身失败没有可行动下一步，也不能污染加载缓存
+  }
+}
+
 /** 诊断只放一行可读原因；不能 String 的值（例如无原型对象）退成固定文本。 */
-function errorText(error: unknown): string {
+export function errorText(error: unknown): string {
   if (error instanceof Error) {
     return error.message;
   }
@@ -87,16 +96,17 @@ function errorText(error: unknown): string {
  */
 function chartModuleOf(loaded: unknown): LoadedChartModule | undefined {
   let result: LoadedChartModule | undefined;
-  const receiver = readMember(loaded, "chartModule");
-  if (isObject(receiver)) {
-    const mountChart = readMember(receiver, "mountChart");
-    if (isFunction(mountChart)) {
-      const mountPie = readMember(receiver, "mountPie");
-      result = {
-        receiver,
-        mountChart,
-        mountPie: isFunction(mountPie) ? mountPie : undefined,
-      };
+  if (isObject(loaded)) {
+    const receiver = readMember(loaded, "chartModule");
+    if (isObject(receiver)) {
+      const mountChart = readMember(receiver, "mountChart");
+      if (isFunction(mountChart)) {
+        const mountPie = readMember(receiver, "mountPie");
+        // `exactOptionalPropertyTypes`：旧 chunk 没有 mountPie 时把键省略，而不是写成 undefined。
+        result = isFunction(mountPie)
+          ? { receiver, mountChart, mountPie }
+          : { receiver, mountChart };
+      }
     }
   }
   return result;
@@ -126,12 +136,12 @@ export function createChartLoader(load: () => Promise<unknown>): ChartLoader {
       if (module === undefined) {
         // chunk 到了、导出面却不认识：入口与 chunk 版本错配。这一条也该说出来，它和 404 的
         // 修法完全不同（一个是打包漏件，一个是重装）。
-        console.warn("[rtk] chart chunk loaded but does not export mountChart (version mismatch?)");
+        warn("[rtk] chart chunk loaded but does not export mountChart (version mismatch?)");
       }
       result = module;
     } catch (error) {
-      // 加载失败只报这一条。上面那条是「chunk 到了但导出面不认识」，不能拿来解释 404。
-      console.warn(`[rtk] chart chunk did not load: ${errorText(error)}`);
+      // gates-allow: 加载失败只报这一条。上面那条是「chunk 到了但导出面不认识」，不能拿来解释 404。
+      warn(`[rtk] chart chunk did not load: ${errorText(error)}`);
     }
     return result;
   }
@@ -139,18 +149,8 @@ export function createChartLoader(load: () => Promise<unknown>): ChartLoader {
   async function loadChartModule(): Promise<LoadedChartModule | undefined> {
     const pending = loading ?? loadOnce();
     loading = pending;
-    let module: LoadedChartModule | undefined;
-    try {
-      module = await pending;
-    } catch (error) {
-      // `loadOnce` 自己会吞掉 require 失败；这里兜住它之外抛出的那一段（例如它的
-      // console.warn 被宿主替换成会抛的实现）。不把 rejected 的 Promise 留在 `loading`
-      // 里，否则之后每一次挂载都会在同一处再抛一次。
-      if (loading === pending) {
-        loading = undefined;
-      }
-      throw error;
-    }
+    // `loadOnce` 自己吞掉 require 失败，连日志失败也不会 reject；这里只剩落地一条路。
+    const module = await pending;
     if (module === undefined) {
       // 失败不留缓存：把这一趟清掉，下一次挂载重新试。并发等待同一趟的调用者看到
       // `loading` 已经不是自己那一份时不再重复清，避免把别人新发起的一趟抹掉。
@@ -206,9 +206,10 @@ function captureHandle(value: unknown): CapturedHandle {
   if (!isObject(value)) {
     return { handle: undefined, dispose: undefined };
   }
-  const update = readMember(value, "update");
-  const resize = readMember(value, "resize");
-  const dispose = readMember(value, "dispose");
+  const record = value;
+  const update = readMember(record, "update");
+  const resize = readMember(record, "resize");
+  const dispose = readMember(record, "dispose");
   const disposeFn = isFunction(dispose)
     ? (): void => {
         dispose.call(value);
@@ -234,7 +235,8 @@ function releaseCaptured(captured: CapturedHandle): void {
   try {
     captured.dispose?.();
   } catch {
-    // 回收失败不该比泄漏更响。
+    // gates-allow: 半成品图已经挂载失败，dispose 的第二次失败没有可行动下一步；这一层
+    // 只负责不把句柄留在全局表里，往上抛会让「图画不出来」变成「整页挂载失败」。
   }
 }
 
@@ -246,7 +248,7 @@ function warnMissingPie(module: LoadedChartModule): void {
     return;
   }
   warnedPieModules.add(module);
-  console.warn("[rtk] chart chunk loaded but does not export mountPie (version mismatch?)");
+  warn("[rtk] chart chunk loaded but does not export mountPie (version mismatch?)");
 }
 
 /** 挂载选项：取消信号与可替换的加载器（测试注入）。 */
@@ -278,32 +280,26 @@ async function untilAborted<Value>(
   } else {
     const abortSignal = signal;
     const deferred = Promise.withResolvers<Value | undefined>();
-    const listener: { onAbort?: () => void } = {};
     let settled = false;
     const settle = (value: Value | undefined): void => {
       if (settled) {
         return;
       }
       settled = true;
-      if (listener.onAbort !== undefined) {
-        abortSignal.removeEventListener("abort", listener.onAbort);
-      }
       deferred.resolve(value);
     };
-    listener.onAbort = () => {
-      settle(undefined);
-    };
-    abortSignal.addEventListener("abort", listener.onAbort, { once: true });
+    // `once` 让监听器在取消时自己摘掉；正常落地后它随 signal 的生命周期一起回收，
+    // 不再为了手工 remove 造一个与 settle 互相引用的具名回调。
+    abortSignal.addEventListener(
+      "abort",
+      () => {
+        settle(undefined);
+      },
+      { once: true },
+    );
+    // `loadSafely` 已经把加载失败收成 `undefined`；这一层只等落地或取消，不再有 reject 分支。
     void (async () => {
-      try {
-        settle(await promise);
-      } catch (error) {
-        settled = true;
-        if (listener.onAbort !== undefined) {
-          abortSignal.removeEventListener("abort", listener.onAbort);
-        }
-        deferred.reject(error);
-      }
+      settle(await promise);
     })();
     result = await deferred.promise;
   }
@@ -316,7 +312,7 @@ async function loadSafely(loader: ChartModuleLoader): Promise<LoadedChartModule 
   try {
     result = await loader.loadChartModule();
   } catch {
-    result = undefined;
+    return undefined as LoadedChartModule | undefined;
   }
   return result;
 }
@@ -340,7 +336,7 @@ async function drawWith(
     try {
       drawn = await mount.call(module.receiver, container, spec);
     } catch {
-      // 画图失败与加载失败同一个口径：不让它把整页带走。
+      // gates-allow: 画图失败与加载失败同一个口径：不让它把整页带走。
       drawn = undefined;
     }
     const captured = captureHandle(drawn);
@@ -409,15 +405,6 @@ export async function mountPieIn(
   return result;
 }
 
-/** CSS 没定义时的兜底色（与卡片样式里的两支同调）。 */
-const FALLBACK_PALETTE: ChartPalette = {
-  colors: ["#3b6ef6", "#e08a2e"],
-  textColor: "#667085",
-  gridColor: "#e4e7ec",
-  tooltipBg: "rgba(24,26,32,.94)",
-  tooltipText: "#f2f4f7",
-};
-
 /** 饼图容器的主色：类别色序列必须从计算样式取，ECharts 不接受 CSS `var()` 字符串。 */
 export interface PiePalette {
   readonly colors: readonly string[];
@@ -433,15 +420,8 @@ export interface PiePalette {
 }
 
 const TERTIARY_LABEL = "--dsw-alias-label-tertiary";
-
-const FALLBACK_PIE_COLORS = [
-  "#3b6ef6",
-  "#8b5cf6",
-  "#06b6d4",
-  "#e08a2e",
-  "#22c55e",
-  "#ef4444",
-] as const;
+/** 主图轴字 token：饼图的文字兜底与 `paletteOf` 共用，避免同串散落五处。 */
+const CHART_TEXT_TOKEN = "rtkc-chart-text";
 
 /** 饼图最多 40 类；色板固定 40 槽，前 6 槽是宿主语义色，后 34 槽由它们派生。 */
 const PIE_COLOR_COUNT = 40;
@@ -467,11 +447,14 @@ function parseRgbColor(value: string): RgbColor | undefined {
   const short = SHORT_HEX.exec(text);
   const shortHex = short?.groups?.["hex"];
   if (hasText(shortHex)) {
-    const [first, second, third] = shortHex;
+    // 三位短 hex 的每一位都在正则里确认过存在，直接切片即可，不再补 `?? "0"`。
+    const first = shortHex.slice(0, 1);
+    const second = shortHex.slice(1, 2);
+    const third = shortHex.slice(2, 3);
     result = {
-      red: Number.parseInt(`${first ?? "0"}${first ?? "0"}`, 16),
-      green: Number.parseInt(`${second ?? "0"}${second ?? "0"}`, 16),
-      blue: Number.parseInt(`${third ?? "0"}${third ?? "0"}`, 16),
+      red: Number.parseInt(`${first}${first}`, 16),
+      green: Number.parseInt(`${second}${second}`, 16),
+      blue: Number.parseInt(`${third}${third}`, 16),
     };
   } else {
     const long = LONG_HEX.exec(text);
@@ -528,21 +511,20 @@ function pieColorsOf(base: readonly string[]): string[] {
     { amount: 0.3, target: "white" },
     { amount: 0.3, target: "black" },
   ] as const;
-  const colors: string[] = [];
-  for (const shift of shifts) {
-    for (const value of base) {
-      if (colors.length === PIE_COLOR_COUNT) {
-        return colors;
-      }
-      colors.push(shift.amount === 0 ? value : mixColor(value, shift.target, shift.amount));
-    }
-  }
-  return colors;
+  // 7 档 × 6 基色 = 42；截到 40 槽。先展开再截，不在双重循环里留一条
+  // 「已经够 40 就提前 return」的旁路（base 为空时它永远到不了）。
+  return shifts
+    .flatMap((shift) =>
+      base.map((value) =>
+        shift.amount === 0 ? value : mixColor(value, shift.target, shift.amount),
+      ),
+    )
+    .slice(0, PIE_COLOR_COUNT);
 }
 
 /** 计算样式里本文件用到的那一位；不依赖 DOM lib 的 `CSSStyleDeclaration`。 */
 interface ComputedStyle {
-  readonly getPropertyValue: unknown;
+  readonly getPropertyValue: (name: string) => string;
 }
 
 const isComputedStyle = (value: unknown): value is ComputedStyle =>
@@ -566,7 +548,7 @@ function computedStyleOf(container: HTMLElement): ComputedStyle | undefined {
       }
     }
   } catch {
-    result = undefined;
+    return undefined as ComputedStyle | undefined;
   }
   return result;
 }
@@ -579,15 +561,13 @@ function readCssValue(style: ComputedStyle | undefined, name: string, fallback: 
   let result = fallback;
   if (style !== undefined) {
     try {
-      const getter = style.getPropertyValue;
-      if (typeof getter === "function") {
-        const value: unknown = Reflect.apply(getter, style, [name]);
-        if (typeof value === "string" && value.trim() !== "") {
-          result = value.trim();
-        }
+      // `computedStyleOf` 已核过这一位是函数，这里不再重复判类型。
+      const value = Reflect.apply(style.getPropertyValue, style, [name]);
+      if (typeof value === "string" && value.trim() !== "") {
+        result = value.trim();
       }
     } catch {
-      result = fallback;
+      return fallback;
     }
   }
   return result;
@@ -606,22 +586,22 @@ export function piePaletteOf(container: HTMLElement): PiePalette {
     "--dsw-alias-state-error-secondary",
   ] as const;
   const baseColors = categoryNames.map((name, index) =>
-    read(name, FALLBACK_PIE_COLORS[index] ?? "#3b6ef6"),
+    read(name, themeDefault(`rtkc-chart-cat-${String(index + 1)}`)),
   );
   return {
     colors: pieColorsOf(baseColors),
     // 图例与片外标签都取 --t2（label-secondary）；引导线取 label-tertiary。设计稿
     // `renderPie()` 的 `label.color` 就是 `cssVar('--t2')`，三档分开读，不能共用
     // --rtkc-chart-text（主图轴字是 --t3）。
-    textColor: read("--dsw-alias-label-secondary", FALLBACK_PALETTE.textColor),
-    labelColor: read("--dsw-alias-label-secondary", FALLBACK_PALETTE.textColor),
-    tooltipBg: read("--rtkc-chart-tooltip-bg", FALLBACK_PALETTE.tooltipBg),
-    tooltipText: read("--rtkc-chart-tooltip-text", FALLBACK_PALETTE.tooltipText),
-    gridColor: read("--rtkc-chart-grid", FALLBACK_PALETTE.gridColor),
-    lineColor: read(TERTIARY_LABEL, FALLBACK_PALETTE.textColor),
-    cardColor: read("--rtkc-surface", "#1c1d20"),
-    pageColor: read("--dsw-alias-state-business-primary", FALLBACK_PIE_COLORS[0]),
-    pageInactiveColor: read(TERTIARY_LABEL, FALLBACK_PALETTE.textColor),
+    textColor: read("--dsw-alias-label-secondary", themeDefault(CHART_TEXT_TOKEN)),
+    labelColor: read("--dsw-alias-label-secondary", themeDefault(CHART_TEXT_TOKEN)),
+    tooltipBg: read("--rtkc-chart-tooltip-bg", themeDefault("rtkc-chart-tooltip-bg")),
+    tooltipText: read("--rtkc-chart-tooltip-text", themeDefault("rtkc-chart-tooltip-text")),
+    gridColor: read("--rtkc-chart-grid", themeDefault("rtkc-chart-grid")),
+    lineColor: read(TERTIARY_LABEL, themeDefault(CHART_TEXT_TOKEN)),
+    cardColor: read("--rtkc-surface", themeDefault("rtkc-surface")),
+    pageColor: read("--dsw-alias-state-business-primary", themeDefault("rtkc-chart-cat-1")),
+    pageInactiveColor: read(TERTIARY_LABEL, themeDefault(CHART_TEXT_TOKEN)),
   };
 }
 
@@ -634,18 +614,18 @@ export interface ChartPalette {
   readonly tooltipText: string;
 }
 
-/** 从容器读主题色；读不到就给兜底色，绝不抛。 */
+/** 从容器读主题色；读不到就给同一份 CSS 基线里的默认值，绝不抛。 */
 export function paletteOf(container: HTMLElement): ChartPalette {
   const style = computedStyleOf(container);
   const read = (name: string, fallback: string): string => readCssValue(style, name, fallback);
   return {
     colors: [
-      read("--rtkc-chart-bar", FALLBACK_PALETTE.colors[0]),
-      read("--rtkc-chart-line", FALLBACK_PALETTE.colors[1]),
+      read("--rtkc-chart-bar", themeDefault("rtkc-chart-bar")),
+      read("--rtkc-chart-line", themeDefault("rtkc-chart-line")),
     ],
-    textColor: read("--rtkc-chart-text", FALLBACK_PALETTE.textColor),
-    gridColor: read("--rtkc-chart-grid", FALLBACK_PALETTE.gridColor),
-    tooltipBg: read("--rtkc-chart-tooltip-bg", FALLBACK_PALETTE.tooltipBg),
-    tooltipText: read("--rtkc-chart-tooltip-text", FALLBACK_PALETTE.tooltipText),
+    textColor: read("--rtkc-chart-text", themeDefault(CHART_TEXT_TOKEN)),
+    gridColor: read("--rtkc-chart-grid", themeDefault("rtkc-chart-grid")),
+    tooltipBg: read("--rtkc-chart-tooltip-bg", themeDefault("rtkc-chart-tooltip-bg")),
+    tooltipText: read("--rtkc-chart-tooltip-text", themeDefault("rtkc-chart-tooltip-text")),
   };
 }

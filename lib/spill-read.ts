@@ -41,7 +41,7 @@ export async function readSpillFullText(
         full = text;
       }
     } catch {
-      // 读不出来就当作没有全文：压缩层会退到「不压」。
+      // gates-allow: 读不出来就当作没有全文：压缩层会退到「不压」。
     }
   }
   return full;
