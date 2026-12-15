@@ -15,9 +15,9 @@ const RTK_TEST_MODE_ENV = "DSH_RTK_TEST_MODE";
  * 自述版本**就是本仓 `engines.dsh` 的开发基线**。任一条不成立就返回 false，
  * 由配置层排除该文件。
  *
- * 这里不能只判 `0.2.3`：alpha.3 的宿主能通过这条粗判，却在 `dsh plugin add`
- * 时按 `engines.dsh` 拒绝本仓（alpha.4 基线），测试只会得到一条安装失败。
- * 开发基线与 `engines.dsh` 同源读取，抬版本时两处一起动。
+ * 这里不能只判主版本线：较早的宿主能通过粗判，却在 `dsh plugin add` 时被
+ * `engines.dsh` 拒绝，测试只会得到一条安装失败。
+ * 开发基线从 `engines.dsh` 读取，抬版本时自动生效。
  */
 export function gatewayRoundtripEnabled(repoRoot: string): boolean {
   if (process.env[RTK_TEST_MODE_ENV] === "fake") {

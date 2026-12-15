@@ -87,7 +87,7 @@
 
   <rect x="916" y="45" width="140" height="30" rx="15" fill="url(#gc-21)" stroke="#8a91ff" stroke-opacity=".4"/>
   <circle cx="932" cy="60" r="3.5" fill="#8a91ff"/>
-  <text x="943" y="64.5" font-size="12.5" font-weight="600" fill="#8a91ff">fail-open × 11</text>
+  <text x="943" y="64.5" font-size="12.5" font-weight="600" fill="#8a91ff">always fail-open</text>
   <rect x="1072" y="34" width="52" height="52" rx="16" fill="url(#gi-25)" stroke="#8a91ff" stroke-opacity=".28"/>
   <use xlink:href="#ic-terminal" href="#ic-terminal" x="1086" y="48" width="24" height="24" class="ic"/>
 
@@ -161,7 +161,7 @@
   <rect x="840" y="318" width="38" height="38" rx="11" fill="url(#gi-25)" stroke="#8a91ff" stroke-opacity=".28"/>
   <use xlink:href="#ic-gauge" href="#ic-gauge" x="848.5" y="326.5" width="21" height="21" class="ic"/>
   <text x="892" y="343" font-size="16.5" class="t1">Stats &amp; insights</text>
-  <text x="802" y="382" font-size="13.2" class="t2">prefix/pipe never merge; 90-day retention</text>
+  <text x="802" y="382" font-size="13.2" class="t2">prefix/pipe never merge; dsh_* kept 90 days</text>
   <text x="802" y="405" font-size="11.4" class="t4">↩ sqlite down → stats only</text>
 
   <!-- fail-open drops from stages 4 / 5 / 6 to the fallback baseline -->
@@ -176,5 +176,5 @@
   <!-- footnote -->
   <rect x="56" y="612" width="1068" height="52" rx="14" class="panel-soft"/>
   <rect x="56" y="612" width="4" height="52" fill="url(#gh-26)" clip-path="url(#note-clip)"/>
-  <text x="80" y="643" font-size="13.5" class="t2">The rtk binary is not bundled; private ledgers live under $DSH_HOME/rtk/ (history.db · recall.db · hook.db, 90-day retention).</text>
+  <text x="80" y="643" font-size="13.5" class="t2">The rtk binary is not bundled; private ledgers live under $DSH_HOME/rtk/ (history.db · recall.db · hook.db); dsh_* kept 90 days; rtk defaults: history 90, recall 30.</text>
 </svg>

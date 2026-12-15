@@ -8,12 +8,23 @@
 //
 // 第二组是宿主依赖的版本形状：它是「装得上但永远不生效」那一类失败的防线（宿主对字面版本的
 // dsh 家族 peer 做确切版本强校验，不匹配就跳过整条 bundle，而 --dump-config 仍 exit 0）。
+//
+// 第三组是宿主依赖的可解析面：单仓安装只装本仓清单里那一棵，`autoInstallPeers: false` 也不补
+// peer，于是上游 Node 侧静态 import 的包一旦没写进本仓清单，单测就在 import 处 MODULE_NOT_FOUND。
+// 伞根工作区的 store 常把这类缺口遮住，判据因此取上游产物里的说明符，不取本地能否 require。
 import { describe, it } from "vitest";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
 import path from "node:path";
 
 const pkgDir = path.join(import.meta.dirname, "..");
+
+/** 宿主家族前缀：判据只覆盖这一族，第三方 lint 插件声明的 eslint peer 不在此列。 */
+const HOST_SCOPE = "@deepseek-ai/";
+
+/** 静态说明符。动态 import 多用于可选特性，载入时不解析，不计入。 */
+const STATIC_SPECIFIER =
+  /(?:\bfrom\s*|\brequire\s*\(\s*)(?<quote>["'])(?<specifier>@deepseek-ai\/[^"']+)\k<quote>/gu;
 
 /** manifest 里本门禁读到的那几位。其余字段不声明：门禁不替发布器做校验。 */
 interface Manifest {
@@ -24,12 +35,52 @@ interface Manifest {
   readonly files?: unknown;
   readonly publishConfig?: Record<string, unknown>;
   readonly dependencies?: Record<string, string>;
+  readonly optionalDependencies?: Record<string, string>;
   readonly devDependencies?: Record<string, string>;
   readonly peerDependencies?: Record<string, string>;
   readonly engines?: Record<string, string>;
 }
 
 const manifest = JSON.parse(readFileSync(path.join(pkgDir, "package.json"), "utf8")) as Manifest;
+
+/** 已安装的上游清单。没装到本仓 node_modules 就返回 undefined：判据不去猜版本。 */
+function installedManifest(name: string): Manifest | undefined {
+  const file = path.join(pkgDir, "node_modules", name, "package.json");
+  return existsSync(file) ? (JSON.parse(readFileSync(file, "utf8")) as Manifest) : undefined;
+}
+
+/** 上游包的 Node 侧产物文件。客户端 bundle 由宿主的模块表供给，不按 node 解析。 */
+function runtimeBundles(dir: string): string[] {
+  const files: string[] = [];
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name);
+    if (entry.isDirectory()) {
+      files.push(...runtimeBundles(full));
+    } else if (/\.(?:js|mjs|cjs)$/u.test(entry.name) && !/^client.*\.js$/u.test(entry.name)) {
+      files.push(full);
+    }
+  }
+  return files;
+}
+
+/** 上游包静态 import 的宿主包名（去重，按出现顺序）。 */
+function staticImports(name: string, upstream: Manifest): string[] {
+  const entry = typeof upstream.main === "string" ? upstream.main : "index.js";
+  const root = path.join(pkgDir, "node_modules", name, path.dirname(entry));
+  if (!existsSync(root)) {
+    return [];
+  }
+  const specifiers = new Set<string>();
+  for (const file of runtimeBundles(root)) {
+    for (const match of readFileSync(file, "utf8").matchAll(STATIC_SPECIFIER)) {
+      const specifier = match.groups?.["specifier"];
+      if (specifier !== undefined) {
+        specifiers.add(specifier);
+      }
+    }
+  }
+  return [...specifiers];
+}
 
 /** 入口面：宿主按 `main` 载入 host.js，客户端按 `exports["./client"]` 载入 client.js。 */
 const ENTRY_TARGETS = [manifest.main, manifest.exports?.["./client"]].filter(
@@ -186,6 +237,47 @@ describe("宿主依赖的版本形状（升级防线）", () => {
       .filter(([name, range]) => name.startsWith("@deepseek-ai/dsh") && range !== window)
       .map(([name]) => name);
     assert.deepStrictEqual(offPolicy, [], "这些 peer 与 engines.dsh 不是同一条范围");
+  });
+
+  it("宿主开发依赖在 Node 侧 import 的每个宿主包都写在本仓清单里", () => {
+    // 缺口只在单仓安装里现形：伞根工作区的 store 装着兄弟仓带来的同名包，本地
+    // node_modules 看上去齐备；单仓用 `--frozen-lockfile` 只装自己那一棵，而
+    // `autoInstallPeers: false` 不会补 peer，于是缺口在 import 处变成 MODULE_NOT_FOUND。
+    // 判据取「上游真的静态 import 了什么」，而不是「上游声明了哪些 peer」：peer 面含宿主
+    // 装配期才用到的包，逐个要求声明会把本仓没用的包也拖进来。
+    const declared = new Set([
+      ...Object.keys(manifest.dependencies ?? {}),
+      ...Object.keys(manifest.devDependencies ?? {}),
+      ...Object.keys(manifest.peerDependencies ?? {}),
+    ]);
+    const gaps: string[] = [];
+    const hostDevDependencies = Object.keys(manifest.devDependencies ?? {}).filter((name) =>
+      name.startsWith(HOST_SCOPE),
+    );
+    let inspected = 0;
+    for (const name of hostDevDependencies) {
+      const upstream = installedManifest(name);
+      if (upstream !== undefined) {
+        inspected += 1;
+      }
+      const own = new Set([
+        ...Object.keys(upstream?.dependencies ?? {}),
+        ...Object.keys(upstream?.optionalDependencies ?? {}),
+      ]);
+      for (const specifier of upstream === undefined ? [] : staticImports(name, upstream)) {
+        const dependency = specifier.split("/").slice(0, 2).join("/");
+        const declaredHere = dependency === name || own.has(dependency) || declared.has(dependency);
+        if (!declaredHere) {
+          gaps.push(`${name} → ${dependency}`);
+        }
+      }
+    }
+    assert.ok(inspected > 20, `只读到 ${inspected} 个宿主依赖：node_modules 不完整，判据空转`);
+    assert.deepStrictEqual(
+      gaps,
+      [],
+      "这些宿主包在上游被 Node 侧 import，本仓清单里没有：单仓安装会在 import 处失败",
+    );
   });
 
   it("engines.node 取宿主自己的地板", () => {

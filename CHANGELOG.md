@@ -4,6 +4,23 @@ All notable changes to this package are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.2.10
+
+### rc.2 宿主适配
+
+本条目跟随 dsh `0.3.0-rc.2` 宿主线。
+
+#### Changed
+
+- **宿主窗口与依赖钉版前移。** `engines.dsh`、`@deepseek-ai/dsh-*` peer 窗口与 `devDependencies` 精确钉版、`cordis` 4.2.0 / `schemastery` 3.20.0 同步到 `0.3.0-rc.2`；两份 README 的徽章、宿主窗口与 shared 下限（`^0.3.5`）、`THIRD_PARTY_NOTICES.md` 同步。
+- **rtk 最低支持版本抬到 1.3.0。** `MIN_SUPPORTED` 从 1.2.1 抬到 1.3.0；低于 1.3.0 的 rtk 被探测为 too old，prefix 与 pipe 两层都停用。两份 README 的 `rtk >=` 句、capability-map 与 settings-card 的版本标注同步。
+- **`exec.host` 调用原样直通。** dsh 0.3.0 起工具定义带 `host` 模式，`exec.host` 非空表示这次调用由另一台执行主机承担。prefix 遮蔽体遇到 `exec.host` 时原样转交原实现，不改写命令串也不注入账本环境变量；post-execute 的 pipe 改写同样跳过并交回 `next()` 的结果，不记 skip 账本。
+
+#### Tests
+
+- 新增 `exec.host` 两处直通的集成断言：prefix 直通不产生 rtk 调用，pipe 改写不注入 stdin 且 decision 保持原样。
+- `docs-assets` 的 SVG 属性解析改为不区分单双引号；海报尺寸契约改为宽至少 1180、高至少 720 且 `viewBox` 与 `width`/`height` 一致，并补了单引号与尺寸不符的用例。
+
 ## 0.2.9
 
 ### alpha.4 宿主适配

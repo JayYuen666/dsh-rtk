@@ -111,7 +111,7 @@ async function loadRtk(dataDir: string): Promise<Loaded> {
 
   const configureCalls: unknown[] = [];
   ctx.provide("settings", settingsStub(configureCalls));
-  const fake = installFakeRtk([dataDir], [{ exitCode: 0, stdout: "rtk 1.2.1" }]);
+  const fake = installFakeRtk([dataDir], [{ exitCode: 0, stdout: "rtk 1.3.0" }]);
   ctx.provide("subprocess", fake.subprocess);
   ctx.provide("workingDirectory", {
     ensure: async (): Promise<string> => dataDir,

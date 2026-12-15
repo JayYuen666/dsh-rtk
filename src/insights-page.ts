@@ -95,12 +95,13 @@ function chartSpecOf(
   response: InsightsResponse,
   state: ViewState,
   labels: { readonly bar: string; readonly savings: string; readonly count: string },
+  now: number,
 ): ChartSpec {
   const series = zeroFillSeries(
     response.series,
     state.rangeDays,
     state.granularity,
-    Date.now(),
+    now,
     // 数据起始日之前的桶不补：窗口比数据还长时，「那几天没有数据」不该画成 0 节省。
     dataStartOf(response),
   );
@@ -247,8 +248,9 @@ function ChartBlock(props: {
   readonly response: InsightsResponse;
   readonly state: ViewState;
   readonly busy: boolean;
+  readonly now: () => number;
 }): ReactNode {
-  const { t, response, state, busy } = props;
+  const { t, response, state, busy, now } = props;
   // 只认窗口/粒度/形态三个标量：切换控件时 `state` 是新对象，若把它整个放进依赖，
   // 旧回执会被迫重算出一份新 spec，ECharts 就会先按新窗口重绘一次再被新回执覆盖。
   const { form, rangeDays, granularity } = state;
@@ -262,8 +264,9 @@ function ChartBlock(props: {
           savings: t("kpiSavings"),
           count: t("colCommands"),
         },
+        now(),
       ),
-    [response, form, rangeDays, granularity, t],
+    [response, form, rangeDays, granularity, t, now],
   );
   const { containerRef, failed, setLoading } = useChart(spec);
   // 窗口切换期间在旧图上盖 ECharts loading；等新 spec 与 busy=false 同一次提交落地，
@@ -539,8 +542,17 @@ function PageHeader(props: {
 export function InsightsPage(props: {
   readonly reader: StatsReader | undefined;
   readonly t: Translate;
+  /**
+   * 时间锚点：窗口按它算，默认 `Date.now`。
+   *
+   * 它同时是「窗口」这件事的唯一入口：日桶与窗口都随它走，所以测试注入一个固定时刻就能
+   * 让夹具用写死的日历日断言图形态，而不必让夹具追着墙上时钟改。
+   */
+  readonly now?: () => number;
 }): ReactNode {
   const { reader, t } = props;
+  // 拿一次引用：`props.now` 是可选入参，装配方不传时落到墙上时钟。
+  const now = props.now ?? Date.now;
   const [state, setState] = useState<ViewState>(INITIAL_STATE);
   const [loaded, setLoaded] = useState<Loaded>({ response: undefined, error: undefined });
   const [busy, setBusy] = useState(true);
@@ -665,7 +677,7 @@ export function InsightsPage(props: {
   }
   return shell(
     createElement(KpiRow, { t, response }),
-    createElement(ChartBlock, { t, response, state: contentState, busy }),
+    createElement(ChartBlock, { t, response, state: contentState, busy, now }),
     createElement(WhyBlock, { t, response }),
     createElement(TablesBlock, { t, response }),
     createElement(Suggestions, { t, lines: suggestionLinesOf(response.suggestions) }),

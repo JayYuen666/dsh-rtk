@@ -10,6 +10,8 @@ import path from "node:path";
 
 import { afterAll, describe, it } from "vitest";
 
+import type { ToolHostId } from "@deepseek-ai/dsh-tools";
+
 import { WINDOW_FILTER } from "../lib/command-filter.ts";
 import { startPipeHost } from "./integration/host-stack.ts";
 import type { SpillStoreStub } from "./integration/host-stack.ts";
@@ -19,6 +21,10 @@ const SPILL_LOCATOR = "/tmp/dsh-spill/session-probe/bash-7f2c.txt";
 
 /** 假 `rtk pipe` 的产出：远小于输入，且不宣称任何成功（否则会被「伪造成功」护栏拦下）。 */
 const PIPED = "cargo test: 1 passed";
+
+/** 记账口径里反复出现的两个 kind：分母与压成功那一笔。 */
+const PIPE_CALL = "pipe-bash-call";
+const PIPE_SUCCESS = "pipe-success";
 
 /** cargo 形状与小帽用例反复用到的几段字面量。 */
 const RUNNING_ONE = "running 1 test";
@@ -192,13 +198,13 @@ describe("b 形态监听器", () => {
     // 两条：分母（`pipe-bash-call`）在前，压成功那一笔在后——顺序本身也是口径的一部分。
     assert.deepEqual(
       host.pipeRecords.map((record) => record.kind),
-      ["pipe-bash-call", "pipe-success"],
+      [PIPE_CALL, PIPE_SUCCESS],
     );
     const [, entry] = host.pipeRecords;
     assert.ok(entry !== undefined, "压成功那一笔没落到收件箱");
     // 用 `assert.ok` 而不是 `assert.equal` 收窄：`equal` 在这份类型里也带断言签名，
     // 后面的分支会被推成 never（本轮实测过），于是「字段读错」这件事在类型层就先红了。
-    assert.ok(entry.kind === "pipe-success", `第二笔应是 pipe-success，实际 ${entry.kind}`);
+    assert.ok(entry.kind === PIPE_SUCCESS, `第二笔应是 pipe-success，实际 ${entry.kind}`);
     assert.equal(entry.filter, "cargo-test");
     // 原始字节取**可见面**：正文 +（有则）stderr 段 +（有则）marker —— 也就是模型压缩前
     // 实际会读到的那些字节，`RAW` 本身就是这个形状。压缩侧取拼回 marker 之前的正文。
@@ -1417,6 +1423,40 @@ describe("hook 清理链", () => {
     await host.run(LONG_LOG, { command: CAT_LOG });
 
     assert.equal(host.hookCalls(), 0);
+    host.dispose();
+  });
+});
+
+describe("b 形态：exec.host 给出时不碰这次结果", () => {
+  // 0.3.0 起 exec.host 非空表示结果来自另一台执行主机；本机的 rtk pipe 与 cwd 不属于
+  // 那次调用。判据：不 spawn pipe、不记分母，原样的下游决定交回。
+  const remote = { id: "build-host" as ToolHostId, cwd: "/srv/app" };
+
+  it("带 host 的调用不 spawn rtk pipe、不记账，accept 原样交回", async () => {
+    const host = startPipeHost({
+      pipe: { exitCode: 0, stdout: PIPED },
+      spillStore: spillStub(),
+      hostTarget: () => remote,
+    });
+    const out = await host.run(RAW);
+    assert.deepEqual(out.decision, { kind: "accept" });
+    assert.equal(out.piped, 0);
+    assert.deepEqual(host.pipeRecords, []);
+    host.dispose();
+  });
+
+  it("对照：同一份输入没有 host 时照常压缩并记一笔 pipe-success", async () => {
+    const host = startPipeHost({
+      pipe: { exitCode: 0, stdout: PIPED },
+      spillStore: spillStub(),
+    });
+    const out = await host.run(RAW);
+    assert.equal(out.piped, 1);
+    assert.equal(acceptedValue(out.decision)["exitCode"], 0);
+    assert.deepEqual(
+      host.pipeRecords.map((record) => record.kind),
+      [PIPE_CALL, PIPE_SUCCESS],
+    );
     host.dispose();
   });
 });

@@ -5,9 +5,9 @@
 // launch token 换 /connect 的 v2 签名 cookie，再带着这枚 cookie 调网关。响应形状按
 // lib/stats-shape.ts / lib/insights-shape.ts 的公开契约断言，不从本包实现反推。
 //
-// 计时与外部依赖：需要 PATH 上有与本包 engines.dsh 同线（0.2.3）的 dsh 且 host.js 已构建；
-// CI 没有 dsh、或本机 PATH 上还是 0.2.2 线时，由 vitest.config.ts 的 test.exclude 不收集
-// 本文件（跨线装载会被宿主按确切版本拒绝，那不是本包缺陷）。DSH_RTK_TEST_MODE=fake 时同样
+// 计时与外部依赖：需要 PATH 上的 dsh 版本与 engines.dsh 基线逐字相等，且 host.js 已构建；
+// CI 没有 dsh 或版本对不上时，由 vitest.config.ts 的 test.exclude 不收集本文件
+// （跨线装载会被宿主按确切版本拒绝，那不是本包缺陷）。DSH_RTK_TEST_MODE=fake 时同样
 // 不收集。整条回路约十秒量级。
 import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";

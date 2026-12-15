@@ -15,6 +15,7 @@ import path from "node:path";
 
 import { Context as CordisContext } from "@deepseek-ai/cordis";
 import { createScope } from "@deepseek-ai/dsh-scope";
+import type { ScopeKey } from "@deepseek-ai/dsh-scope";
 import { ShellExecutor } from "@deepseek-ai/dsh-shell";
 import type {
   ShellExecRequest,
@@ -30,6 +31,7 @@ import {
 } from "@deepseek-ai/dsh-tool-registry-native";
 import { LocalSpillStore } from "@deepseek-ai/dsh-spill-local";
 import { ToolRuntime } from "@deepseek-ai/dsh-tools";
+import type { ToolDefinition, ToolHostTarget, ToolRegistry } from "@deepseek-ai/dsh-tools";
 import { SystemPrompt } from "@deepseek-ai/dsh-system-prompt";
 
 import { isRecord } from "@jayyuen66/dsh-plugin-shared/tool";
@@ -573,6 +575,48 @@ async function withSessionCwd<Result>(
   }
 }
 
+/** 还没有 registry 被 include 进来时查不到任何工具；带注释空体，避开 no-useless-undefined。 */
+const noTool = (): undefined => {
+  /* 空 root：include 之前没有可读的条目 */
+};
+
+/**
+ * 把根注册表的每个条目绑定到 `target()` 指出的执行主机。
+ *
+ * 与官方 hosts.spec.ts 的 BindingRegistry 同形：`origin` 指回原定义，`resolveHost` 由宿主
+ * 在执行前调用；`target` 回 undefined 时与没有 host registry 的结果一致。
+ */
+function bindingRegistry(target: () => ToolHostTarget | undefined): ToolRegistry {
+  const bound = new WeakMap<ToolDefinition, ToolDefinition>();
+  let roots: Pick<ToolRegistry, "get" | "getAll"> = { get: noTool, getAll: () => [] };
+  const wrap = (definition: ToolDefinition): ToolDefinition => {
+    let wrapped = bound.get(definition);
+    if (wrapped === undefined) {
+      wrapped = { ...definition, origin: definition, resolveHost: () => target() };
+      bound.set(definition, wrapped);
+    }
+    return wrapped;
+  };
+  return {
+    register(): () => void {
+      throw new Error("a host registry has no tools of its own");
+    },
+    include(source: Pick<ToolRegistry, "get" | "getAll">): () => void {
+      roots = source;
+      return () => {
+        roots = { get: noTool, getAll: () => [] };
+      };
+    },
+    get(name: string, scope?: ScopeKey): ToolDefinition | undefined {
+      const definition = roots.get(name, scope);
+      return definition && wrap(definition);
+    },
+    getAll(scope?: ScopeKey): readonly ToolDefinition[] {
+      return roots.getAll(scope).map((definition) => wrap(definition));
+    },
+  };
+}
+
 /** 真外壳装配的输入：子进程面、工作目录答案、命令剧本。 */
 interface ShellRigOptions {
   readonly subprocess: SubprocessFace;
@@ -580,6 +624,8 @@ interface ShellRigOptions {
   readonly reply: (command: string) => unknown;
   readonly onExecute?: ((command: string) => void) | undefined;
   readonly sandboxPolicy?: unknown;
+  /** 给定时装一层 host registry：每次调用都把目标主机交给 `exec.host`。 */
+  readonly hostTarget?: (() => ToolHostTarget | undefined) | undefined;
 }
 
 /** 真外壳装配的产物：根上下文、带 inject 的子上下文、脚本化 shell。 */
@@ -606,6 +652,9 @@ async function mountShellRig(options: ShellRigOptions): Promise<ShellRig> {
   });
   await root.plugin(SystemPrompt);
   await root.plugin(ToolRuntime);
+  if (options.hostTarget !== undefined) {
+    root.tools.setHosts(bindingRegistry(options.hostTarget));
+  }
   await root.plugin({ inject: nativeExecutorInject, apply: applyNativeExecutor });
   await root.plugin({ inject: shellEnvInject, apply: applyShellEnv });
   root.provide("subprocess", options.subprocess);
@@ -677,6 +726,8 @@ interface PrefixHostOverrides {
   readonly sandboxPolicy?: unknown;
   /** 统计收件箱；缺省记进 prefixRecords。 */
   readonly insights?: PrefixDeps["insights"] | undefined;
+  /** 给定时装一层 host registry：每次调用都把目标主机交给 `exec.host`。 */
+  readonly hostTarget?: (() => ToolHostTarget | undefined) | undefined;
 }
 
 /** 半栈对外的那一份：fake 是记账面，withAgent 是「真 agent 作用域里的遮蔽体」。 */
@@ -722,6 +773,7 @@ export async function startPrefixHost(overrides: PrefixHostOverrides = {}): Prom
     reply,
     ...(overrides.onExecute === undefined ? {} : { onExecute: overrides.onExecute }),
     ...(overrides.sandboxPolicy === undefined ? {} : { sandboxPolicy: overrides.sandboxPolicy }),
+    ...(overrides.hostTarget === undefined ? {} : { hostTarget: overrides.hostTarget }),
   });
   const prefixRecords: PrefixRecord[] = [];
   const scopes: { dispose?: () => Promise<void>; rawDispose: () => void | Promise<void> }[] = [];
@@ -1032,6 +1084,8 @@ export interface PipeHostOptions {
   readonly log?: (line: string) => void;
   readonly messages?: () => Messages;
   readonly insights?: PipeDeps["insights"];
+  /** 给定时装一层 host registry：每次调用都把目标主机交给 `exec.host`。 */
+  readonly hostTarget?: (() => ToolHostTarget | undefined) | undefined;
 }
 
 /** 单次调用的形状开关：模拟「结果不是本插件产出的」那几种情况。 */
@@ -1077,6 +1131,7 @@ interface PipeRig {
 async function mountPipeRig(
   subprocess: SubprocessFace,
   defineFixture: (name: string) => Record<string, unknown>,
+  hostTarget?: () => ToolHostTarget | undefined,
 ): Promise<PipeRig> {
   const root = new CordisContext();
   root.provide("sessionProjections", {
@@ -1106,6 +1161,9 @@ async function mountPipeRig(
   const inner = innerRef.current;
   if (inner === undefined) {
     throw new Error("真装配没有造出带 inject 的子上下文");
+  }
+  if (hostTarget !== undefined) {
+    inner.tools.setHosts(bindingRegistry(hostTarget));
   }
   for (const name of ["bash", "read"]) {
     inner.tools.register(defineFixture(name) as never);
@@ -1212,6 +1270,7 @@ export function startPipeHost(options: PipeHostOptions = {}): PipeHost {
   const defineFixture = (name: string): Record<string, unknown> => ({
     name,
     description: `fixture ${name}`,
+    host: "bound",
     parameters: { type: "object", properties: {}, additionalProperties: true },
     output: {
       schema: {},
@@ -1232,7 +1291,7 @@ export function startPipeHost(options: PipeHostOptions = {}): PipeHost {
   let executeTool: ((input: unknown) => Promise<unknown>) | undefined;
   let disposeRig: (() => Promise<void>) | undefined;
   const ready = (async (): Promise<void> => {
-    const rig = await mountPipeRig(subprocess, defineFixture);
+    const rig = await mountPipeRig(subprocess, defineFixture, options.hostTarget);
     executeTool = (input: unknown): Promise<unknown> => rig.execute(input);
     disposeRig = (): Promise<void> => rig.dispose();
     // 观察者必须在插件之前注册：waterfall 先注册者在外层，才能看到插件最终交回的那一份。

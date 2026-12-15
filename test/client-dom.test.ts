@@ -17,6 +17,8 @@ import type { CardSnapshot, SettingScope } from "../lib/card-logic.ts";
 import { cardStore } from "../lib/card-logic.ts";
 import type { InsightsResponse, StatsOverview } from "../lib/insights-shape.ts";
 import type { StatsStatus } from "../lib/stats-shape.ts";
+import { localDayKey } from "../lib/time-buckets.ts";
+import { zeroFillSeries } from "../lib/insights-view.ts";
 import type { StatsReader } from "../src/stats-reader.ts";
 import { UI_MESSAGES } from "../src/ui-messages.ts";
 import type { Translate } from "../src/ui-messages.ts";
@@ -252,6 +254,14 @@ const STATUS: StatsStatus = {
   forms: ["prefix"],
 };
 
+/** 桶键必须相对「今天」算：页面按墙钟算窗口，写死的日历日过几天就被补零裁掉，同一份夹具会换形态。 */
+const DAY_MS = 86_400_000;
+const dayKeyBack = (days: number): string => localDayKey(Date.now() - days * DAY_MS);
+const FIRST_DAY = dayKeyBack(2);
+const SECOND_DAY = dayKeyBack(1);
+/** 注入给页面的固定锚点（本地时间 2026-12-04 12:00）：配合写死的桶键，断言不再随日历漂。 */
+const FIXED_NOW = new Date(2026, 11, 4, 12, 0, 0).getTime();
+
 function response(over: Partial<InsightsResponse> = {}): InsightsResponse {
   return {
     form: "prefix",
@@ -275,7 +285,7 @@ function response(over: Partial<InsightsResponse> = {}): InsightsResponse {
     },
     series: [
       {
-        key: "2026-12-01",
+        key: FIRST_DAY,
         commands: 1,
         bashCalls: 1,
         attempts: 1,
@@ -287,7 +297,7 @@ function response(over: Partial<InsightsResponse> = {}): InsightsResponse {
         coveragePct: 100,
       },
       {
-        key: "2026-12-02",
+        key: SECOND_DAY,
         commands: 2,
         bashCalls: 2,
         attempts: 2,
@@ -329,7 +339,7 @@ function response(over: Partial<InsightsResponse> = {}): InsightsResponse {
     },
     suggestions: [],
     legacy: null,
-    dataStart: "2026-12-01",
+    dataStart: FIRST_DAY,
     rtkSelf: {
       parseFailures: 0,
       recovered: 0,
@@ -441,6 +451,18 @@ async function pickOption(field: string, label: string): Promise<void> {
   click(option ?? null);
   await flush();
 }
+
+describe("夹具自己的时间锚点", () => {
+  // 页面按墙钟算 7 天窗口，`zeroFillSeries` 把窗口外的行补零丢掉。夹具若写死日历日，
+  // 窗口滑过去之后同一份响应会变成「全零补桶」：图上没有节省、整页退成柱子，
+  // 组合图那条分支就此失去唯一的覆盖者，而失败点只会出现在覆盖率读数里。
+  it("默认响应的两个桶都在当前窗口内（写死日期会在这里先红）", () => {
+    const base = response();
+    const filled = zeroFillSeries(base.series, 7, "day", Date.now(), base.dataStart ?? undefined);
+
+    expect(filled.filter((point) => point.savedTokens > 0)).toHaveLength(2);
+  });
+});
 
 describe("client entry DOM", () => {
   beforeEach(() => {
@@ -573,7 +595,7 @@ describe("client entry DOM", () => {
       await flush();
 
       expect(host.textContent).toContain(
-        t("rtkTooOldHint", { version: "0.1.0", minimum: "1.2.1" }),
+        t("rtkTooOldHint", { version: "0.1.0", minimum: "1.3.0" }),
       );
     });
 
@@ -1546,18 +1568,34 @@ describe("client entry DOM", () => {
       const scope = makeScope(snap());
       const { slots } = captureSlots(scope);
       const base = response();
-      const points = Array.from({ length: 4 }, (_unused, index) => ({
+      // 窗口按注入的锚点算：夹具可以继续用写死的日历日，到了明年这几天依旧在窗口里。
+      // 不注入时窗口跟墙上时钟走，写死的日期过一周就被补零裁掉，图静默退回柱子。
+      const days = ["2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04"];
+      const points = Array.from({ length: days.length }, (_unused, index) => ({
         ...base.series[0]!,
-        key: `2026-12-0${String(index + 1)}`,
+        key: days[index]!,
         savedTokens: 600,
         savingsPct: 60,
       }));
-      const reader = readerOf({ insights: async () => response({ series: points }) });
-      await render(React.createElement(slot(slots, "main").component, { t, reader }));
+      // 数据起始日也要跟着这组写死的桶走：它落在窗口之后时，整段窗口都会被裁空。
+      const reader = readerOf({
+        insights: async () => response({ series: points, dataStart: "2026-12-01" }),
+      });
+      await render(
+        React.createElement(slot(slots, "main").component, {
+          t,
+          reader,
+          now: () => FIXED_NOW,
+        }),
+      );
       await flush();
 
-      expect(host.textContent).toContain(t("kpiSavings"));
+      const legend = host.querySelector(".rtkc-chart-legend");
+
+      expect(legend).not.toBeNull();
+      expect(legend?.textContent).toContain(t("kpiSavings"));
       expect(host.querySelector(".rtkc-chart")).not.toBeNull();
+      expect(host.textContent).not.toContain(t("chartSparseNote"));
     });
 
     it("今天发生的空家族事件补 unknown 家族并带节省与耗时", async () => {

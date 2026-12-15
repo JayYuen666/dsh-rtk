@@ -37,7 +37,7 @@ const tscEntry = path.join(path.dirname(typescriptManifest), "bin", "tsc");
 const parseSource = (code: string, id: string): ReturnType<typeof parseAst> =>
   parseAst(code, { lang: "ts" }, id);
 
-// 能力门控只放在配置层：真 HTTP 网关回路的三个前置（PATH 上的 dsh 落在 0.2.3 线、
+// 能力门控只放在配置层：真 HTTP 网关回路的几个前置（PATH 上的 dsh 版本等于 engines.dsh 基线、
 // 不在 CI、仓根 host.js 已构建、非 fake 模式）任一不成立时，本文件不被收集；
 // 用例正文不再自报跳过。
 // ⚠ `test` 必须**合并**进 base.test，不能整块覆盖：`{ ...base, test: {} }` 会把 base 里的

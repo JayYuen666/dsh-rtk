@@ -90,7 +90,7 @@
 
   <rect x="943" y="45" width="113" height="30" rx="15" fill="url(#gc-30)" stroke="#8a91ff" stroke-opacity=".4"/>
   <circle cx="959" cy="60" r="3.5" fill="#8a91ff"/>
-  <text x="970" y="64.5" font-size="12.5" font-weight="600" fill="#8a91ff">11 处回退</text>
+  <text x="970" y="64.5" font-size="12.5" font-weight="600" fill="#8a91ff">全程 fail-open</text>
 
   <rect x="1072" y="34" width="52" height="52" rx="16" fill="url(#gi-34)" stroke="#8a91ff" stroke-opacity=".28"/>
   <use href="#ic-terminal" xlink:href="#ic-terminal" x="1086" y="48" width="24" height="24" class="ic"/>
@@ -165,7 +165,7 @@
   <rect x="844" y="310" width="38" height="38" rx="11" fill="url(#gi-34)" stroke="#8a91ff" stroke-opacity=".28"/>
   <use href="#ic-gauge" xlink:href="#ic-gauge" x="852.5" y="318.5" width="21" height="21" class="ic"/>
   <text x="896" y="334" font-size="16.5" class="t1">统计与洞察</text>
-  <text x="806" y="364" font-size="13.2" class="t2">prefix/pipe 不合并；账本 90 天</text>
+  <text x="806" y="364" font-size="13.2" class="t2">prefix/pipe 不合并；dsh_* 保留 90 天</text>
   <text x="806" y="391" font-size="11.4" class="t4">↩ 库打不开 → 只丢统计</text>
 
   <!-- 回退虚线（均位于卡片中心线） -->
@@ -180,5 +180,5 @@
   <!-- 页脚说明 -->
   <rect x="56" y="620" width="1068" height="52" rx="14" class="panel-soft"/>
   <rect x="56" y="620" width="3" height="52" fill="url(#gh-35)" clip-path="url(#footer-clip)"/>
-  <text x="80" y="651" font-size="13.5" class="t2">不捆绑 rtk 本体；私有账本落 $DSH_HOME/rtk/（history.db · recall.db · hook.db，保留 90 天）。</text>
+  <text x="80" y="651" font-size="13.5" class="t2">不捆绑 rtk 本体；私有账本落 $DSH_HOME/rtk/（history.db · recall.db · hook.db）；dsh_* 保留 90 天，rtk 默认 history 90 天、recall 30 天。</text>
 </svg>

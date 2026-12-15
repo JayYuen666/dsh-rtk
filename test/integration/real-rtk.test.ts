@@ -136,7 +136,7 @@ describe("真实 rtk CLI 回路", () => {
     }
   });
 
-  it("rtk 1.2.1 的工具级前缀仍被改写：cargo +nightly / git --no-pager 都按子命令分家", async () => {
+  it("rtk 的工具级前缀仍被改写：cargo +nightly / git --no-pager 都按子命令分家", async () => {
     const cases = [
       { command: "cargo +nightly test", family: "cargo test", id: "sess-toolchain" },
       { command: "git --no-pager log", family: "git log", id: "sess-global-flag" },

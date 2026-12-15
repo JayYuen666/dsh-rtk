@@ -1137,6 +1137,11 @@ export function installPrefixShadow(
     const shadow: ToolDefinition = {
       ...orig,
       async execute(args: unknown, exec: ToolRunContext): Promise<unknown> {
+        // 0.3.0 起 exec.host 非空表示这次调用在另一台执行主机上运行。改写命令串与注入账本
+        // 环境变量只对这台机器上的 bash 成立，一律原样转交给原实现送往目标主机。
+        if (exec.host !== undefined) {
+          return orig.execute(args, exec);
+        }
         if (!options.enabled() || options.supported() === false) {
           return orig.execute(args, exec);
         }
@@ -2278,6 +2283,10 @@ async function applyPipeDecision(
   if (!pipeActiveIn(input.options)) {
     return fallback;
   }
+  // 0.3.0 起 exec.host 非空表示结果来自另一台执行主机；本地 rtk pipe 与 cwd 不属于那次调用。
+  if (input.exec.host !== undefined) {
+    return fallback;
+  }
   const invocation = readInvocation(input.exec.arguments);
   const command = invocation?.command ?? "";
   const commandFamily = commandFamilyOf(command);
@@ -3000,7 +3009,7 @@ function apply(ctx: unknown, config: Config): void {
    * 版本门：探到「低于下限」时两层都退回原样执行。
    *
    * `probed === undefined`（还在探 / 探不到）时**放行**——放行才是保守的一侧吗？这里刻意
-   * 与前缀层的装配期门禁分开：rtk 装得到、pipe 跑得动，就让它工作；只有明确读到「低于 1.2.1」
+   * 与前缀层的装配期门禁分开：rtk 装得到、pipe 跑得动，就让它工作；只有明确读到「低于 1.3.0」
    * 才停手。README 承诺的正是这一条（「below that it reports the version it found and does
    * nothing」），而卡片上那句「请升级 rtk 后再打开压缩」也只有这一条能让它成真。
    */

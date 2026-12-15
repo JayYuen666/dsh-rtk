@@ -29,18 +29,16 @@ export function formatRtkVersion(version: RtkVersion): string {
 }
 
 /**
- * 支持面的下限。rtk 1.2.1 是 floor，1.2.1 与 1.3.0 都是本仓结论的实测基线，CI 精确钉住这两档。
+ * 支持面的下限。rtk 1.3.0 是 floor，CI 精确钉住这一档。
  *
- * `rewrite` / `pipe` 虽然 1.0.0 就已成形，但 1.0.0–1.2.0 没有被任何门禁覆盖：1.2.0 与
- * 1.2.1 在 cargo 的 toolchain / 全局前缀改写上已有实测差异，账本 schema 在 1.2.1 上
- * 也带 `user_version` 档位；1.3.0 又把它抬到 4 并加了 `recall_events`。低于 1.2.1 时
- * 两层保持停手，而不是带着未验证行为工作。
+ * 1.3.0 的账本 schema 是 4（`RecallAccounting`）并带 `recall_events` 表；旧版的账本
+ * 形状与取回计量已经不在支持面内。低于 1.3.0 时两层保持停手，而不是带着未验证行为工作。
  *
  * 三段拆开写、字符串由 {@link formatRtkVersion} 生成，两者**不可能不同源**：把下限
  * 写成字符串再由代码 parse 回来，那条 parse 失败的分支在真实运行中永远走不到
  * （字面量就是对的），只会逼出 ignore 注释或降低覆盖率目标。
  */
-const MIN_SUPPORTED: RtkVersion = { major: 1, minor: 2, patch: 1 };
+const MIN_SUPPORTED: RtkVersion = { major: 1, minor: 3, patch: 0 };
 
 /** 下限的字符串形态（设置卡与报错文案引用它）。 */
 export const MIN_RTK_VERSION = formatRtkVersion(MIN_SUPPORTED);

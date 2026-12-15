@@ -180,7 +180,7 @@ function statusOf(enabled: boolean): {
 } {
   return {
     rtkPath: "/opt/homebrew/bin/rtk",
-    rtkVersion: "rtk 1.2.1",
+    rtkVersion: "rtk 1.3.0",
     supported: true,
     enabled,
     forms: ["prefix"],

@@ -154,8 +154,7 @@ describe("两份 README 的宿主支持窗口与 manifest 同源", () => {
         text.split(ENGINES_DSH).length - 1 >= 2,
         `${name} 里 ${ENGINES_DSH} 应出现至少两次（宿主窗口与 peer 各一次）`,
       );
-      // 全文的 caret 范围必须恰好是这一条：旧值即使与新值并存也会被这一条点出来。
-      const ranges = Array.from(text.matchAll(/\^0\.2\.[\dA-Za-z.-]+/gu), (hit) => hit[0]);
+      const ranges = Array.from(text.matchAll(/\^0\.\d+\.\d+-[\dA-Za-z.-]+/gu), (hit) => hit[0]);
       assert.deepStrictEqual(
         new Set(ranges),
         new Set(arms),

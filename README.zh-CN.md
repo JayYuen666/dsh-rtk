@@ -12,7 +12,7 @@
   <a href="https://github.com/JayYuen666/dsh-rtk/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/JayYuen666/dsh-rtk/ci.yml?branch=main&style=flat-square&label=ci" alt="ci" /></a>
   <img src="https://img.shields.io/badge/license-MIT-4c1?style=flat-square" alt="MIT" />
   <img src="https://img.shields.io/badge/node-%3E%3D24.22.3-4c1?style=flat-square&logo=nodedotjs&logoColor=white" alt="node" />
-  <img src="https://img.shields.io/badge/dsh-%5E0.2.3--alpha.4-658EFF?style=flat-square" alt="dsh" />
+  <img src="https://img.shields.io/badge/dsh-%5E0.3.0--rc.2-658EFF?style=flat-square" alt="dsh" />
   <a href="https://github.com/deepseek-ai/deepseek-harness"><img src="https://img.shields.io/badge/powered_by_dsh-4D6BFE?style=flat-square&logo=deepseek&logoColor=white" alt="powered by dsh" /></a>
 </p>
 
@@ -50,9 +50,9 @@ dsh plugin --profile web add @jayyuen66/dsh-rtk
 撤除用 `dsh plugin --profile web remove @jayyuen66/dsh-rtk`。包在公共 npm 上，不需要凭据，也不需要 scoped registry 那行。
 
 - **Node.js `>=24.22.3`**（纯 ESM；`engines.node` 是本包统一的发布下限，宿主能否启动仍由宿主自己的 `engines.node` 决定）。
-- **宿主 `dsh` 在 `0.2.3-alpha.4` 这条线上。** 宿主只读 `engines.dsh`（`^0.2.3-alpha.4`）并**单独裁决**，预发布参与比较；`0.3.0` 及以上需要风险授权 `dsh plugin --profile <p> allow-version <pkg>@<ver> --dsh-version <确切版本> --accept-risk`。支持窗口是滚动的：本包在发布时把窗口内的每个已发布宿主版本逐版取证，窗口滚动后重新取证，不把这一句里的版本号当长期承诺。
-- **`dependencies` 里没有 `@deepseek-ai/*`**（`test/publish-manifest.test.ts`）；宿主包走 peer（与 `engines.dsh` 同一条 `^0.2.3-alpha.4` 窗口）与 dev 的精确钉版，构建对三张表一律外部化。产物由 `prepack` 重建，从不入库。
-- **`PATH` 上要有 `rtk >= 1.2.1`。** 这是 npm 之外唯一的运行时依赖：macOS/Linux 用 `brew install rtk`，Windows 用 `winget install rtk-ai.rtk`。没有它插件照常装载，所有压缩路径 fail-open。CI 对 rtk 1.2.1 与 1.3.0 两档分别跑真实 CLI 回路。
+- **宿主 `dsh` 在 `0.3.0-rc.2` 这条线上。** 宿主只读 `engines.dsh`（`^0.3.0-rc.2`）并**单独裁决**，预发布参与比较；窗口外的宿主需要风险授权 `dsh plugin --profile <p> allow-version <pkg>@<ver> --dsh-version <确切版本> --accept-risk`。支持窗口是滚动的：本包在发布时把窗口内的每个已发布宿主版本逐版取证，窗口滚动后重新取证，不把这一句里的版本号当长期承诺。
+- **`dependencies` 里没有 `@deepseek-ai/*`**（`test/publish-manifest.test.ts`）；宿主包走 peer（与 `engines.dsh` 同一条 `^0.3.0-rc.2` 窗口）与 dev 的精确钉版，构建对三张表一律外部化。产物由 `prepack` 重建，从不入库。
+- **`PATH` 上要有 `rtk >= 1.3.0`。** 这是 npm 之外唯一的运行时依赖：macOS/Linux 用 `brew install rtk`，Windows 用 `winget install rtk-ai.rtk`。没有它插件照常装载，所有压缩路径 fail-open。CI 对 rtk 1.3.0 跑真实 CLI 回路。
 
 ## <img src="https://api.iconify.design/lucide/circle-check.svg?color=%23658EFF&height=22" height="22" width="22" align="absmiddle" alt="" /> 验证它真的生效了
 
@@ -71,7 +71,7 @@ dsh plugin --profile web add @jayyuen66/dsh-rtk
 
 ## <img src="https://api.iconify.design/lucide/plug.svg?color=%23658EFF&height=22" height="22" width="22" align="absmiddle" alt="" /> 在 dsh 里启用
 
-- 组合包补丁含 `- id: dsh-plugin-shared` 供应行（必须保持开启，停用后卡片失去组件供应）与一条裸包名的 `- id: rtk` 条目。本包声明 `^0.3.4`；profile 的 `overrides` 不得钉得更低。
+- 组合包补丁含 `- id: dsh-plugin-shared` 供应行（必须保持开启，停用后卡片失去组件供应）与一条裸包名的 `- id: rtk` 条目。本包声明 `^0.3.5`；profile 的 `overrides` 不得钉得更低。
 - 缺少任何注入面会让 cordis 不激活该条目（`pending (waiting for service: …)`）；`settings` / `tools` / `subprocess` / `workingDirectory` 在 `inject` 里，`spillStore` / `sandboxPolicy` / `storageDomain` 经 `ctx.get()` 现读并优雅降级。
 - 取值优先级：卡片运行值 > 注册行 `config:` > schema 默认。`enabled` 没有静态默认：未显式设置时跟随 rtk 就绪状态（缺失或过旧保持关闭，检测到受支持版本才默认开启），手动切换会固定选择；开关与形态选择都在下一次工具调用时生效。
 
@@ -159,7 +159,7 @@ pnpm run check:ci  # 同一条链去掉末尾 check:post —— CI 跑的就是�
 
 在伞工作区里跑 `pnpm --config.verify-deps-before-run=false run smoke dsh-rtk` 会把包装进沙箱 `DSH_HOME`；被接受的判据是 `--dump-config` 的层行。
 
-CI 在 macOS / Linux / Windows 三平台对 rtk 1.2.1 与 1.3.0 各跑一遍真实 CLI 回路。集成测试在 `PATH` 上有 `rtk` 时会 spawn 真 CLI。设 `DSH_RTK_TEST_MODE=fake` 跳过这些回路，设 `real` 让缺 rtk 直接失败；缺省 `auto` 是装了就跑、没装就跳过。
+CI 在 macOS / Linux / Windows 三平台对 rtk 1.3.0 各跑一遍真实 CLI 回路。集成测试在 `PATH` 上有 `rtk` 时会 spawn 真 CLI。设 `DSH_RTK_TEST_MODE=fake` 跳过这些回路，设 `real` 让缺 rtk 直接失败；缺省 `auto` 是装了就跑、没装就跳过。
 
 ## 反馈
 

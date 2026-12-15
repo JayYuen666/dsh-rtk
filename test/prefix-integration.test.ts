@@ -8,6 +8,7 @@ import { mkdtempSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { defineTool } from "@deepseek-ai/dsh-tools";
+import type { ToolHostId } from "@deepseek-ai/dsh-tools";
 
 import {
   installFakeRtk,
@@ -1217,6 +1218,38 @@ describe("c 形态", () => {
         rtk.restore();
       }
     });
+  });
+});
+
+describe("c 形态：exec.host 给出时原样转交", () => {
+  // 0.3.0 起，ToolDefinition.host === "bound" 的工具每次调用都可能落到别的执行主机；
+  // 本进程的改写与账本注入都只对这台机器上的 bash 成立，带 host 的调用必须连门禁都不判。
+  const remote = { id: "build-host" as ToolHostId, cwd: "/srv/app" };
+
+  it("带 host 的调用不 spawn rtk，原实现直接收到原命令", async () => {
+    const rtk = installFakeRtk(cleanups.dirs, [{ exitCode: 3, stdout: RTK_CARGO_TEST }]);
+    try {
+      const host = await startPrefixHost({
+        hostTarget: () => remote,
+        reply: cargoReply(CLEAN_TEXT),
+      });
+      const result = await host.withAgent().execute({ command: CARGO_TEST }, exec());
+      // 本台架没有 execHosts 服务：真 tool-bash 拿到 host 后自己报 HOST_UNAVAILABLE，
+      // 这恰好证明 shadow 把原参数原样交给了 orig，而不是自己改写后又在本机执行。
+      assert.equal((result as { readonly isError?: boolean }).isError, true);
+      assert.equal(
+        (result as { error: { info: { name: string; code: string } } }).error.info.name,
+        "HostUnavailableError",
+      );
+      assert.equal(
+        (result as { error: { info: { name: string; code: string } } }).error.info.code,
+        "HOST_UNAVAILABLE",
+      );
+      assert.equal(rtk.spawned(), 0);
+      assert.deepEqual(host.fake.received, []);
+    } finally {
+      rtk.restore();
+    }
   });
 });
 

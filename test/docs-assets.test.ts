@@ -46,18 +46,21 @@ const FORBIDDEN_TOKENS = ["<script", "<foreignObject", "animate", "@import"] as 
 const IMAGE_PATTERN = /!\[[^\]]*\]\((?<target>[^)\s]+)/gu;
 const ALT_PATTERN = /!\[(?<alt>[^\]]*)\]\([^)]*\)/gu;
 const ID_REF_PATTERN = /(?:href|src)\s*=\s*["']#(?<hash>[^"']+)["']|url\(#(?<url>[^)]+)\)/gu;
-const DEFINED_ID_PATTERN = /\bid="(?<id>[^"]+)"/gu;
+const DEFINED_ID_PATTERN = /\bid\s*=\s*(?<quote>["'])(?<id>[^"']+)\k<quote>/gu;
 const EXTERNAL_REFERENCE_PATTERN = /(?:href|src)\s*=\s*["'](?:https?:)?\/\//u;
 const EVENT_ATTRIBUTE_PATTERN = /\son[a-z]+\s*=/u;
 const SVG_OPEN_PATTERN = /^<svg\b/mu;
 const TITLE_PATTERN = /<title[^>]*>[^<]+<\/title>/u;
 const DESC_PATTERN = /<desc[^>]*>[^<]+<\/desc>/u;
-const ARIA_LABELLEDBY_PATTERN = /aria-labelledby="(?<ids>[^"]+)"/u;
-const ARIA_DESCRIBEDBY_PATTERN = /aria-describedby="(?<ids>[^"]+)"/u;
-const TITLE_ID_PATTERN = /<title\b[^>]*\sid="(?<id>[^"]+)"/gu;
-const DESC_ID_PATTERN = /<desc\b[^>]*\sid="(?<id>[^"]+)"/gu;
-const SIZE_MISMATCH = "size must be 1180 wide with a matching viewBox of at least 720";
-const SIZE_TOO_SHORT = "size must be at least 720 tall";
+const ARIA_LABELLEDBY_PATTERN = /\baria-labelledby\s*=\s*(?<quote>["'])(?<ids>[^"']+)\k<quote>/u;
+const ARIA_DESCRIBEDBY_PATTERN = /\baria-describedby\s*=\s*(?<quote>["'])(?<ids>[^"']+)\k<quote>/u;
+const TITLE_ID_PATTERN = /<title\b[^>]*\sid\s*=\s*(?<quote>["'])(?<id>[^"']+)\k<quote>/gu;
+const DESC_ID_PATTERN = /<desc\b[^>]*\sid\s*=\s*(?<quote>["'])(?<id>[^"']+)\k<quote>/gu;
+const ATTRIBUTE_PATTERN = /(?<name>[\w:-]+)\s*=\s*(?:"(?<double>[^"]*)"|'(?<single>[^']*)')/gu;
+const MIN_POSTER_WIDTH = 1180;
+const MIN_POSTER_HEIGHT = 720;
+const SIZE_MISMATCH = "width, height and viewBox must agree";
+const SIZE_TOO_SHORT = "size must be at least 1180 wide and 720 tall";
 const SCRIPT_PATTERN = /<script/iu;
 const FOREIGN_OBJECT_PATTERN = /<foreignObject/iu;
 
@@ -65,6 +68,16 @@ function pushIf(problems: string[], condition: boolean, message: string): void {
   if (condition) {
     problems.push(message);
   }
+}
+
+function svgAttribute(svgTag: string, name: string): string | undefined {
+  let value: string | undefined;
+  for (const match of svgTag.matchAll(ATTRIBUTE_PATTERN)) {
+    if (match.groups?.["name"] === name) {
+      value = match.groups["double"] ?? match.groups["single"] ?? "";
+    }
+  }
+  return value;
 }
 
 function imageTargets(text: string): string[] {
@@ -100,25 +113,24 @@ function definedIds(svg: string): Set<string> {
   return ids;
 }
 
-/** 宽度固定 1180，高度随内容增长，只要求 viewBox 与实际 height 同源且不小于 720。 */
+/** 宽度至少 1180，高度至少 720；viewBox 必须与实际 width/height 同源。 */
 function svgSizeProblems(source: string): string[] {
   const svgTag = /<svg\b[^>]*>/u.exec(source)?.[0] ?? "";
-  const width = /\bwidth="(?<width>\d+)"/u.exec(svgTag)?.groups?.["width"];
-  const height = /\bheight="(?<height>\d+)"/u.exec(svgTag)?.groups?.["height"];
-  const box = /viewBox="0 0 (?<width>\d+) (?<height>\d+)"/u.exec(svgTag)?.groups;
-  if (box === undefined) {
+  const width = svgAttribute(svgTag, "width");
+  const height = svgAttribute(svgTag, "height");
+  const box = (svgAttribute(svgTag, "viewBox") ?? "").trim().split(/\s+/u).map(Number);
+  if (box.length !== 4 || box[0] !== 0 || box[1] !== 0) {
     return [SIZE_MISMATCH];
   }
   if (
-    width !== "1180" ||
-    box["width"] !== "1180" ||
+    width === undefined ||
     height === undefined ||
-    box["height"] === undefined ||
-    height !== box["height"]
+    Number(width) !== box[2] ||
+    Number(height) !== box[3]
   ) {
     return [SIZE_MISMATCH];
   }
-  if (Number(height) < 720) {
+  if (Number(width) < MIN_POSTER_WIDTH || Number(height) < MIN_POSTER_HEIGHT) {
     return [SIZE_TOO_SHORT];
   }
   return [];
@@ -127,7 +139,8 @@ function svgSizeProblems(source: string): string[] {
 function checkSvgShell(source: string, problems: string[]): void {
   pushIf(problems, !SVG_OPEN_PATTERN.test(source), "not an svg");
   problems.push(...svgSizeProblems(source));
-  pushIf(problems, !source.includes('role="img"'), "missing role");
+  const svgTag = /<svg\b[^>]*>/u.exec(source)?.[0] ?? "";
+  pushIf(problems, svgAttribute(svgTag, "role") !== "img", "missing role");
   const ids = definedIds(source);
   const titleIds = new Set(
     Array.from(source.matchAll(TITLE_ID_PATTERN), (match) => match.groups?.["id"] ?? ""),
@@ -164,8 +177,7 @@ function checkReferences(source: string, problems: string[]): void {
   }
 }
 
-async function svgProblems(rel: string): Promise<string[]> {
-  const source = await readFile(path.join(pkgDir, rel), "utf8");
+function posterProblems(source: string): string[] {
   const problems: string[] = [];
   checkSvgShell(source, problems);
   checkForbiddenTokens(source, problems);
@@ -173,6 +185,10 @@ async function svgProblems(rel: string): Promise<string[]> {
   checkReferences(source, problems);
   pushIf(problems, EXTERNAL_REFERENCE_PATTERN.test(source), EXTERNAL_REFERENCE);
   return problems;
+}
+
+async function svgProblems(rel: string): Promise<string[]> {
+  return posterProblems(await readFile(path.join(pkgDir, rel), "utf8"));
 }
 
 async function detailProblems(entry: (typeof DETAILS)[number]): Promise<string[]> {
@@ -275,6 +291,28 @@ describe("svg poster contract", () => {
     const source = await readFile(path.join(pkgDir, MUTATION_TARGET), "utf8");
 
     expect(svgSizeProblems(source)).toStrictEqual([]);
-    expect(source).toContain('role="img"');
+
+    const svgTag = /<svg\b[^>]*>/u.exec(source)?.[0] ?? "";
+
+    expect(svgAttribute(svgTag, "role")).toBe("img");
+  });
+
+  it("single-quoted attributes satisfy the same contract", () => {
+    expect(posterProblems(SAFE_SVG.replaceAll('"', "'"))).toStrictEqual([]);
+  });
+
+  it("size mismatch and undersized posters are rejected", () => {
+    const mismatch = SAFE_SVG.replace('viewBox="0 0 1180 720"', 'viewBox="0 0 1280 720"');
+
+    expect(mismatch).not.toBe(SAFE_SVG);
+
+    expect(svgSizeProblems(mismatch)).toStrictEqual([SIZE_MISMATCH]);
+
+    const small = SAFE_SVG.replace('width="1180"', 'width="1000"').replace(
+      'viewBox="0 0 1180 720"',
+      'viewBox="0 0 1000 720"',
+    );
+
+    expect(svgSizeProblems(small)).toStrictEqual([SIZE_TOO_SHORT]);
   });
 });

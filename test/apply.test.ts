@@ -676,7 +676,7 @@ describe("apply 的装配动作", () => {
         done: Promise.resolve({ exitCode: 0, signal: null }),
         collected: {
           stdout: {
-            readFrom: () => ({ text: "rtk 1.2.1", nextOffset: 10, lossy: false }),
+            readFrom: () => ({ text: "rtk 1.3.0", nextOffset: 10, lossy: false }),
           },
         },
         terminate: noop,
@@ -692,7 +692,7 @@ describe("apply 的装配动作", () => {
     };
     await eventually(() => service.status().rtkVersion !== null);
     const status = service.status();
-    assert.equal(status.rtkVersion, "rtk 1.2.1");
+    assert.equal(status.rtkVersion, "rtk 1.3.0");
     assert.equal(status.supported, true);
   });
 
@@ -754,7 +754,7 @@ describe("apply 的装配动作", () => {
       spawn: () => ({
         done: Promise.resolve({ exitCode: 0, signal: null }),
         collected: {
-          stdout: { readFrom: () => ({ text: "rtk 1.2.1", nextOffset: 10, lossy: false }) },
+          stdout: { readFrom: () => ({ text: "rtk 1.3.0", nextOffset: 10, lossy: false }) },
         },
         terminate: noop,
       }),
@@ -768,7 +768,7 @@ describe("apply 的装配动作", () => {
     await eventually(() => service.status().rtkVersion !== null);
     // 先确认探测**真的落地了**，再断「一条 warn 都没有」：只断后者的话，探测还没跑完时
     // 它天然成立，漏报会被当成通过。
-    assert.equal(service.status().rtkVersion, "rtk 1.2.1");
+    assert.equal(service.status().rtkVersion, "rtk 1.3.0");
     assert.equal(seen.warns.length, 0);
   });
 
@@ -782,7 +782,7 @@ describe("apply 的装配动作", () => {
         const failed = spawns > 1;
         const text = failed
           ? "E000 not valid TOML\nW025 ... has errors and is not loaded — your other pipeline files stay active"
-          : "rtk 1.2.1";
+          : "rtk 1.3.0";
         return {
           done: Promise.resolve({ exitCode: failed ? 1 : 0, signal: null }),
           collected: {
@@ -813,7 +813,7 @@ describe("apply 的装配动作", () => {
       spawn: () => {
         spawns += 1;
         const failed = spawns > 1;
-        const text = failed ? "" : "rtk 1.2.1";
+        const text = failed ? "" : "rtk 1.3.0";
         return {
           done: Promise.resolve({ exitCode: failed ? 1 : 0, signal: null }),
           collected: {
@@ -1001,7 +1001,7 @@ describe("apply 的装配动作", () => {
         return {
           done: Promise.resolve({ exitCode: 0, signal: null }),
           collected: {
-            stdout: { readFrom: () => ({ text: "rtk 1.2.1", nextOffset: 9, lossy: false }) },
+            stdout: { readFrom: () => ({ text: "rtk 1.3.0", nextOffset: 9, lossy: false }) },
           },
           terminate: noop,
         };
@@ -1416,7 +1416,7 @@ describe("b 形态的走线（经 apply 装配之后才拿得到的那一份依�
         return {
           done: Promise.resolve({ exitCode: 0, signal: null }),
           collected: {
-            stdout: { readFrom: () => ({ text: "rtk 1.2.1", nextOffset: 9, lossy: false }) },
+            stdout: { readFrom: () => ({ text: "rtk 1.3.0", nextOffset: 9, lossy: false }) },
           },
           terminate: noop,
         };
@@ -1513,7 +1513,7 @@ describe("b 形态的走线（经 apply 装配之后才拿得到的那一份依�
         return {
           done: Promise.resolve({ exitCode: 0, signal: null }),
           collected: {
-            stdout: { readFrom: () => ({ text: "rtk 1.2.1", nextOffset: 9, lossy: false }) },
+            stdout: { readFrom: () => ({ text: "rtk 1.3.0", nextOffset: 9, lossy: false }) },
           },
           terminate: noop,
         };
