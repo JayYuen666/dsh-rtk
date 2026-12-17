@@ -802,14 +802,14 @@ describe("readPrefixLedger", () => {
   });
 
   // rtk 1.2.1 用 `PRAGMA user_version` 记自己的 schema 档（Initial=1、EngineTables=2、
-  // InitialRecheck=3，rtk 1.3.0 起 RecallAccounting=4）。版本比插件认识的新时，读面可能少列；
+  // InitialRecheck=3、1.3.0 起 RecallAccounting=4、1.4.0 起 ParseFailuresProject=5）。版本比插件认识的新时，读面可能少列；
   // 这种漂移**不会**让任何 SQL 报错（多出来的表/列与这里的聚合无关），所以只能自己报。
   it("库的 user_version 比插件认识的新时播报漂移", async () => {
     const dbPath = path.join(await tempDir(), HISTORY_DB);
     await seedLedger(dbPath, [{ at: Date.now() }]);
     const { DatabaseSync } = await import("node:sqlite");
     const db = new DatabaseSync(dbPath);
-    db.exec("PRAGMA user_version = 5");
+    db.exec("PRAGMA user_version = 6");
     db.close();
     const warns: string[] = [];
     const ledger = await readPrefixLedger(
@@ -826,7 +826,7 @@ describe("readPrefixLedger", () => {
     assert.equal(warns.length, 1);
     assert.match(
       warns[0] ?? "",
-      /ledger schema is version 5, newer than the 4 .*insights may be incomplete/u,
+      /ledger schema is version 6, newer than the 5 .*insights may be incomplete/u,
     );
   });
 
@@ -835,7 +835,7 @@ describe("readPrefixLedger", () => {
     await seedLedger(dbPath, [{ at: Date.now() }]);
     const { DatabaseSync } = await import("node:sqlite");
     const db = new DatabaseSync(dbPath);
-    db.exec("PRAGMA user_version = 4");
+    db.exec("PRAGMA user_version = 5");
     db.close();
     const warns: string[] = [];
     await readPrefixLedger(

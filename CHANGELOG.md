@@ -4,6 +4,23 @@ All notable changes to this package are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.2.11
+
+### rc.3 宿主线与工具链同步
+
+本版跟随 dsh `0.3.0-rc.3` 宿主线，并同步共享 oxfmt 基线。
+
+#### Changed
+
+- **宿主线前移到 `0.3.0-rc.3`。** `engines.dsh`、`@deepseek-ai/dsh-*` peer 与精确 devDependencies 统一到 `0.3.0-rc.3`，`@deepseek-ai/cordis` 4.2.1、`@deepseek-ai/schemastery` 3.20.1；两份 README 的宿主窗口同步。
+- **工具链与共享配置。** `oxfmt.config.ts` 改用 `@jayyuen66/dsh-plugin-shared/config/oxfmt`，统一显式 LF 与 Markdown/JSONC 忽略表；锁文件与 `.gates/baseline.json` 随根 catalog 重算。
+
+### rtk 1.4.0 适配
+
+#### Changed
+
+- **账本 schema 档位升到 5。** `KNOWN_RTK_SCHEMA_VERSION` 从 4 抬到 5，对应 rtk 1.4.0 的 `ParseFailuresProject`（`parse_failures.project_path`）；rtk 1.4.0 写出的 `history.db` 不再触发「schema 比插件认识的新」误报，1.3.0 写出的 4 档库照常静默读取。
+
 ## 0.2.10
 
 ### rc.2 宿主适配

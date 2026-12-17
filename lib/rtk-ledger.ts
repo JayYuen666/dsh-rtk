@@ -182,12 +182,11 @@ const BUSY_TIMEOUT_MS = 5000;
  */
 const READ_BUSY_TIMEOUT_MS = 500;
 /**
- * 本插件已知的 rtk tracking 库版本（`PRAGMA user_version`）。rtk 1.2.1 的
- * `SchemaVersion` 是 Initial=1 / EngineTables=2 / InitialRecheck=3；rtk 1.3.0 增加到
- * RecallAccounting=4（`commands.invocation_id` + `recall_events`）。只往上做加法时
+ * 本插件已知的 rtk tracking 库版本（`PRAGMA user_version`）。rtk 1.4.0 增加到
+ * ParseFailuresProject=5（`parse_failures.project_path` 与索引）。只往上做加法时
  * 旧列仍然读得到，所以这里只报「比我新」，不拒读。
  */
-const KNOWN_RTK_SCHEMA_VERSION = 4;
+const KNOWN_RTK_SCHEMA_VERSION = 5;
 /** 「表/列不存在」的错误串判据：rtk 还没建过表，或库来自更老的 schema。 */
 const NO_SUCH_THING = /no such (?:table|column)/u;
 /** SQLite 的错误码（本层只认这一个）。 */

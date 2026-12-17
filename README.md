@@ -12,7 +12,7 @@
   <a href="https://github.com/JayYuen666/dsh-rtk/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/JayYuen666/dsh-rtk/ci.yml?branch=main&style=flat-square&label=ci" alt="ci" /></a>
   <img src="https://img.shields.io/badge/license-MIT-4c1?style=flat-square" alt="MIT" />
   <img src="https://img.shields.io/badge/node-%3E%3D24.22.3-4c1?style=flat-square&logo=nodedotjs&logoColor=white" alt="node" />
-  <img src="https://img.shields.io/badge/dsh-%5E0.3.0--rc.2-658EFF?style=flat-square" alt="dsh" />
+  <img src="https://img.shields.io/badge/dsh-%5E0.3.0--rc.3-658EFF?style=flat-square" alt="dsh" />
   <a href="https://github.com/deepseek-ai/deepseek-harness"><img src="https://img.shields.io/badge/powered_by_dsh-4D6BFE?style=flat-square&logo=deepseek&logoColor=white" alt="powered by dsh" /></a>
 </p>
 
@@ -50,8 +50,8 @@ dsh plugin --profile web add @jayyuen66/dsh-rtk
 Remove with `dsh plugin --profile web remove @jayyuen66/dsh-rtk`. The package is on the public npm registry; no credentials, no scoped-registry line.
 
 - **Node.js `>=24.22.3`** (ESM-only; `engines.node` is this package's uniform floor; the host's own range still governs whether the host starts).
-- **Host `dsh` on the `0.3.0-rc.2` line.** The host reads `engines.dsh` (`^0.3.0-rc.2`) and **decides alone**, prereleases included; hosts outside the window need the explicit risk grant `dsh plugin --profile <p> allow-version <pkg>@<ver> --dsh-version <exact> --accept-risk`. The support window rolls: this package is verified against every released host version inside the window at publish time and re-verified once the window moves, so the version number in this bullet is not a standing promise.
-- **No `@deepseek-ai/*` under `dependencies`** (`test/publish-manifest.test.ts`); host packages sit in `peerDependencies` (same `^0.3.0-rc.2` window as `engines.dsh`) and exact-pinned `devDependencies`, and the build externalizes all manifest tables. `prepack` rebuilds the artifacts, which are never committed.
+- **Host `dsh` on the `0.3.0-rc.3` line.** The host reads `engines.dsh` (`^0.3.0-rc.3`) and **decides alone**, prereleases included; hosts outside the window need the explicit risk grant `dsh plugin --profile <p> allow-version <pkg>@<ver> --dsh-version <exact> --accept-risk`. The support window rolls: this package is verified against every released host version inside the window at publish time and re-verified once the window moves, so the version number in this bullet is not a standing promise.
+- **No `@deepseek-ai/*` under `dependencies`** (`test/publish-manifest.test.ts`); host packages sit in `peerDependencies` (same `^0.3.0-rc.3` window as `engines.dsh`) and exact-pinned `devDependencies`, and the build externalizes all manifest tables. `prepack` rebuilds the artifacts, which are never committed.
 - **`rtk >= 1.3.0` must be on `PATH`.** It is the only runtime dependency beyond npm: `brew install rtk` on macOS/Linux, `winget install rtk-ai.rtk` on Windows. Without it the plugin still loads and every compression path fails open. CI runs the real CLI circuits against 1.3.0.
 
 ## <img src="https://api.iconify.design/lucide/circle-check.svg?color=%23658EFF&height=22" height="22" width="22" align="absmiddle" alt="" /> Verify it is live
@@ -71,7 +71,7 @@ Remove with `dsh plugin --profile web remove @jayyuen66/dsh-rtk`. The package is
 
 ## <img src="https://api.iconify.design/lucide/plug.svg?color=%23658EFF&height=22" height="22" width="22" align="absmiddle" alt="" /> Enabling it in dsh
 
-- The bundle patch carries the `- id: dsh-plugin-shared` supplier row (keep it enabled; disabling it removes the cards' shared component supply) and a bare-name `- id: rtk` entry. This package declares `^0.3.5`; a profile `overrides` pin must not go lower.
+- The bundle patch carries the `- id: dsh-plugin-shared` supplier row (keep it enabled; disabling it removes the cards' shared component supply) and a bare-name `- id: rtk` entry. This package declares `^0.3.6`; a profile `overrides` pin must not go lower.
 - A missing injection surface leaves the entry inactive (`pending (waiting for service: …)`); `settings` / `tools` / `subprocess` / `workingDirectory` are in `inject`, while `spillStore` / `sandboxPolicy` / `storageDomain` are read through `ctx.get()` and degrade gracefully.
 - Precedence: card value > row `config:` > schema default. `enabled` has no static default: unset, it follows rtk readiness (off when missing or too old, on once a supported version is found); a manual toggle pins it. Switches and shape selection apply on the next tool call.
 
