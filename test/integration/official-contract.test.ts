@@ -36,7 +36,6 @@ const DOCUMENTED_DEFAULTS: Record<string, unknown> = {
   pipeTimeoutMs: 3000,
   rewriteTimeoutMs: 2000,
   rewriteCacheSize: 256,
-  vitestMaxMajor: 5,
   logFilterMode: "off",
 };
 

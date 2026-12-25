@@ -248,7 +248,7 @@ const OVERVIEW: StatsOverview = {
 
 const STATUS: StatsStatus = {
   rtkPath: "/usr/local/bin/rtk",
-  rtkVersion: "1.3.0",
+  rtkVersion: "1.4.0",
   supported: true,
   enabled: true,
   forms: ["prefix"],
@@ -325,7 +325,7 @@ function response(over: Partial<InsightsResponse> = {}): InsightsResponse {
         lastUsedAt: null,
       },
     ],
-    workdirs: [{ path: "/repo", commands: 2, savedTokens: 30, savingsPct: 15 }],
+    workdirs: [{ path: "repo", commands: 2, savedTokens: 30, savingsPct: 15 }],
     skipReasons: [{ reason: "too-small", count: 1 }],
     lastEvent: {
       ts: 1,
@@ -334,15 +334,29 @@ function response(over: Partial<InsightsResponse> = {}): InsightsResponse {
       reason: "success",
       commandFamily: "git",
       filter: null,
-      workdir: "/repo",
+      workdir: "repo",
       sizeBucket: "small",
     },
     suggestions: [],
     legacy: null,
     dataStart: FIRST_DAY,
     rtkSelf: {
-      parseFailures: 0,
+      parseFailures: 1,
       recovered: 0,
+      failureLocations: [{ projectPath: "src/lib", count: 1, recovered: 0 }],
+      recentFailures: [
+        {
+          timestamp: "2026-11-15T12:00:00.000Z",
+          command: "rtk ./src/a.ts",
+          recovered: true,
+          location: "src",
+        },
+        {
+          timestamp: "2026-11-15T12:01:00.000Z",
+          command: "rtk ./src/b.ts",
+          recovered: false,
+        },
+      ],
       oversized: 0,
       recallEntries: 0,
       recallBytes: 0,
@@ -544,7 +558,7 @@ describe("client entry DOM", () => {
       );
       await flush();
 
-      expect(host.textContent).toContain(t("rtkReadyBadge", { version: "1.3.0" }));
+      expect(host.textContent).toContain(t("rtkReadyBadge", { version: "1.4.0" }));
       expect(host.textContent).toContain(t("todayTitle"));
       expect(host.querySelector('[data-field="minBytes"]')).not.toBeNull();
       expect(host.querySelector(FIELD_ENABLED)).not.toBeNull();
@@ -595,7 +609,7 @@ describe("client entry DOM", () => {
       await flush();
 
       expect(host.textContent).toContain(
-        t("rtkTooOldHint", { version: "0.1.0", minimum: "1.3.0" }),
+        t("rtkTooOldHint", { version: "0.1.0", minimum: "1.4.0" }),
       );
     });
 
@@ -775,13 +789,13 @@ describe("client entry DOM", () => {
       click(detect ?? null);
       await flush();
 
-      expect(host.textContent).toContain(t("rtkReadyBadge", { version: "1.3.0" }));
+      expect(host.textContent).toContain(t("rtkReadyBadge", { version: "1.4.0" }));
 
       fail = true;
       click(detect ?? null);
       await flush();
 
-      expect(host.textContent).toContain(t("rtkReadyBadge", { version: "1.3.0" }));
+      expect(host.textContent).toContain(t("rtkReadyBadge", { version: "1.4.0" }));
     });
 
     it("没有改动时保存与越界时保存都直接返回，手点回调也不发写请求", async () => {
@@ -843,7 +857,7 @@ describe("client entry DOM", () => {
       click(detect ?? null);
       await flush();
 
-      expect(host.textContent).toContain(t("rtkReadyBadge", { version: "1.3.0" }));
+      expect(host.textContent).toContain(t("rtkReadyBadge", { version: "1.4.0" }));
     });
 
     it("没有读面时统计区只剩说明，检测与清零都不出现", async () => {
@@ -1251,6 +1265,10 @@ describe("client entry DOM", () => {
       expect(host.textContent).toContain(t("panelPageTitle"));
       expect(host.textContent).toContain(t("recentTitlePrefix"));
       expect(host.textContent).toContain(t("compositionTitle"));
+      expect(host.textContent).toContain(t("recentFailuresTitle"));
+      expect(host.textContent).toContain("rtk ./src/a.ts");
+      expect(host.textContent).toContain(t("recentFailed"));
+      expect(host.textContent).toContain("src");
       expect(host.querySelector(".rtkc-chart")).not.toBeNull();
     });
 
@@ -1261,11 +1279,15 @@ describe("client entry DOM", () => {
       const reader = readerOf({
         insights: async (request) => {
           calls.push(`${request.form}:${String(request.rangeDays)}:${request.granularity}`);
-          return response({
+          const page = response({
             form: request.form,
             rangeDays: request.rangeDays,
             granularity: request.granularity,
           });
+          return {
+            ...page,
+            rtkSelf: { ...page.rtkSelf, recentFailures: undefined },
+          };
         },
       });
       await render(React.createElement(slot(slots, "main").component, { t, reader }));
@@ -1277,6 +1299,63 @@ describe("client entry DOM", () => {
       await flush();
 
       expect(calls).toContain("pipe:7:day");
+    });
+
+    it("项目范围切换携带枚举，且项目不可用时显示确定原因和最近失败表", async () => {
+      const scope = makeScope(snap());
+      const { slots } = captureSlots(scope);
+      const scopes: string[] = [];
+      const reader = readerOf({
+        insights: async (request) => {
+          scopes.push(request.scope ?? "all");
+          if (request.scope === "project") {
+            const zeroTotals = Object.fromEntries(
+              Object.keys(response().totals).map((key) => [key, 0]),
+            ) as InsightsResponse["totals"];
+            return response({
+              scope: "project",
+              project: {
+                scope: "project",
+                available: false,
+                reason: "working-directory-unavailable",
+              },
+              totals: zeroTotals,
+              dataStart: null,
+              availability: {
+                prefix: "missing",
+                pipe: "ok",
+                reasons: ["projectScopeUnavailable"],
+              },
+              rtkSelf: {
+                parseFailures: 0,
+                recovered: 0,
+                oversized: 0,
+                recallEntries: 0,
+                recallBytes: 0,
+                recallEvents: 0,
+                recallTokens: 0,
+              },
+            });
+          }
+          return response();
+        },
+      });
+      await render(React.createElement(slot(slots, "main").component, { t, reader }));
+      await flush();
+
+      const projectButton = [...host.querySelectorAll("button")].find((button) =>
+        button.textContent.includes(t("scopeProject")),
+      );
+
+      expect(projectButton).toBeDefined();
+
+      click(projectButton ?? null);
+      await flush();
+
+      expect(scopes).toStrictEqual(["all", "project"]);
+      expect(host.textContent).toContain(t("recentFailuresTitle"));
+      expect(host.textContent).toContain(t("recentFailuresEmpty"));
+      expect(host.textContent).toContain(t("availProjectScopeUnavailable"));
     });
 
     it("窗口与粒度的下拉真的改成新状态并重新请求", async () => {
@@ -1352,7 +1431,7 @@ describe("client entry DOM", () => {
                 reason: "success",
                 commandFamily: "git",
                 filter: null,
-                workdir: "/repo",
+                workdir: "repo",
                 sizeBucket: "small",
               },
             }),
@@ -1381,7 +1460,7 @@ describe("client entry DOM", () => {
               reason: "success",
               commandFamily: "git",
               filter: null,
-              workdir: "/repo",
+              workdir: "repo",
               sizeBucket: "small",
             },
           }),
@@ -1472,6 +1551,7 @@ describe("client entry DOM", () => {
       const empty = readerOf({
         insights: async () =>
           response({
+            scope: undefined,
             totals: {
               bashCalls: 0,
               attempts: 0,
@@ -1491,6 +1571,15 @@ describe("client entry DOM", () => {
             workdirs: [],
             skipReasons: [],
             lastEvent: null,
+            rtkSelf: {
+              parseFailures: 0,
+              recovered: 0,
+              oversized: 0,
+              recallEntries: 0,
+              recallBytes: 0,
+              recallEvents: 0,
+              recallTokens: 0,
+            },
           }),
       });
       await render(React.createElement(slot(slots, "main").component, { t, reader: empty }));
@@ -1611,7 +1700,7 @@ describe("client entry DOM", () => {
               reason: "too-small",
               commandFamily: "",
               filter: null,
-              workdir: "/repo",
+              workdir: "repo",
               sizeBucket: "small",
               savedTokens: 100,
               savingsPct: 50,

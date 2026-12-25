@@ -18,6 +18,9 @@ export interface SubprocessFaceHandle {
     readonly stdout?:
       | { readonly readFrom: (fromByte: number) => { readonly text: string } }
       | undefined;
+    readonly stderr?:
+      | { readonly readFrom: (fromByte: number) => { readonly text: string } }
+      | undefined;
   };
   readonly done: Promise<{ readonly exitCode: number | null; readonly signal: string | null }>;
   /** 幂等；管理器已退出时是 no-op。 */
@@ -99,11 +102,17 @@ export interface RtkRewriteExec {
 export interface RtkRewriteResult {
   readonly exitCode: number | null;
   readonly stdout: string;
+  readonly stderr?: string;
 }
 
 /** 读 collect 面的 stdout；缺席时给空串（调用方按失败处理）。 */
 function readStdout(handle: SubprocessFaceHandle): string {
   const reader = handle.collected.stdout;
+  return reader === undefined ? "" : reader.readFrom(0).text;
+}
+
+function readStderr(handle: SubprocessFaceHandle): string {
+  const reader = handle.collected.stderr;
   return reader === undefined ? "" : reader.readFrom(0).text;
 }
 
@@ -298,10 +307,13 @@ export async function runRtkRewrite(exec: RtkRewriteExec): Promise<RtkRewriteRes
       });
       const outcome = await handle.done;
       const stdout = readStdout(handle).trimEnd();
-      result =
-        outcome.signal === null && outcome.exitCode !== null
-          ? { exitCode: outcome.exitCode, stdout }
-          : { exitCode: null, stdout: "" };
+      const stderr = readStderr(handle).trim();
+      const timedOut = outcome.signal !== null || outcome.exitCode === null;
+      result = {
+        exitCode: timedOut ? null : outcome.exitCode,
+        stdout: timedOut ? "" : stdout,
+        ...(stderr === "" ? {} : { stderr }),
+      };
     } catch {
       // gates-allow: spawn 失败（ENOENT 等）：上层按原样执行，所以这里什么都不给。
     } finally {

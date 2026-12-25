@@ -11,8 +11,8 @@
   <a href="https://www.npmjs.com/package/@jayyuen66/dsh-rtk"><img src="https://img.shields.io/npm/d18m/@jayyuen66/dsh-rtk?style=flat-square" alt="npm downloads (total)" /></a>
   <a href="https://github.com/JayYuen666/dsh-rtk/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/JayYuen666/dsh-rtk/ci.yml?branch=main&style=flat-square&label=ci" alt="ci" /></a>
   <img src="https://img.shields.io/badge/license-MIT-4c1?style=flat-square" alt="MIT" />
-  <img src="https://img.shields.io/badge/node-%3E%3D24.22.3-4c1?style=flat-square&logo=nodedotjs&logoColor=white" alt="node" />
-  <img src="https://img.shields.io/badge/dsh-%5E0.3.0--rc.3-658EFF?style=flat-square" alt="dsh" />
+  <img src="https://img.shields.io/badge/node-%5E24.22.3%20%7C%7C%20%3E%3D26.13.1-4c1?style=flat-square&logo=nodedotjs&logoColor=white" alt="node" />
+  <img src="https://img.shields.io/badge/dsh-%5E0.4.0--alpha.1-658EFF?style=flat-square" alt="dsh" />
   <a href="https://github.com/deepseek-ai/deepseek-harness"><img src="https://img.shields.io/badge/powered_by_dsh-4D6BFE?style=flat-square&logo=deepseek&logoColor=white" alt="powered by dsh" /></a>
 </p>
 
@@ -49,10 +49,10 @@ dsh plugin --profile web add @jayyuen66/dsh-rtk
 
 撤除用 `dsh plugin --profile web remove @jayyuen66/dsh-rtk`。包在公共 npm 上，不需要凭据，也不需要 scoped registry 那行。
 
-- **Node.js `>=24.22.3`**（纯 ESM；`engines.node` 是本包统一的发布下限，宿主能否启动仍由宿主自己的 `engines.node` 决定）。
-- **宿主 `dsh` 在 `0.3.0-rc.3` 这条线上。** 宿主只读 `engines.dsh`（`^0.3.0-rc.3`）并**单独裁决**，预发布参与比较；窗口外的宿主需要风险授权 `dsh plugin --profile <p> allow-version <pkg>@<ver> --dsh-version <确切版本> --accept-risk`。支持窗口是滚动的：本包在发布时把窗口内的每个已发布宿主版本逐版取证，窗口滚动后重新取证，不把这一句里的版本号当长期承诺。
-- **`dependencies` 里没有 `@deepseek-ai/*`**（`test/publish-manifest.test.ts`）；宿主包走 peer（与 `engines.dsh` 同一条 `^0.3.0-rc.3` 窗口）与 dev 的精确钉版，构建对三张表一律外部化。产物由 `prepack` 重建，从不入库。
-- **`PATH` 上要有 `rtk >= 1.3.0`。** 这是 npm 之外唯一的运行时依赖：macOS/Linux 用 `brew install rtk`，Windows 用 `winget install rtk-ai.rtk`。没有它插件照常装载，所有压缩路径 fail-open。CI 对 rtk 1.3.0 跑真实 CLI 回路。
+- **Node.js `^24.22.3 || >=26.13.1`**（24.x 线为 24.22.3 及以上，或 26.13.1 及以上；纯 ESM；`engines.node` 与宿主 Node 支持范围一致，宿主能否启动仍由宿主自己的 `engines.node` 决定）。
+- **宿主 `dsh` 在 `^0.4.0-alpha.1` 这条线上。** 宿主只读 `engines.dsh`（`^0.4.0-alpha.1`）并**单独裁决**，预发布参与比较；窗口外的宿主需要风险授权 `dsh plugin --profile <p> allow-version <pkg>@<ver> --dsh-version <确切版本> --accept-risk`。支持窗口是滚动的：本包在发布时把窗口内的每个已发布宿主版本逐版取证，窗口滚动后重新取证，不把这一句里的版本号当长期承诺。
+- **`dependencies` 里没有 `@deepseek-ai/*`**（`test/publish-manifest.test.ts`）。运行期值导入的 Node 侧宿主服务包在 `devDependencies` 精确钉版，并在 `peerDependencies` 使用与 `engines.dsh` 相同的 caret 窗口。裸 `@deepseek-ai/dsh` 与 `@deepseek-ai/dsh-fs-patch` 不是插件代码的运行期值导入，因此不声明为 npm peer；`dsh-fs-patch` 仍作为开发/测试依赖保留。仅类型导入、仅测试使用的宿主包保留在 `devDependencies`；浏览器模块表供应的冻结客户端模块 `@deepseek-ai/dsh-client-ui-primitives/client` 的精确构建版本也留在 `devDependencies`，同时按同一 caret 窗口（`^0.4.0-alpha.1`）声明为**可选 peer**，客户端构建将其外置、由宿主供应冻结模块。`react` 与 `react-dom` 均为可选 peer：共享客户端 UI 与客户端集成测试会经 React DOM 渲染。产物由 `prepack` 重建，从不入库。
+- **`PATH` 上要有 `rtk >= 1.4.0`。** 这是 npm 之外唯一的运行时依赖：macOS/Linux 用 `brew install rtk`，Windows 用 `winget install rtk-ai.rtk`。没有它插件照常装载，所有压缩路径 fail-open。CI 对 rtk 1.4.0 跑真实 CLI 回路。
 
 ## <img src="https://api.iconify.design/lucide/circle-check.svg?color=%23658EFF&height=22" height="22" width="22" align="absmiddle" alt="" /> 验证它真的生效了
 
@@ -71,7 +71,7 @@ dsh plugin --profile web add @jayyuen66/dsh-rtk
 
 ## <img src="https://api.iconify.design/lucide/plug.svg?color=%23658EFF&height=22" height="22" width="22" align="absmiddle" alt="" /> 在 dsh 里启用
 
-- 组合包补丁含 `- id: dsh-plugin-shared` 供应行（必须保持开启，停用后卡片失去组件供应）与一条裸包名的 `- id: rtk` 条目。本包声明 `^0.3.6`；profile 的 `overrides` 不得钉得更低。
+- 组合包补丁含 `- id: dsh-plugin-shared` 供应行（必须保持开启，停用后卡片失去组件供应）与一条裸包名的 `- id: rtk` 条目。本包声明 `^0.3.8`；profile 的 `overrides` 不得钉得更低。本版从 `./client` 导入 `remoteServiceKey`，该导出自 shared `0.3.8` 起提供；shared `0.3.8` 已发布，伞根 catalog 现为 `^0.3.8`。
 - 缺少任何注入面会让 cordis 不激活该条目（`pending (waiting for service: …)`）；`settings` / `tools` / `subprocess` / `workingDirectory` 在 `inject` 里，`spillStore` / `sandboxPolicy` / `storageDomain` 经 `ctx.get()` 现读并优雅降级。
 - 取值优先级：卡片运行值 > 注册行 `config:` > schema 默认。`enabled` 没有静态默认：未显式设置时跟随 rtk 就绪状态（缺失或过旧保持关闭，检测到受支持版本才默认开启），手动切换会固定选择；开关与形态选择都在下一次工具调用时生效。
 
@@ -104,14 +104,13 @@ dsh plugin --profile web add @jayyuen66/dsh-rtk
 
 设置项位于插件详情页的 **rtk** 卡片中。十个非总开关控件按用途分组，并自带一行跟随宿主语言的提示。`enabled` 开关没有行内提示；未显式设置时跟随 rtk 就绪状态，手动切换会固定选择。
 
-配置 schema 共 16 个字段；其中 15 个带内置默认值，`enabled` 在显式设置前跟随 rtk 就绪状态。其中卡上那 11 枚是 volatile —— 设置卡写它们，下一次工具调用就生效，`enabledForms` 也在其中。剩下的**非 volatile 部署值**，共 5 枚，在装配时读一次，改完要重启。
+配置 schema 共 15 个字段；其中 14 个带内置默认值，`enabled` 在显式设置前跟随 rtk 就绪状态。其中卡上那 11 枚是 volatile —— 设置卡写它们，下一次工具调用就生效，`enabledForms` 也在其中。剩下的**非 volatile 部署值**，共 4 枚，在装配时读一次，改完要重启。
 
 | 键 | 默认值 | 作用 |
 | --- | --- | --- |
 | `pipeTimeoutMs` | `3000` | `rtk pipe` 的最长等待时间，单位为毫秒。 |
 | `rewriteTimeoutMs` | `2000` | 一次改写的最长等待时间，单位为毫秒。 |
 | `rewriteCacheSize` | `256` | 内存中保留的改写结果条数。 |
-| `vitestMaxMajor` | `5` | 命令改写侧达到该主版本就不改写 vitest；本地 `vitest` filter 不受影响。 |
 | `logFilterMode` | `'off'` | 装配时读取的日志过滤模式。 |
 
 ## <img src="https://api.iconify.design/lucide/chart-column.svg?color=%23658EFF&height=22" height="22" width="22" align="absmiddle" alt="" /> 洞察页
@@ -120,10 +119,13 @@ dsh plugin --profile web add @jayyuen66/dsh-rtk
 
 - **页签**：改写（prefix）/ 压缩（pipe）。
 - **窗口与粒度**：7 / 30 / 90 天，日 / 周 / 月。窗口内的空桶补零，所以横轴是稳定的时间轴，不是「有数据的那些天」。
+- **项目范围**：可在「全部项目」和「当前项目」之间切换。请求只接受 `all` 或 `project` 枚举，客户端不能传入任意路径。当前项目根由宿主 `workingDirectory.defaultDirectory` 解析，并通过 `realpath` 规范化符号链接；该服务缺席或值为空时回退插件进程的 `process.cwd()`，规范化失败时保留原始路径。最终仍无法得到非空目录时，项目作用域返回空集合和 `projectScopeUnavailable` 原因，不回退为全部项目数据。远程洞察方法没有所属会话的 agent/session 上下文，因此这里使用宿主默认工作目录，而不是按每次远程调用的会话精确取目录。
 - **KPI 行**：改写次数或压缩次数（按形态）、触发率（命中 / 全部 bash 调用）、节省 token、节省率、平均耗时（改写相关或压缩相关命令）、跳过次数（低于阈值不改写）。
 - **组合图**：柱是每桶省下的 token，折线是节省率，双轴。**有节省的桶不足 3 个就退回柱状图，并明确说出来**——两个点连出来的线不是趋势，是误导。退柱时比率并没有丢：它在 KPI 行与明细表里，图下面那一行会指给读者看。
 - **为什么这次没压**：最近一条事件 + 窗口内的原因 Top。
-- **明细表**：prefix 按被改写的那几段折出的命令家族与工作目录，pipe 按 filter、命令家族与工作目录。复合命令只算真的被加过 `rtk` 的段——rtk 的账本本身就是一段一行，`cd x && rtk git diff && rtk cargo test` 落成 `git diff` 与 `cargo test` 两行，`cd x` 没有行。
+- **解析失败项目**：rtk 1.4.0 会记录 `parse_failures.project_path`；rtk 自账区按失败次数展示前五个项目位置及恢复次数。全部项目范围沿用既有展示；当前项目范围只保留项目根内的相对位置，根目录显示为 `.`，项目外路径显示为 `<other-project>`。空路径不参与项目聚合；旧库缺少 `project_path` 列时，项目作用域的失败统计、位置和最近明细返回空集合，不把缺列当作读取异常。
+- **最近失败明细**：prefix 形态展示时间、命令、恢复状态和位置，最多 10 条，与 `rtk gain --project` 的最近失败上限一致；命令按 40 个字符截断。时间取账本时间并截到分钟，恢复状态来自 `fallback_succeeded`。rtk 该明细没有退出码字段，因此页面不虚构退出码；可能携带路径的命令在返回前做收敛，不返回原始错误消息。
+- **明细表**：prefix 按被改写的那几段折出的命令家族与工作目录，pipe 按 filter、命令家族与工作目录。复合命令只算真的被加过 `rtk` 的段——rtk 的账本本身就是一段一行，`cd x && rtk git diff && rtk cargo test` 落成 `git diff` 与 `cargo test` 两行，`cd x` 没有行。项目作用域按 rtk `commands.project_path` 过滤命令日聚合、命令族、工作目录、最早时间、最近命令和超限计数；窗口、粒度与时间过滤规则不变。
 - **建议区**：低收益 filter、已启用却从没命中、没启用但明显可压、低收益命令家族。
 - **数据说明**：起始日，以及读不到账本时的具体原因（只读沙箱、库不存在、读坏了、形状不对）；agent 使用 PTC 根但没有可见的原始 `bash` 注册、改写已在设置里关掉、或开着却一次都没装上遮蔽体时也在这里分别说明。
 
@@ -132,8 +134,8 @@ dsh plugin --profile web add @jayyuen66/dsh-rtk
 ## <img src="https://api.iconify.design/lucide/lock.svg?color=%23658EFF&height=22" height="22" width="22" align="absmiddle" alt="" /> 数据与隐私
 
 - **命令文本只以 argv 的形式离开宿主进程，交给你自己那个 `rtk` 二进制。** 本插件不发起任何网络请求。
-- **一套数据，只记 dsh 会话。** 账本放在 dsh 自己的目录下：`$DSH_HOME/rtk/history.db`（默认 `~/.dsh/rtk/history.db`，`$DSH_HOME` 按宿主同一档解析）。插件给改写后的每段 `rtk` 注入 `RTK_DB_PATH` 指向这个文件，rtk 因此只往这里记账。同一段前缀还带 `RTK_RECALL_DB`，指向 `$DSH_HOME/rtk/recall.db`：rtk 折叠长输出时把被省掉的中段存在这里，于是压缩行尾那串 `[+N hidden: rtk recall <hash>]` 指向的是 dsh 自己的库，而不是你终端在用的全局 `recall.db`（不给这个变量，rtk 会写进那份全局文件——实测干净 `HOME` 下跑一次 `rtk ls -la` 就会把它建出来）。裸 `rtk recall` 段即使没被改写、只是原样转调，也会补上这两个变量：取回指针能解析，rtk 1.3.0 也能把这次取回记进 dsh 自己的 `recall_events`。`rtk recall <hash>` 默认只回被省略的中段；要看整份输出加 `--full`，按行取用 `--from` / `--lines`，按正则筛用 `--grep`。洞察页脚会报出这个库存了多少条、占多少磁盘，以及窗口内量到的取回次数与 token——**你在自己终端里跑的 rtk 与 `rtk gain` 不受影响，也不计入这里**。pipe 的压缩计数与两者的明细记在同一个库的 `dsh_*` 表里（SQLite，`node:sqlite`；打不开只丢统计，压缩照常），rtk 不认这些表、也从不会删它们；保留 90 天、没有 lifetime 累计。
-- **插件自己的表与页面上不存完整命令、参数或输出。** 只留命令家族（`cargo test`、`git status` 这种模板级名字）、工作目录、filter 名、原因与计数。账本里 rtk 那几张表存着 `original_cmd` 原文，插件只读它、且只展示它的命令家族，从不把原文回显到页面或统计里。
+- **一套数据，只记 dsh 会话。** 账本放在 dsh 自己的目录下：`$DSH_HOME/rtk/history.db`（默认 `~/.dsh/rtk/history.db`，`$DSH_HOME` 按宿主同一档解析）。插件给改写后的每段 `rtk` 注入 `RTK_DB_PATH` 指向这个文件，rtk 因此只往这里记账。同一段前缀还带 `RTK_RECALL_DB`，指向 `$DSH_HOME/rtk/recall.db`：rtk 折叠长输出时把被省掉的中段存在这里，于是压缩行尾那串 `[+N hidden: rtk recall <hash>]` 指向的是 dsh 自己的库，而不是你终端在用的全局 `recall.db`（不给这个变量，rtk 会写进那份全局文件——实测干净 `HOME` 下跑一次 `rtk ls -la` 就会把它建出来）。裸 `rtk recall` 段即使没被改写、只是原样转调，也会补上这两个变量：取回指针能解析，rtk 1.4.0 也能把这次取回记进 dsh 自己的 `recall_events`。`rtk recall <hash>` 默认只回被省略的中段；要看整份输出加 `--full`，按行取用 `--from` / `--lines`，按正则筛用 `--grep`。洞察页脚会报出这个库存了多少条、占多少磁盘，以及窗口内量到的取回次数与 token——**你在自己终端里跑的 rtk 与 `rtk gain` 不受影响，也不计入这里**。pipe 的压缩计数与两者的明细记在同一个库的 `dsh_*` 表里（SQLite，`node:sqlite`；打不开只丢统计，压缩照常），rtk 不认这些表、也从不会删它们；保留 90 天、没有 lifetime 累计。
+- **插件自己的表与页面默认不存完整命令、参数或输出。** 通常只留命令家族（`cargo test`、`git status` 这种模板级名字）、工作目录、filter 名、原因与计数。账本里 rtk 那几张表存着 `original_cmd` 原文，插件只读它的命令家族；唯一例外是最近失败明细，只投影时间、恢复状态、相对位置和经过收敛的命令。当前项目根只用于 SQLite 过滤与命令脱敏，不进入响应；项目名只取末级目录名，不返回项目根绝对路径。全部项目范围的工作目录、最近事件和失败位置也会隐藏主目录与完整绝对路径，主目录下只有一级的工程显示为 `<home>/<工程名>`，更深路径只保留末两级。命令中的项目根替换为 `.`，主目录、`$HOME`、`~`、引号内绝对路径、外部绝对路径和 Windows 盘符路径替换为 `<home>` 或 `<path>`。
 - **token 由宿主的 `tokenMeter` 估算**（服务缺席时按 `bytes / 4`，与 rtk 官方 `estimate_tokens_from_len` 同一口径）。pipe 的两端都量得到，所以它的节省量是实测；prefix 省下的是「原文 vs 改写后命令」在 rtk 那边记的账，插件只读账本、不自己估。
 - **沙箱三档行为不同。** `read-only` 下 prefix 的节省量读不到（账本写不进去，页面如实报「只读」，改写计数照常可见），pipe 统计照常；`workspace-write` 下插件把 `$DSH_HOME/rtk/` 登记成会话级可写根（登记的目录走物理路径，`/tmp` 这类符号链接也能落上），两面都正常；`danger-full-access` 没有额外限制。
 - **「清零」要过一次二次确认，清的是 dsh 账本的两侧**：rtk 的表（1.2.1 五张；1.3.0 起六张，含 `recall_events`，删法与 `rtk gain --reset` 同口径）和插件自己的 `dsh_*` 表。清的是 `$DSH_HOME/rtk/history.db` 这一个文件——**你的全局 `rtk gain` 历史不受影响**，弹窗里的勾选框就是把这件事说明白。旧的单份累计账本（宿主 storage domain 里的 `rtk_stats`）在第一次打开时一次性迁成快照，此后不再累加。
@@ -144,9 +146,10 @@ dsh plugin --profile web add @jayyuen66/dsh-rtk
 - **`rtk rewrite` 分不清某个 flag 是不是在要更多细节。** 它把 `cargo test -- --nocapture` 和 `pytest -vv` 跟安静形态一样改写，细节随后被压掉。插件拒绝改写任何带详情 flag 的命令；真压的时候，损失由护栏兜住，不由 rtk 兜。
 - **`npm run <script>` 永不被改写。** rtk 把脚本名映射成工具名（`npm run lint` → `rtk lint`），那会跑 ESLint 而不是你的脚本。插件会丢掉任何「从原命令里拿掉了某个词」的改写。
 - **listing 类命令会折叠。** `ls`、`find`、`grep`/`rg` 可能把长列表换成 `+N more` 标记；护栏识别这一族标记并拒绝压缩，所以折叠后的列表不会经本插件到达模型。
-- **审批看到的是你请求的命令，不是改写后的命令。** 遮蔽层在 `execute` 里改 `args.command`，而 `execute` 跑在管线的 `tools/pre-execute` **之后**。所以通用命令审批（auto-review、danger-guard、Claude Code 风格的 hooks）求值的是冻结的原始参数（`cargo test`），实际跑的是改写形态（`rtk cargo test`）。沙箱升档审批在 `orig.execute` **之内**，原样保留——插件从不自己 spawn 命令。补在这道缝前面的三样减法由插件负责：拒绝表（只剩 `aws` 一条——改写会让退出码变含义：命令不存在时原生 127、经 rtk 是 1）、P1~P4 改写校验（只允许剥前缀、不许丢脚本运行词）、以及 vitest 主版本门控。危险命令（`rm -rf`、`git push --force`）根本不在 rtk 的改写面里，因此原样执行、原样受审——danger-guard 没有被绕过。
+- **审批看到的是你请求的命令，不是改写后的命令。** 遮蔽层在 `execute` 里改 `args.command`，而 `execute` 跑在管线的 `tools/pre-execute` **之后**。所以通用命令审批（auto-review、danger-guard、Claude Code 风格的 hooks）求值的是冻结的原始参数（`cargo test`），实际跑的是改写形态（`rtk cargo test`）。沙箱升档审批在 `orig.execute` **之内**，原样保留——插件从不自己 spawn 命令。补在这道缝前面的安全边界包括：拒绝表（只剩 `aws` 一条——改写会让退出码变含义：命令不存在时原生 127、经 rtk 是 1）、P1~P4 改写校验（只允许剥前缀、不许丢脚本运行词），以及 rtk `rc=2` 的失败关闭处理。rtk 返回拒绝说明时，插件直接终止并展示该说明；没有说明时，只有宿主审批服务返回一次性 `allowed-once` 才继续原命令。拒绝、取消、审批不可用、审批服务或当前 agent 缺失、审批异常和未知结果都会终止原命令。`RTK_REWRITE_HOST` 只改变无规则命中时的默认 Ask 路径，不会放宽显式 deny。危险命令（`rm -rf`、`git push --force`）根本不在 rtk 的改写面里，因此原样执行、原样受审——danger-guard 没有被绕过。
 - **过不了闸门的那一段被还原回去，其余段照样改写。** `cd x && aws s3 ls && cargo test` 会变成 `cd x && aws s3 ls && rtk cargo test`：rtk 会把每一段它认得的都加上前缀，所以插件把那几段原样放回，而不是整条交回。闸门按**段**判，因为 `cd x && git diff` 的首词是 `cd`——按整条判会让整张表失效。它不再做的事是「因为输出会变短就拒绝改写」：`git diff` / `git log` / `ls` / `find` / `grep` 现在照常改写，「输出变短」这个问题归压缩形态管。
-- **`rtk pipe` 处理失败的 pytest 时保住用例名，但不一定保住断言正文。** 护栏检查「有没有成功声明」与「失败行还在不在」；一个两者都过、却仍然丢了细节的 filter 输出，是 filter 的已知边界，不是护栏的。vitest 那一路不调 rtk，所以不受这条限制（见上面的 `enabledFilters`）。
+- **`rtk pipe` 处理失败的 pytest 时保住用例名，但不一定保住断言正文。** 护栏检查「有没有成功声明」与「失败行还在不在」；一个两者都过、却仍然丢了细节的 filter 输出，是 filter 的已知边界，不是护栏的。本地 Vitest 文本路径直接删除通过行，并保留失败块与汇总；rtk 1.4.0 从报告文件读取 JSON 的能力是另一项上游改进（见上面的 `enabledFilters`）。
+- **项目过滤目前覆盖 rtk 账本，不覆盖插件自有日聚合表。** `commands` 与 `parse_failures` 带 `project_path`，项目范围可在 SQLite 侧精确过滤；`dsh_*` 日聚合表没有工作目录或项目维度，因此压缩形态、插件自身的按日 KPI、原因计数和建议仍按现有全局口径聚合。要让这些指标也按项目拆分，需要先做幂等 schema 迁移、历史回填和查询改造。远程洞察方法当前也拿不到具体会话，项目根取宿主默认工作目录；多会话并行且默认目录不等于当前会话目录时，结果可能不是触发请求的那个项目。
 - **Windows 上 rtk 的 hook 状态目录只能尽力隔离。** 插件给 `rtk hook` 设了 `HOME` / `USERPROFILE` / `APPDATA` / `LOCALAPPDATA`，但 rtk 走 Known Folder API 解析数据目录，这几个变量可能不被读取；pipeline 配置仍由 `RTK_CONFIG_DIR` 钉住。状态文件的隔离尚未在 Windows 真机验证。
 
 ## <img src="https://api.iconify.design/lucide/wrench.svg?color=%23658EFF&height=22" height="22" width="22" align="absmiddle" alt="" /> 开发
@@ -159,7 +162,7 @@ pnpm run check:ci  # 同一条链去掉末尾 check:post —— CI 跑的就是�
 
 在伞工作区里跑 `pnpm --config.verify-deps-before-run=false run smoke dsh-rtk` 会把包装进沙箱 `DSH_HOME`；被接受的判据是 `--dump-config` 的层行。
 
-CI 在 macOS / Linux / Windows 三平台对 rtk 1.3.0 各跑一遍真实 CLI 回路。集成测试在 `PATH` 上有 `rtk` 时会 spawn 真 CLI。设 `DSH_RTK_TEST_MODE=fake` 跳过这些回路，设 `real` 让缺 rtk 直接失败；缺省 `auto` 是装了就跑、没装就跳过。
+CI 在 macOS / Linux / Windows 三平台对 rtk 1.4.0 各跑一遍真实 CLI 回路。集成测试在 `PATH` 上有 `rtk` 时会 spawn 真 CLI。设 `DSH_RTK_TEST_MODE=fake` 跳过这些回路，设 `real` 让缺 rtk 直接失败；缺省 `auto` 是装了就跑、没装就跳过。
 
 ## 反馈
 

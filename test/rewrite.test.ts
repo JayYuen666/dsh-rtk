@@ -1,14 +1,22 @@
 // lib/rewrite.ts 单测：退出码协议（0/3 改写、1 无改写、2 deny、其余原样）+ 结论缓存 + cwd 进 key。
 //
 // 退出码是这一层唯一的真相：`rtk rewrite` 用退出码表达「有没有等价改写」，用 stdout 表达
-// 「改写是什么」。翻译成 `RewriteAttempt` 之后，上层只看到「改写后的命令」或「原样 + 原因」。
+// 「改写是什么」。rc=2 且有说明时由 attempt.message 携带；无说明时仍只记 denied，是否放行
+// 由宿主审批边界决定。
 import { describe, it } from "vitest";
 import assert from "node:assert/strict";
 import { createRewriter } from "../lib/rewrite.ts";
 import { createRewriteCache } from "../lib/rewrite-cache.ts";
 
 /** 一个 `rtk rewrite` 的假回执；`undefined` = spawn 没起来，`Error` = spawn 抛错。 */
-type FakeResult = { exitCode: number | null; stdout: string } | undefined | Error;
+type FakeResult =
+  | {
+      exitCode: number | null;
+      stdout: string;
+      stderr?: string;
+    }
+  | undefined
+  | Error;
 
 // 三个高频字面量提到模块级：`sonarjs(no-duplicate-string)` 在第四次出现时判红。
 const CARGO_TEST = "cargo test";
@@ -66,13 +74,31 @@ describe("退出码协议", () => {
     });
   });
 
-  it("rc=2 deny（~/.claude 的 deny 规则）则原样", async () => {
-    // 本机 `~/.claude/settings.json` 真实存在，插件绝不能因为别人的 deny 规则把命令拦下来——
-    // 最多是「这条不压了」。所以 rc=2 与 rc=1 同等对待。
-    const testHarness = harness([{ exitCode: 2, stdout: "" }]);
+  it("rc=2 无说明时保留 denied 原因，放行决定交给审批层", async () => {
+    const testHarness = harness([{ exitCode: 2, stdout: "", stderr: "" }]);
     assert.deepEqual(await testHarness.rewrite(CARGO_TEST), {
       kind: "original",
       reason: "denied",
+    });
+  });
+
+  it("rc=2 有 stderr 说明时携带 message，不把说明当改写命令", async () => {
+    const testHarness = harness([
+      { exitCode: 2, stdout: "", stderr: "denied by user rule: cargo test" },
+    ]);
+    assert.deepEqual(await testHarness.rewrite(CARGO_TEST), {
+      kind: "original",
+      reason: "denied",
+      message: "denied by user rule: cargo test",
+    });
+  });
+
+  it("rc=2 只有 stdout 时也把非空 stdout 作为拒绝说明", async () => {
+    const testHarness = harness([{ exitCode: 2, stdout: "explicit deny output", stderr: "  " }]);
+    assert.deepEqual(await testHarness.rewrite(CARGO_TEST), {
+      kind: "original",
+      reason: "denied",
+      message: "explicit deny output",
     });
   });
 

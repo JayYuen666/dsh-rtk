@@ -105,6 +105,7 @@ describe("设置卡双语字典", () => {
       // `rtkSelfOversized` 只带被 `rtk gain` 排除的行数。漏登记就等于新增了一条没人守的
       // 插值规则，页脚会原样印出花括号。
       rtkSelfFailures: ["failures", "recovered", "rate"],
+      rtkSelfFailureProjects: ["locations"],
       rtkSelfOversized: ["oversized"],
       // `rtkSelfRecall` 是取回库的体检数：条数 + 磁盘占用。两个占位符都不能省——只印条数
       // 会让「这个库在悄悄长大」这件事看不见。

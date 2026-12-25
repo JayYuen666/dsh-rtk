@@ -12,8 +12,8 @@
  *     rtk 对 prettier 的违例输出会印「All files formatted correctly」，护栏据原始输出里的
  *     warn / issues found 把它拒掉。那条判据若放松，这两行就会放出伪造的成功；
  *   · vitest 的四行（`vitest` / `pnpm test` / `npm test` / `yarn test`）在默认集合里，但那一路
- *     的压缩**不经 rtk**：`host.ts` 的 `modeOf` 把它导到 `lib/vitest-strip.ts` 本地删通过行。
- *     rtk 在 vitest 5 上三层解析全失败（JSON 走了文件），喂原生文本又只剩失败名——两条都不可用。
+ *     的压缩由 `lib/vitest-strip.ts` 本地删通过行完成。rtk 1.4.0 已支持从文件读取 Vitest 5
+ *     JSON 报告；本地路径保留的原因是稳定的终端文本处理，而不是版本兼容兜底。
  *
  * 启用集合装的是 **filter 名**（Config 的 `enabledFilters` 就是这些字符串），不是行 id：
  * 三行 `npm/pnpm/yarn test` 共用 `vitest` 这一个 filter，行 id 与 filter 名不是一一对应。
@@ -48,9 +48,9 @@ export interface PipeEntry {
  *    结果侧是唯一的压缩机会。
  *    让路本身有一条**例外**：改写成 `rtk read <目标>` 而没带切窗参数时，`rtk read` 逐字节
  *    透传（`--level` 默认 `none`），那时不让路——判据在 `lib/dedup.ts` 的 `isVerbatimRewrite`。
- * 2. **`vitest`**：rtk 对它自己那三层解析在 vitest 5 上全线失败，但本包不再依赖 rtk——
- *    `modeOf("vitest")` 把它导到 `lib/vitest-strip.ts` 的本地删行路径，与 rtk 版本无关。
- *    所以它不再需要用户手动勾选：`pnpm test` / `npm test` / `yarn test` 这三种**前缀层改不动**
+ * 2. **`vitest`**：`modeOf("vitest")` 把终端文本导到 `lib/vitest-strip.ts` 的本地删行路径；
+ *    rtk 1.4.0 的 JSON 文件报告能力不改变这条文本压缩路径的职责。
+ *    所以它仍由默认集合启用：`pnpm test` / `npm test` / `yarn test` 这三种**前缀层改不动**
  *    的形态（rtk 的规则要求显式 `run`，实测 rc=1）全部落在这里。
  *
  * 其余 8 项仍留给用户按仓库勾选：`cargo-test` / `pytest` / `ctest` / `tsc` / `mypy` /

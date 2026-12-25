@@ -21,6 +21,12 @@ import type { MessagesCatalog } from "@jayyuen66/dsh-plugin-shared/tool";
  */
 export interface Messages {
   cargoTestWarnHint: string;
+  /** rtk 显式 deny 且没有说明时，发给宿主审批服务的原因。 */
+  rewriteDenyApprovalReason: string;
+  /** rtk 给出 deny 说明时的工具错误模板，`{reason}` 为 rtk 输出。 */
+  rewriteDenyWithReason: string;
+  /** 无 deny 说明且审批未放行时的工具错误模板，`{outcome}` 为审批结果。 */
+  rewriteDenyByApproval: string;
   /** 全文已存为 spill 时附在 `additionalContexts` 里的摘要（官方 `form: "notice"` 的 summary，≤120 字）。 */
   spillSummary: string;
   /**
@@ -73,6 +79,10 @@ export const MESSAGES: MessagesCatalog<Messages> = {
   zh: {
     cargoTestWarnHint:
       "[rtk] cargo test 前缀不保留编译警告；需要看警告请直接跑 cargo build / cargo check",
+    rewriteDenyApprovalReason: "rtk rewrite 返回 deny 且未提供原因。是否允许执行原始命令？",
+    rewriteDenyWithReason: "rtk rewrite 拒绝执行该命令：{reason}",
+    rewriteDenyByApproval:
+      "rtk rewrite 拒绝执行该命令；宿主审批未放行（{outcome}），原命令未执行。",
     spillSummary: "压缩前的完整输出已另存为文件",
     spillLocation: "压缩前的完整输出已存为 {path}。{hint}",
     spillRelaxed: "[rtk] 这一段删掉了 {omitted}；完整原文在 {path}。{hint}",
@@ -160,6 +170,11 @@ export const MESSAGES: MessagesCatalog<Messages> = {
   en: {
     cargoTestWarnHint:
       "[rtk] cargo test prefix drops compile warnings; run cargo build / cargo check to see them",
+    rewriteDenyApprovalReason:
+      "rtk rewrite returned deny without a reason. Allow the original command once?",
+    rewriteDenyWithReason: "rtk rewrite denied this command: {reason}",
+    rewriteDenyByApproval:
+      "rtk rewrite denied this command; host approval did not allow it ({outcome}). The original command was not executed.",
     spillSummary: "The full pre-compression output was saved to a file",
     spillLocation: "The full pre-compression output is stored at {path}. {hint}",
     spillRelaxed: "[rtk] this excerpt dropped {omitted}; the full text is at {path}. {hint}",

@@ -4,6 +4,7 @@
 // B 形态（post-execute 按 filter 压输出，`installPostExecuteListener`）、以及把它们
 // 串起来的 Config 与 `apply`。两个 installer 收**取值函数**（`prefixReadersOf` / `pipeReadersOf`
 // 造出来的那一份），不接收已经读好的值——volatile 字段必须在消费点现读，见那两个工厂的注释。
+import { realpathSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import path from "node:path";
 import Schema from "@deepseek-ai/schemastery";
@@ -67,6 +68,8 @@ import type { PrefixHealth, PrefixMountState } from "./lib/prefix-health.ts";
 import { findOnPath, pipeStructuralReject } from "./lib/prefix-safety.ts";
 import { registerUsageSkill, USAGE_ORDER, USAGE_SECTION } from "./lib/skill.ts";
 import { createRewriter } from "./lib/rewrite.ts";
+import { requestRtkDenyApproval, RtkRewriteDeniedError } from "./lib/rewrite-deny.ts";
+import type { RtkDenyDecision } from "./lib/rewrite-deny.ts";
 import type { RewriteCache } from "./lib/rewrite-cache.ts";
 import { createRewriteCache } from "./lib/rewrite-cache.ts";
 import { resolveWorkdir, restoreGatedSegments, shouldSkipRewrite } from "./lib/rewrite-gate.ts";
@@ -130,9 +133,23 @@ export interface SubprocessFace {
   readonly spawn: (spec: SubprocessSpawnSpec) => SubprocessHandle;
 }
 
-/** 工作目录服务里本插件唯一用到的那个方法。 */
+/** 工作目录服务里本插件用到的成员。 */
 export interface WorkingDirectoryFace {
   readonly ensure: (agent: Agent, signal?: AbortSignal) => Promise<string>;
+  /** 宿主启动时的默认工作目录；远程洞察没有工具调用 agent 时的稳定回退。 */
+  readonly defaultDirectory?: string;
+}
+
+function resolveHostProjectDirectory(host: {
+  readonly workingDirectory: WorkingDirectoryFace;
+}): string {
+  const rawDirectory = host.workingDirectory.defaultDirectory ?? process.cwd();
+  try {
+    return realpathSync(rawDirectory);
+  } catch {
+    // gates-allow: 目录不存在、无权限或实时文件系统错误时沿用原值；rtk 上游的 canonicalize 也会回退原路径。
+    return rawDirectory;
+  }
 }
 
 /**
@@ -361,7 +378,6 @@ export interface PrefixOptions {
    * 是假话。取值的差别必须收在这一层：消费点每次现读，才与 `enabled` 的口径一致。
    */
   readonly denyCommands: () => readonly string[];
-  readonly vitestMaxMajor: number;
   readonly rewriteTimeoutMs: number;
   readonly warnHint: () => boolean;
   /** `RTK_REWRITE_HOST` 的取值；空串 = 不设该变量。 */
@@ -746,6 +762,11 @@ type PrefixPlan =
       readonly latencyMs: number;
       readonly families: readonly string[];
       readonly workdir: string;
+    }
+  | {
+      readonly kind: "denied";
+      readonly message: string;
+      readonly outcome: "denied-message" | RtkDenyDecision["outcome"];
     };
 
 /**
@@ -753,6 +774,49 @@ type PrefixPlan =
  * 也让「哪些出口是直通」在文件里一眼数得出来。
  */
 const PASS_THROUGH: PrefixPlan = { kind: "pass-through" };
+
+async function deniedPrefixPlan(
+  ctx: PrefixContext,
+  exec: ToolRunContext,
+  message: string | undefined,
+  messages: ReturnType<PrefixDeps["messages"]>,
+): Promise<PrefixPlan> {
+  if (message !== undefined) {
+    return {
+      kind: "denied",
+      outcome: "denied-message",
+      message: messages.rewriteDenyWithReason.replace("{reason}", message),
+    };
+  }
+
+  let approvalService: unknown;
+  const getApproval = ctx.get;
+  if (typeof getApproval === "function") {
+    try {
+      approvalService = getApproval.call(ctx, "approval");
+    } catch {
+      // gates-allow: 读取审批服务失败按缺失处理，后续请求会失败关闭。
+      approvalService = undefined;
+    }
+  }
+
+  const approval = await requestRtkDenyApproval({
+    approval: approvalService,
+    agent: exec.agent,
+    toolName: exec.name,
+    callId: exec.callId,
+    reason: messages.rewriteDenyApprovalReason,
+    signal: exec.signal,
+  });
+  if (approval.allowed) {
+    return PASS_THROUGH;
+  }
+  return {
+    kind: "denied",
+    outcome: approval.outcome,
+    message: messages.rewriteDenyByApproval.replace("{outcome}", approval.outcome),
+  };
+}
 
 /**
  * 一次遮蔽调用的判断段：读命令串 → 算工作目录 → 过闸门 → 跑改写 → 校验形状。
@@ -809,8 +873,6 @@ async function planPrefixRewrite(
   // 就改写什么，输出变短是缩略该做的事，不是拒绝改写的理由。
   const gateOptions: RewriteGateOptions = {
     denyCommands: options.denyCommands(),
-    cwd,
-    vitestMaxMajor: options.vitestMaxMajor,
   };
   const skip = shouldSkipRewrite(raw, gateOptions);
   if (skip !== undefined) {
@@ -863,7 +925,12 @@ async function planPrefixRewrite(
         latencyMs,
       });
     }, options.log);
-    return PASS_THROUGH;
+
+    if (attempt.reason !== "denied") {
+      return PASS_THROUGH;
+    }
+
+    return deniedPrefixPlan(ctx, exec, attempt.message, deps.messages());
   }
   // P1~P4：改写结果必须只是「在原命令前面加 rtk」那一种形状，其余一律丢弃、原样执行。
   //
@@ -944,12 +1011,15 @@ async function runShadowedBash(input: {
     input.args,
     input.exec,
   );
+  if (plan.kind === "denied") {
+    throw new RtkRewriteDeniedError(plan.message);
+  }
   if (plan.kind === "pass-through") {
     // `rtk recall <hash>` 是**取回**而不是改写：它属于 already-rtk，走不到下面那条
     // `withRtkLedgerEnv`。但 rtk 折叠输出时把中段写进 dsh 的 `recall.db`，裸 `rtk recall`
     // 只会去用户的全局库找，模型拿到的 `[+N hidden: rtk recall <hash>]` 就取不回来。
     // 这里只给真正的 `rtk recall` 段补两个库路径：`RTK_RECALL_DB` 负责取回，`RTK_DB_PATH`
-    // 让 1.3.0 把这次取回记进 dsh 的 recall_events；不把同一条复合命令里的 `rtk gain`
+    // 让 1.4.0 把这次取回记进 dsh 的 recall_events；不把同一条复合命令里的 `rtk gain`
     // 等段引到 dsh 账本，其它段与整条参数原样带回。
     return passthroughWithRecall(input);
   }
@@ -1273,7 +1343,7 @@ export function installPrefixShadow(
  * B 形态的装配参数。同样只收已解析的值：volatile 与非 volatile 的读法差别留在 `apply` 一处。
  *
  * `forms` 里没有 `pipe` 时监听器仍在栈上，但 `decide` 每次现读 forms 并原样放行。默认形态
- * 不含 pipe 是刻意的：等官方补上 vitest 5 这类缺口后再打开（用户裁定）。
+ * 默认不含 pipe 是刻意的（用户裁定）：两种形态都会让模型看到的输出与本机原生命令不同。
  */
 export interface PipeOptions {
   /**
@@ -1457,8 +1527,9 @@ interface PipePlan {
    * `rtk` = spawn 一次 `rtk pipe -f <filter>`；`strip` = 本包原地删掉 vitest 的通过行；
    * `window` = 本包在内存里给日志类输出套一层头尾窗口（`lib/output-window.ts`）。
    *
-   * 前两支存在的原因是 rtk 自己的解析器在这两种形状上要么吃掉断言（vitest 5 走 Tier2 正则，
-   * 实测 4 个失败的 `AssertionError` 计数 4→0），要么根本没有对应的 filter。
+   * 前两支由本包自己处理：`strip` 直接在模型本来会看到的终端文本上删通过行（rtk 1.4.0 起已能从
+   * JSON 报告文件读取 Vitest 5 结果，这一支不再是版本兼容兜底）；`window` 对应 rtk 根本没有的
+   * 日志类 filter。
    * `window` 那一支的理由更直接：**rtk 的 `read` 在默认档位下逐字节透传**（`--level none`，
    * 实测 `rtk read ps-native.txt` 与原生 md5 相同），`rtk pipe` 也没有 `cat`/日志这档 filter，
    * 所以日志类输出要压只能由本包自己做——顺带把省掉的那段原文落进 spill，取回路径与其余路径一致。
@@ -1640,11 +1711,10 @@ function recordSkip(input: BaseContext, decision: Extract<PipeDecision, { kind: 
 /**
  * 这一条 filter 的压缩落在哪一侧。
  *
- * `vitest` 一律走 `strip`，**与 vitest 主版本无关**。理由不是「5.x 有 bug，4.x 没有」：
- * 实测 5.x 上 rtk 三级解析全失败、只回一行通告；而 4.x 上它虽然能把 JSON 解开，代价是
- * 走 `--reporter=json` + 结构化摘要，真实的通过行与失败细节仍要被它自己的渲染重写一遍。
- * 本地删行的输入是**模型本来就会看到的那份文本**，删掉的只有 `✓` 行——失败块逐字不动，
- * 也不依赖 rtk 的版本行为。一条路径胜过两条，所以版本门在 B 形态这一侧不再需要。
+ * `vitest` 一律走 `strip`，**与 vitest 主版本及 rtk 版本无关**：rtk 1.4.0 起已能从 JSON 报告
+ * 文件读取 Vitest 5 结果，但那条路要 `--reporter=json` 与报告文件，输出还要经 rtk 自己的渲染
+ * 再写一遍。本地删行的输入是**模型本来就会看到的那份文本**，删掉的只有 `✓` 行——失败块逐字
+ * 不动，也不落报告文件。一条路径胜过两条，所以版本门在 B 形态这一侧不再需要。
  */
 function modeOf(filter: string): PipeMode {
   let mode: PipeMode = "rtk";
@@ -2181,8 +2251,8 @@ async function hookedTextOf(input: RenderInput): Promise<string | undefined> {
  *
  * 四支各有一条不 spawn 的理由，也各有一个「拿不到」的语义：
  *
- * - `strip`（vitest）不 spawn：只在内存里删掉 `✓` 通过行。rtk 在 vitest 上拿不到可用的结构化
- *   输入（见 `lib/vitest-strip.ts` 的头注释），而模型本来会看到的就是这份纯文本——删通过行是
+ * - `strip`（vitest）不 spawn：只在内存里删掉 `✓` 通过行。rtk 1.4.0 的 Vitest 5 路径要落
+ *   JSON 报告并经自身渲染（见 `lib/vitest-strip.ts` 的头注释），而模型本来会看到的就是这份纯文本——删通过行是
  *   「同一份文本变短」，不是「换一条渲染路径重新描述结果」。一行没删掉时它会返回与输入等长的
  *   文本，由护栏的 `low-gain` 判掉。
  * - `window`（日志）不 spawn：`rtk pipe` 里根本没有日志/`cat` 这档 filter，`rtk read` 的默认档位
@@ -2464,8 +2534,9 @@ const configSchema = Schema.object({
   warnHint: Schema.boolean().default(true).volatile(),
   /**
    * `RTK_REWRITE_HOST` 的取值；空串 = **不设这个环境变量**（默认，推荐）。
-   * 填 `openclaw` 可让 rtk 不再读 `~/.claude/settings*.json` 的权限规则（实测只有 openclaw
-   * 会把审批权交给 delegate）。不填它也能用——rc=2 一律按原样执行，插件不会因此拦命令。
+   * 填 `openclaw` 只在 rtk 无规则命中、使用默认 Ask 时把审批交给宿主；rtk 仍读取
+   * `~/.claude/settings*.json` 规则，显式 Allow、Deny、Ask、Defer 不受该变量影响。
+   * rc=2 是 deny：有原因时直接失败，无原因时仅接受宿主一次性授权。
    */
   rewriteHostEnv: Schema.string().default("").volatile(),
   /** B 形态 rtk pipe 的超时。部署级预算项：跟着仓库规模调，不是用户日常旋钮。 */
@@ -2474,8 +2545,6 @@ const configSchema = Schema.object({
   rewriteTimeoutMs: Schema.natural().min(1).default(2000),
   /** 改写结论缓存条数（key 含 cwd）。 */
   rewriteCacheSize: Schema.natural().min(1).default(256),
-  /** vitest 主版本上界：主版本 < 它才允许改写（5.x 上 rtk 的解析器已失效）。 */
-  vitestMaxMajor: Schema.natural().min(1).default(5),
   /** 诊断日志。默认 off：热路径上不打印。 */
   logFilterMode: Schema.union(["off", "on"]).default("off"),
 });
@@ -2483,7 +2552,7 @@ const configSchema = Schema.object({
 export { configSchema as Config };
 
 /**
- * `apply` 收到的配置面。**十一项 volatile 是引用（要 `.get()`），五项非 volatile 是普通值**——
+ * `apply` 收到的配置面。**十一项 volatile 是引用（要 `.get()`），四项非 volatile 是普通值**——
  * 这个差别是官方 `.volatile()` 的语义（`SchemaOutput<T, 'volatile'> = Volatile<T | undefined>`），
  * 不是本包自选。声明里把 volatile 的值写成 `| undefined`：官方 `Volatile.get()` 的 d.ts 原文是
  * 「including undefined for an absent value」，条目没被 volatile 投影 / 宿主退化时交回来的就是空引用，
@@ -2501,11 +2570,10 @@ export interface Config {
   windowTailLines: Volatile<number | undefined>;
   warnHint: Volatile<boolean | undefined>;
   rewriteHostEnv: Volatile<string | undefined>;
-  /** 以下五项是部署级预算项：普通值，改 cordis.yml 的 `config:` 后重启生效。 */
+  /** 以下四项是部署级预算项：普通值，改 cordis.yml 的 `config:` 后重启生效。 */
   pipeTimeoutMs: number;
   rewriteTimeoutMs: number;
   rewriteCacheSize: number;
-  vitestMaxMajor: number;
   logFilterMode: "off" | "on";
 }
 
@@ -3009,7 +3077,7 @@ function apply(ctx: unknown, config: Config): void {
    * 版本门：探到「低于下限」时两层都退回原样执行。
    *
    * `probed === undefined`（还在探 / 探不到）时**放行**——放行才是保守的一侧吗？这里刻意
-   * 与前缀层的装配期门禁分开：rtk 装得到、pipe 跑得动，就让它工作；只有明确读到「低于 1.3.0」
+   * 与前缀层的装配期门禁分开：rtk 装得到、pipe 跑得动，就让它工作；只有明确读到「低于 1.4.0」
    * 才停手。README 承诺的正是这一条（「below that it reports the version it found and does
    * nothing」），而卡片上那句「请升级 rtk 后再打开压缩」也只有这一条能让它成真。
    */
@@ -3027,7 +3095,6 @@ function apply(ctx: unknown, config: Config): void {
     {
       ...prefixReadersOf(config, supported),
       forms: formsReaderOf(config),
-      vitestMaxMajor: config.vitestMaxMajor,
       rewriteTimeoutMs: config.rewriteTimeoutMs,
       log: diag,
       // 故障播报不走 `diag`：后者默认是 `undefined`，而「记账链断了」必须在默认配置下可见。
@@ -3084,6 +3151,7 @@ function apply(ctx: unknown, config: Config): void {
     prefixPtc: () => prefixPtc,
     // 现读而不是快照：`enabledForms` 是 volatile，卡片改完下一次读页面就该按新值算。
     prefixHealth: prefixHealthReaderOf(config, supported, prefixMounted),
+    resolveProjectDirectory: () => resolveHostProjectDirectory(host),
     enabledFilters: () => [...withDefault(config.enabledFilters.get(), DEFAULT_ENABLED_FILTERS)],
     // 读面读不出来时留一行：那是「窗口里没有数据」与「库读不到」的唯一区别，
     // 而这个区别在界面上只体现为一句空窗口。

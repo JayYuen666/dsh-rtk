@@ -19,7 +19,7 @@ type Today = Response["today"]["prefix"];
 const PIPE = "pipe";
 const CARGO_TEST = "cargo test";
 const CARGO_FILTER = "cargo-test";
-const REPO = "/repo";
+const REPO = "repo";
 const DAY = "2026-11-15";
 
 const TODAY: Today = {
@@ -50,6 +50,8 @@ function response(): Response {
     form: PIPE,
     rangeDays: 30,
     granularity: "day",
+    scope: "all",
+    project: { scope: "all", available: true },
     availability: { prefix: "ok", pipe: "ok", reasons: [] },
     today: { prefix: TODAY, pipe: TODAY },
     totals: {
@@ -107,6 +109,15 @@ function response(): Response {
     rtkSelf: {
       parseFailures: 0,
       recovered: 0,
+      failureLocations: [{ projectPath: "src/lib", count: 2, recovered: 1 }],
+      recentFailures: [
+        {
+          timestamp: "2026-11-15T12:00:00.000Z",
+          command: "rtk ./src/a.ts",
+          recovered: false,
+          location: "src",
+        },
+      ],
       oversized: 0,
       recallEntries: 0,
       recallBytes: 0,
@@ -138,6 +149,38 @@ describe("insights request schema", () => {
       assert.equal(InsightsRequestSchema.safeParse(each).success, false);
     }
   });
+
+  it("scope 缺省为 all，只接受枚举；客户端不能传任意项目路径", () => {
+    const parsed = InsightsRequestSchema.parse({
+      form: PIPE,
+      rangeDays: 7,
+      granularity: "day",
+    });
+    assert.equal(parsed.scope, "all");
+
+    for (const scope of ["all", "project"]) {
+      assert.equal(
+        InsightsRequestSchema.safeParse({
+          form: PIPE,
+          rangeDays: 7,
+          granularity: "day",
+          scope,
+        }).success,
+        true,
+      );
+    }
+    for (const scope of ["/Users/alice/project", "../secret", "project/"]) {
+      assert.equal(
+        InsightsRequestSchema.safeParse({
+          form: PIPE,
+          rangeDays: 7,
+          granularity: "day",
+          scope,
+        }).success,
+        false,
+      );
+    }
+  });
 });
 
 describe("insights response schema", () => {
@@ -153,6 +196,69 @@ describe("insights response schema", () => {
   it("lastEvent 与 legacy 都可以是 null", () => {
     const clean = { ...response(), lastEvent: null, legacy: null };
     assert.equal(InsightsResponseSchema.parse(clean).lastEvent, null);
+  });
+
+  it("旧版响应缺少 scope/project/recentFailures 时仍可解析", () => {
+    const raw = response();
+    const legacy = {
+      ...raw,
+      scope: undefined,
+      project: undefined,
+      rtkSelf: {
+        ...raw.rtkSelf,
+        failureLocations: undefined,
+        recentFailures: undefined,
+      },
+    };
+    const parsed = InsightsResponseSchema.parse(legacy);
+    assert.equal(parsed.scope, undefined);
+    assert.equal(parsed.project, undefined);
+    assert.equal(parsed.rtkSelf.recentFailures, undefined);
+  });
+
+  it("project 不可用原因与最近失败的可选 location 能通过", () => {
+    const raw = response();
+    const parsed = InsightsResponseSchema.parse({
+      ...raw,
+      scope: "project",
+      project: {
+        scope: "project",
+        available: false,
+        reason: "working-directory-unavailable",
+      },
+      rtkSelf: {
+        ...raw.rtkSelf,
+        recentFailures: [
+          {
+            timestamp: "2026-11-15T12:00:00.000Z",
+            command: "rtk ./src/a.ts",
+            recovered: true,
+          },
+        ],
+      },
+    });
+    assert.equal(parsed.project?.reason, "working-directory-unavailable");
+    assert.equal(parsed.rtkSelf.recentFailures?.[0]?.location, undefined);
+  });
+
+  it.each([
+    ["workdir", "/Users/alice/project/src"],
+    ["lastEvent", "/home/alice/project"],
+    ["failureLocation", String.raw`C:\Users\alice\project`],
+    ["recentLocation", "~/project/src"],
+  ])("拒绝 %s 中的绝对路径或主目录形式", (field, badPath) => {
+    const raw = response();
+    const broken = structuredClone(raw);
+    if (field === "workdir") {
+      broken.workdirs[0]!.path = badPath;
+    } else if (field === "lastEvent") {
+      broken.lastEvent!.workdir = badPath;
+    } else if (field === "failureLocation") {
+      broken.rtkSelf.failureLocations![0]!.projectPath = badPath;
+    } else {
+      broken.rtkSelf.recentFailures![0]!.location = badPath;
+    }
+    assert.equal(InsightsResponseSchema.safeParse(broken).success, false);
   });
 
   it("拒绝未知 availability 状态（布尔化会把「怎么修」丢掉）", () => {

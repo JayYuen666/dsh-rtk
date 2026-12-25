@@ -11,7 +11,7 @@
      xml:lang='zh-CN'>
 
   <title id='dshri-title'>DSH 插件 · 洞察与账本：两种形态分开统计，一本私有账</title>
-  <desc id='dshri-desc'>rtk 洞察页把 prefix 改写与 pipe 压缩分开统计，支持 7、30、90 天窗口和日、周、月粒度，展示 KPI、节省率或覆盖率、未压缩原因、命令与 filter 及工作目录明细和建议。私有账本位于 $DSH_HOME/rtk/：history.db、recall.db、config/pipeline.toml，rtk hook 另有 hook.db。清零需二次确认，只清 history.db 里的 rtk 六张表（1.2.1 五张）与 dsh_* 表，不动全局 rtk gain，也不动 recall.db。</desc>
+  <desc id='dshri-desc'>rtk 洞察页把 prefix 改写与 pipe 压缩分开统计，支持 7、30、90 天窗口和日、周、月粒度，以及全部 / 当前项目切换，展示 KPI、节省率或覆盖率、未压缩原因、命令与 filter 及工作目录明细和建议。私有账本位于 $DSH_HOME/rtk/：history.db、recall.db、config/pipeline.toml，rtk hook 另有 hook.db。清零需二次确认，只清 history.db 里的 rtk 六张表（1.2.1 五张）与 dsh_* 表，不动全局 rtk gain，也不动 recall.db。</desc>
 
   <style>
     /* ==================== 基础样式 / 浅色主题 ==================== */
@@ -227,7 +227,7 @@
         <path d='M7 3v4M17 3v4M3 10h18M7 14h2M13 14h2M7 17h2'/>
       </g>
       <text x='56' y='23' class='h3'>窗口 · 粒度</text>
-      <text x='56' y='46' class='body'>日 / 周 / 月；KPI、节省率或覆盖率</text>
+      <text x='56' y='46' class='body'>日 / 周 / 月；全部 / 当前项目；KPI</text>
 
       <rect class='neutral' x='402' y='17' width='124' height='26' rx='8'/>
       <text x='464' y='34.5' class='label body'>7 / 30 / 90 天</text>

@@ -13,6 +13,7 @@ import { afterAll, describe, it } from "vitest";
 import type { ToolHostId } from "@deepseek-ai/dsh-tools";
 
 import { WINDOW_FILTER } from "../lib/command-filter.ts";
+import { MESSAGES } from "../lib/messages.ts";
 import { startPipeHost } from "./integration/host-stack.ts";
 import type { SpillStoreStub } from "./integration/host-stack.ts";
 
@@ -730,6 +731,7 @@ describe("b 形态监听器", () => {
       spillStore: store,
       filters: ["git-log"],
       messages: () => ({
+        ...MESSAGES.zh,
         cargoTestWarnHint: "",
         spillSummary: SPILL_SUMMARY_TEXT,
         spillLocation: SPILL_LOCATION_TEXT,
@@ -800,6 +802,7 @@ describe("b 形态监听器", () => {
       spillStore: store,
       stdoutCapBytes: () => 320,
       messages: () => ({
+        ...MESSAGES.zh,
         cargoTestWarnHint: "",
         spillSummary: SPILL_SUMMARY_TEXT,
         spillLocation: SPILL_LOCATION_TEXT,
@@ -876,6 +879,7 @@ describe("b 形态监听器", () => {
       pipe: { exitCode: 0, stdout: PIPED },
       spillStore: store,
       messages: () => ({
+        ...MESSAGES.zh,
         cargoTestWarnHint: "",
         spillSummary: SPILL_SUMMARY_TEXT,
         // type-escape: 真宿主实测漏过 spillLocation 那一格，类型面不容 undefined，缺省态只能这样构造

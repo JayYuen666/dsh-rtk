@@ -11,7 +11,7 @@
      class='rki-copy'>
 
   <title id='dsh-rki-title'>DSH plugin · Insights and ledgers: two forms counted apart, one private ledger</title>
-  <desc id='dsh-rki-desc'>The rtk Insights page keeps prefix rewrites and pipe compression separate, supports 7, 30 and 90 day windows with day, week and month grains, and shows KPIs, saving or coverage charts, skip reasons, command and filter and workdir detail, plus suggestions. Private ledgers live under $DSH_HOME/rtk/: history.db, recall.db, config/pipeline.toml; rtk hook has its own hook.db. Reset needs a second confirmation and clears only rtk's six tables (five in 1.2.1) and dsh_* tables in history.db, never global rtk gain or recall.db.</desc>
+  <desc id='dsh-rki-desc'>The rtk Insights page keeps prefix rewrites and pipe compression separate, supports 7, 30 and 90 day windows with day, week and month grains, and an all-project / current-project switch, and shows KPIs, saving or coverage charts, skip reasons, command and filter and workdir detail, plus suggestions. Private ledgers live under $DSH_HOME/rtk/: history.db, recall.db, config/pipeline.toml; rtk hook has its own hook.db. Reset needs a second confirmation and clears only rtk's six tables (five in 1.2.1) and dsh_* tables in history.db, never global rtk gain or recall.db.</desc>
 
   <style>
     /* Typography */
@@ -260,7 +260,7 @@
       </g>
 
       <text x='60' y='31' class='rki-key rki-ink'>Window · grain</text>
-      <text x='60' y='54'>Day / week / month; KPI, saving or coverage</text>
+      <text x='60' y='54'>Day / week / month; all / current project; KPI</text>
 
       <rect x='444' y='25' width='112' height='26' rx='8' class='rki-soft'/>
       <text x='500' y='43' class='rki-tag rki-muted'>7 / 30 / 90d</text>

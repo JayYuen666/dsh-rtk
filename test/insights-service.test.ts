@@ -50,6 +50,8 @@ const FAMILY_CARGO = "cargo test";
 const FAMILY_GIT = "git status";
 const WORKDIR_APP = "/repo/app";
 const WORKDIR_LIB = "/repo/lib";
+const OTHER_REPO = "/other/repo";
+const RECENT_FAILURE_TIME = "2026-11-15T12:0:00.000Z";
 const REASON_SUCCESS = "success";
 const REASON_TOO_SMALL = "too-small";
 const REASON_GUARD_LOW_GAIN = "guard:low-gain";
@@ -318,7 +320,7 @@ const ledgerOf = (result: Partial<PrefixLedgerResult> = {}, seen?: LedgerSeen): 
       commands: [],
       workdirs: [],
       dataStart: null,
-      failures: { total: 0, recovered: 0 },
+      failures: { total: 0, recovered: 0, locations: [], recent: [] },
       oversized: 0,
       recall: { entries: 0, bytes: 0 },
       recallEvents: { events: 0, tokens: 0 },
@@ -332,6 +334,17 @@ const ledgerOf = (result: Partial<PrefixLedgerResult> = {}, seen?: LedgerSeen): 
     return Promise.resolve();
   },
 });
+
+function ledgerWithRoots(result: Partial<PrefixLedgerResult>, roots: string[]): RtkLedger {
+  const base = ledgerOf(result);
+  return {
+    ...base,
+    read: async (request, projectRootArg) => {
+      roots.push(projectRootArg ?? "");
+      return base.read(request, projectRootArg);
+    },
+  };
+}
 
 /**
  * 「库打不开」那一位。
@@ -565,7 +578,7 @@ describe("insights：pipe 回声", () => {
     );
     assert.deepEqual(
       response.workdirs.map((row) => row.path),
-      [WORKDIR_APP, WORKDIR_LIB, UNKNOWN],
+      ["repo/app", "repo/lib", UNKNOWN],
     );
     const [top] = response.filters;
     assert.ok(top !== undefined);
@@ -888,7 +901,7 @@ describe("insights：prefix 回声", () => {
     assert.equal(cargo.coveragePct, 0, "账本不知道 bash 调用数，给 0 不编一个");
     assert.deepEqual(
       response.workdirs.map((row) => row.path),
-      [WORKDIR_APP, WORKDIR_LIB],
+      ["repo/app", "repo/lib"],
     );
     assert.deepEqual(response.skipReasons, [
       { reason: "deny-table", count: 2 },
@@ -936,6 +949,212 @@ describe("insights：prefix 回声", () => {
   });
 });
 
+describe("project 范围与隐私收敛", () => {
+  const projectRoot = "/Users/alice/dev/dsh-rtk";
+  const projectRequest: InsightsRequest = {
+    ...PREFIX_REQUEST,
+    scope: "project",
+  };
+
+  it("project 作用域把根传给账本，最近命令与位置全部相对化并截断", async () => {
+    const roots: string[] = [];
+    const longCommand = `rtk inspect --output ${"x".repeat(80)} ${projectRoot}/src/a`;
+    const ledger = ledgerWithRoots(
+      {
+        failures: {
+          total: 3,
+          recovered: 1,
+          locations: [
+            { projectPath: `${projectRoot}/src`, count: 2, recovered: 1 },
+            { projectPath: OTHER_REPO, count: 1, recovered: 0 },
+          ],
+          recent: [
+            {
+              timestamp: RECENT_FAILURE_TIME,
+              rawCommand: `rtk ${projectRoot}/src/a.ts`,
+              recovered: false,
+              projectPath: `${projectRoot}/src`,
+            },
+            {
+              timestamp: "2026-11-15T11:59:00.000Z",
+              rawCommand: `cd /Users/alice/secret && ${longCommand}`,
+              recovered: true,
+              projectPath: OTHER_REPO,
+            },
+            {
+              timestamp: "2026-11-15T11:58:00.000Z",
+              rawCommand: "rtk plain",
+              recovered: true,
+              projectPath: "",
+            },
+          ],
+        },
+      },
+      roots,
+    );
+    const resolveCalls: string[] = [];
+    const service = createInsightsService(
+      depsOf({
+        ledger,
+        resolveProjectDirectory: async () => {
+          resolveCalls.push("called");
+          return projectRoot;
+        },
+      }),
+    );
+
+    const response = await service.insights(projectRequest);
+
+    assert.deepEqual(roots, [projectRoot]);
+    assert.deepEqual(resolveCalls, ["called"]);
+    assert.equal(response.scope, "project");
+    assert.deepEqual(response.project, {
+      scope: "project",
+      available: true,
+      name: "dsh-rtk",
+    });
+    assert.deepEqual(response.rtkSelf.failureLocations, [
+      { projectPath: "src", count: 2, recovered: 1 },
+      { projectPath: "<other-project>", count: 1, recovered: 0 },
+    ]);
+    const failures = response.rtkSelf.recentFailures;
+    assert.ok(failures !== undefined);
+    assert.equal(failures.length, 3);
+    const [first, second, third] = failures;
+    assert.ok(first !== undefined);
+    assert.ok(second !== undefined);
+    assert.ok(third !== undefined);
+    assert.deepEqual(first, {
+      timestamp: RECENT_FAILURE_TIME,
+      command: "rtk ./src/a.ts",
+      recovered: false,
+      location: "src",
+    });
+    assert.equal(second.location, "<other-project>");
+    assert.match(second.command, /^cd <path> && rtk inspect --output /u);
+    assert.ok(second.command.length <= 41);
+    assert.equal("location" in third, false);
+
+    const json = JSON.stringify(response);
+    assert.ok(!json.includes(projectRoot));
+    assert.ok(!json.includes("/Users/alice"));
+    assert.ok(!json.includes(OTHER_REPO));
+    assert.ok(!json.includes("/Users/alice/secret"));
+  });
+
+  it("all 作用域不解析项目目录、不按根过滤，但仍收敛绝对路径和主目录", async () => {
+    const roots: string[] = [];
+    let resolverCalls = 0;
+    const ledger = ledgerWithRoots(
+      {
+        failures: {
+          total: 2,
+          recovered: 1,
+          locations: [{ projectPath: `${projectRoot}/src`, count: 1, recovered: 1 }],
+          recent: [
+            {
+              timestamp: RECENT_FAILURE_TIME,
+              rawCommand: "rtk run /opt/rtk/bin/tool /Users/alice/secret",
+              recovered: false,
+              projectPath: projectRoot,
+            },
+          ],
+        },
+      },
+      roots,
+    );
+    const service = createInsightsService(
+      depsOf({
+        ledger,
+        resolveProjectDirectory: () => {
+          resolverCalls += 1;
+          return projectRoot;
+        },
+      }),
+    );
+
+    const response = await service.insights(PREFIX_REQUEST);
+
+    assert.deepEqual(roots, [""]);
+    assert.equal(resolverCalls, 0);
+    assert.equal(response.scope, "all");
+    assert.deepEqual(response.project, { scope: "all", available: true });
+    assert.deepEqual(response.rtkSelf.failureLocations, [
+      { projectPath: "dsh-rtk/src", count: 1, recovered: 1 },
+    ]);
+    const allFailures = response.rtkSelf.recentFailures;
+    assert.ok(allFailures !== undefined);
+    const [firstFailure] = allFailures;
+    assert.ok(firstFailure !== undefined);
+    assert.equal(firstFailure.command, "rtk run <path> <path>");
+    assert.equal(firstFailure.location, "dev/dsh-rtk");
+    const json = JSON.stringify(response);
+    assert.ok(!json.includes(projectRoot));
+    assert.ok(!json.includes("/Users/alice"));
+  });
+
+  it.each([
+    ["空字符串", ""],
+    ["非字符串", 42],
+    ["null", null],
+  ])("工作目录不可用（%s）时不回退全局数据", async (_label, value) => {
+    const roots: string[] = [];
+    const ledger = ledgerWithRoots({}, roots);
+    const service = createInsightsService(
+      depsOf({
+        ledger,
+        resolveProjectDirectory: () => value,
+      }),
+    );
+
+    const response = await service.insights(projectRequest);
+
+    assert.deepEqual(roots, []);
+    assert.equal(response.scope, "project");
+    assert.deepEqual(response.project, {
+      scope: "project",
+      available: false,
+      reason: "working-directory-unavailable",
+    });
+    assert.equal(response.availability.prefix, "missing");
+    assert.equal(response.availability.pipe, "ok");
+    assert.deepEqual(response.availability.reasons, ["projectScopeUnavailable"]);
+    assert.equal(response.rtkSelf.parseFailures, 0);
+    assert.equal("recentFailures" in response.rtkSelf, false);
+  });
+
+  it("工作目录解析抛错时同样降级；pipe 形态给出空项目数据", async () => {
+    const service = createInsightsService(
+      depsOf({
+        resolveProjectDirectory: async () => {
+          throw new Error("working directory unavailable");
+        },
+      }),
+    );
+
+    const response = await service.insights({
+      ...PIPE_REQUEST,
+      scope: "project",
+    });
+
+    assert.equal(response.form, "pipe");
+    assert.equal(response.scope, "project");
+    assert.equal(response.project?.available, false);
+    assert.deepEqual(response.availability.reasons, ["projectScopeUnavailable"]);
+    assert.deepEqual(response.workdirs, []);
+  });
+
+  it("默认 scope 为 all，旧客户端不传字段时按全部项目聚合", async () => {
+    const roots: string[] = [];
+    const service = createInsightsService(depsOf({ ledger: ledgerWithRoots({}, roots) }));
+
+    const response = await service.insights(PREFIX_REQUEST);
+
+    assert.equal(response.scope, "all");
+    assert.deepEqual(roots, [""]);
+  });
+});
+
 describe("库打不开时的读面（store === undefined）", () => {
   it("pipe 回执给空表，而不是抛异常", async () => {
     const service = createInsightsService(depsOf({ store: NO_STORE }));
@@ -962,6 +1181,35 @@ describe("库打不开时的读面（store === undefined）", () => {
     // 日表读不到，所以计数是 0——但 token 仍在：它们来自账本。
     assert.equal(response.totals.bashCalls, 0);
     assert.equal(response.totals.savedTokens, 1500);
+  });
+
+  it("非空项目聚合映射到 rtkSelf，空数组保持旧响应省略", async () => {
+    const withProjects = createInsightsService(
+      depsOf({
+        store: NO_STORE,
+        ledger: ledgerOf({
+          failures: {
+            total: 9,
+            recovered: 4,
+            locations: [
+              { projectPath: "/srv/web", count: 6, recovered: 3 },
+              { projectPath: "/srv/api", count: 3, recovered: 1 },
+            ],
+            recent: [],
+          },
+        }),
+      }),
+    );
+    const response = await withProjects.insights(PREFIX_REQUEST);
+    assert.deepEqual(response.rtkSelf.failureLocations, [
+      { projectPath: "srv/web", count: 6, recovered: 3 },
+      { projectPath: "srv/api", count: 3, recovered: 1 },
+    ]);
+
+    const empty = await createInsightsService(
+      depsOf({ store: NO_STORE, ledger: ledgerOf() }),
+    ).insights(PREFIX_REQUEST);
+    assert.equal("failureLocations" in empty.rtkSelf, false);
   });
 });
 
@@ -1043,7 +1291,7 @@ describe("reset 与 status", () => {
             commands: [],
             workdirs: [],
             dataStart: null,
-            failures: { total: 0, recovered: 0 },
+            failures: { total: 0, recovered: 0, locations: [], recent: [] },
             oversized: 0,
             recall: { entries: 0, bytes: 0 },
             recallEvents: { events: 0, tokens: 0 },
@@ -1063,8 +1311,8 @@ describe("reset 与 status", () => {
       depsOf({ status: () => ({ ...STATUS, rtkVersion: version }) }),
     );
     assert.equal(service.status().rtkVersion, "1.2.3");
-    version = "1.3.0";
-    assert.equal(service.status().rtkVersion, "1.3.0");
+    version = "1.4.0";
+    assert.equal(service.status().rtkVersion, "1.4.0");
   });
 });
 

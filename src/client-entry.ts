@@ -67,6 +67,7 @@ const CARD_AVAILABILITY_KEYS: Readonly<Record<AvailabilityReason, keyof UiMessag
   prefixOff: "availPrefixOff",
   prefixUnmounted: "availPrefixUnmounted",
   pipeUnavailable: "availPipeUnavailable",
+  projectScopeUnavailable: "availProjectScopeUnavailable",
 };
 
 /** bundle 包名。槽位 key 必须用它（owner 派发 `entryKey: pkg.name`），用 `id: rtk` 卡片不渲染。

@@ -7,8 +7,8 @@
 // 比对取结构而不是逐句对译：两份文档的句子本来就不是字面互译（中英术语与详略不同），按文本
 // 比会天天误报；标题层级序列与头部骨架（logo 打头 + HTML h1 + 语言徽章互链）才是可机判的最小信号。
 //
-// 第二组是数字对等：结构对等两处一起写错时它照绿。dsh-rtk 的配置面是十六字段、十一个 volatile、
-// 五个部署级——这三个数在文档里各写一份，任何一处跟不上 schema 都不会让别的用例变红，
+// 第二组是数字对等：结构对等两处一起写错时它照绿。dsh-rtk 的配置面是十五字段、十一个 volatile、
+// 四个部署级——这三个数在文档里各写一份，任何一处跟不上 schema 都不会让别的用例变红，
 // 所以这里把「文档那句数字 = 导出的 Config 实际形状」钉成断言。
 import { readFile } from "node:fs/promises";
 import path from "node:path";
@@ -233,8 +233,8 @@ describe("两份文档声明的配置表数字与实际 schema 对齐", () => {
     // 从 schema 派生等于让被测对象自己给自己作证。
     assert.equal(
       shape.total,
-      16,
-      `Config 字段数变了：spec §2.8 是 14 项 + 0.2.2 的日志窗口两枚 = 16，实际 ${shape.total}`,
+      15,
+      `Config 字段数变了：移除 rtk 1.4.0 不再需要的 vitest 主版本门后应为 15 项，实际 ${shape.total}`,
     );
     assert.equal(
       shape.volatile,
@@ -244,7 +244,7 @@ describe("两份文档声明的配置表数字与实际 schema 对齐", () => {
     assert.equal(
       shape.defaulted,
       shape.total - 1,
-      "enabled 没有静态默认值（跟随 rtk 就绪状态）；其余 15 个字段都必须带内置默认值",
+      "enabled 没有静态默认值（跟随 rtk 就绪状态）；其余 14 个字段都必须带内置默认值",
     );
     const claims: readonly {
       readonly label: string;
@@ -298,12 +298,11 @@ describe("两份文档声明的配置表数字与实际 schema 对齐", () => {
     }
   });
 
-  it("readme 设置表只列五个非 volatile 部署值，不重复卡上字段", async () => {
+  it("readme 设置表只列四个非 volatile 部署值，不重复卡上字段", async () => {
     const deploymentFields = [
       "pipeTimeoutMs",
       "rewriteTimeoutMs",
       "rewriteCacheSize",
-      "vitestMaxMajor",
       "logFilterMode",
     ];
     // type-escape: README 设置表的字段数靠运行期 dict 数出来，公开类型面没有它

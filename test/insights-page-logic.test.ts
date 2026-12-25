@@ -41,9 +41,13 @@ import {
   overviewHasData,
   latencyLineOf,
   rangeKeyOf,
+  recentFailureTimeOf,
   recentTitleKeyOf,
   requestOf,
   rtkSelfLinesOf,
+  SCOPES,
+  scopeKeyOf,
+  withScope,
   savedValuesOf,
   savingsValuesOf,
   showCoverage,
@@ -111,22 +115,34 @@ const EVENT: LastEvent = {
 
 describe("页面状态", () => {
   it("首屏是改写形态 + 7 天 + 按日，且请求逐字搬这三位", () => {
-    assert.deepEqual(INITIAL_STATE, { form: "prefix", rangeDays: 7, granularity: "day" });
+    assert.deepEqual(INITIAL_STATE, {
+      form: "prefix",
+      rangeDays: 7,
+      granularity: "day",
+      scope: "all",
+    });
     assert.deepEqual(requestOf(INITIAL_STATE), {
       form: "prefix",
       rangeDays: 7,
       granularity: "day",
+      scope: "all",
     });
   });
 
   it("切换任一位只动那一位（切页签不重置时间轴）", () => {
     const wide = withRange(withGranularity(INITIAL_STATE, "week"), 30);
-    assert.deepEqual(requestOf(wide), { form: "prefix", rangeDays: 30, granularity: "week" });
+    assert.deepEqual(requestOf(wide), {
+      form: "prefix",
+      rangeDays: 30,
+      granularity: "week",
+      scope: "all",
+    });
     // 换形态：窗口与粒度都留在原地——切页签时把它们重置，会让人以为数据没了。
     assert.deepEqual(requestOf(withForm(wide, "pipe")), {
       form: "pipe",
       rangeDays: 30,
       granularity: "week",
+      scope: "all",
     });
   });
 
@@ -136,15 +152,61 @@ describe("页面状态", () => {
       form: "prefix",
       rangeDays: 7,
       granularity: "day",
+      scope: "all",
     });
     // 控件已经是 30 天，但内容还是 7 天那份；否则图会先按 30 天补零，等回执到再重画。
-    assert.deepEqual(shown, { form: "prefix", rangeDays: 7, granularity: "day" });
-    assert.deepEqual(requestOf(requested), { form: "prefix", rangeDays: 30, granularity: "day" });
+    assert.deepEqual(shown, {
+      form: "prefix",
+      rangeDays: 7,
+      granularity: "day",
+      scope: "all",
+    });
+    assert.deepEqual(requestOf(requested), {
+      form: "prefix",
+      rangeDays: 30,
+      granularity: "day",
+      scope: "all",
+    });
   });
 
   it("还没有回执时沿用请求态", () => {
     const requested = withGranularity(withForm(INITIAL_STATE, "pipe"), "week");
     assert.deepEqual(shownStateOf(requested, undefined), requested);
+  });
+
+  it("项目范围只改 scope；旧状态和旧回执缺字段时按 all 保持", () => {
+    assert.deepEqual([...SCOPES], ["all", "project"]);
+    const switched = withScope(INITIAL_STATE, "project");
+    assert.equal(switched.scope, "project");
+    assert.deepEqual(requestOf(switched), {
+      form: "prefix",
+      rangeDays: 7,
+      granularity: "day",
+      scope: "project",
+    });
+    assert.equal(scopeKeyOf("all"), "scopeAll");
+    assert.equal(scopeKeyOf("project"), "scopeProject");
+
+    const legacyState = {
+      form: "pipe" as const,
+      rangeDays: 30 as const,
+      granularity: "month" as const,
+    };
+    assert.deepEqual(requestOf(legacyState), {
+      ...legacyState,
+      scope: "all",
+    });
+    const shown = shownStateOf(legacyState, {
+      form: "pipe",
+      rangeDays: 30,
+      granularity: "month",
+    });
+    assert.equal(shown.scope, "all");
+    assert.equal(requestOf(shown).scope, "all");
+  });
+
+  it("最近失败时间截到分钟，避免把秒和时区直接铺给用户", () => {
+    assert.equal(recentFailureTimeOf("2026-11-15T12:00:34.000Z"), "2026-11-15 12:00");
   });
 
   it("三档窗口与三种粒度的取值就是 schema 里那几条", () => {
@@ -532,6 +594,11 @@ function selfOf(
   rtkSelf: {
     readonly parseFailures: number;
     readonly recovered: number;
+    readonly failureLocations?: readonly {
+      readonly projectPath: string;
+      readonly count: number;
+      readonly recovered: number;
+    }[];
     readonly oversized: number;
     readonly recallEntries?: number;
     readonly recallBytes?: number;
@@ -577,6 +644,42 @@ describe("页脚的 rtk 自账对账", () => {
     );
     assert.deepEqual(lines[0]?.values, { failures: "3", recovered: "2", rate: "66.7%" });
     assert.deepEqual(lines[1]?.values, { oversized: "4" });
+  });
+
+  it("有项目聚合时在失败总数后追加项目行，空数组不追加", () => {
+    const locations = [
+      { projectPath: "/repo/a", count: 3, recovered: 2 },
+      { projectPath: "/repo/b", count: 1, recovered: 0 },
+    ];
+    const withProjects = rtkSelfLinesOf(
+      selfOf("prefix", {
+        parseFailures: 4,
+        recovered: 2,
+        oversized: 0,
+        failureLocations: locations,
+      }),
+    );
+    assert.deepEqual(
+      withProjects.map((line) => line.messageKey),
+      ["rtkSelfFailures", "rtkSelfFailureProjects"],
+    );
+    assert.equal(
+      withProjects[1]?.values["locations"],
+      "/repo/a（3 次，恢复 2 次）；/repo/b（1 次，恢复 0 次）",
+    );
+
+    const withoutProjects = rtkSelfLinesOf(
+      selfOf("prefix", {
+        parseFailures: 4,
+        recovered: 2,
+        oversized: 0,
+        failureLocations: [],
+      }),
+    );
+    assert.deepEqual(
+      withoutProjects.map((line) => line.messageKey),
+      ["rtkSelfFailures"],
+    );
   });
 
   it("两个数都是 0 时给设计稿那一句「对账一致」", () => {

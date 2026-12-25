@@ -1,13 +1,11 @@
 import path from "node:path";
 import { splitCommand } from "./command-segments.ts";
 import { structuralReject } from "./prefix-safety.ts";
-import { detectVitestMajor, isVitestCommand } from "./vitest-major.ts";
 
 /**
  * 改写前唯一的闸门：先回答「这条命令该不该交给 rtk」，答案是否就原样执行。
  *
- * 判据次序有成本理由：结构判据不读盘，用户表是显式意图，内建表是证据表，vitest 版本门控
- * 要读 `node_modules`（最贵），所以按这个顺序短路。
+ * 判据次序有成本理由：结构判据不读盘，用户表是显式意图，内建表是证据表。
  */
 
 /** 改写被跳过（= 命令原样执行）的原因。改写失败不报错、不拦截，只如实记账。 */
@@ -17,7 +15,6 @@ export type RewriteSkipReason =
   | "already-rtk"
   | "deny-table"
   | "user-deny"
-  | "vitest-version"
   | "empty-command";
 
 /**
@@ -65,30 +62,16 @@ function denyTableReason(command: string): string | undefined {
   return DENY_TABLE.find((entry) => entry.first === first)?.note;
 }
 
-/** vitest 版本门控：探不到版本一律拒（保守），因为 vitest 5 上 rtk 会吞掉全部输出并建副作用文件。 */
-function vitestGateReason(
-  command: string,
-  cwd: string,
-  vitestMaxMajor: number,
-): RewriteSkipReason | undefined {
-  const major = detectVitestMajor(cwd, command);
-  const supported = major !== undefined && major < vitestMaxMajor;
-  return supported ? undefined : "vitest-version";
-}
-
 /** 门禁判据的输入。 */
 export interface RewriteGateOptions {
   readonly denyCommands: readonly string[];
-  readonly cwd: string;
-  readonly vitestMaxMajor: number;
 }
 
 /**
- * 单段的判据：用户拒绝表 → 内建信息损失表 → vitest 版本门控。
+ * 单段的判据：用户拒绝表 → 内建信息损失表。
  *
  * **必须逐段判**：`cd x && git diff` 的首词是 `cd`，按整条命令判会让内建表整片失效，
- * 结果是 rtk 把后半段改成 `rtk git diff`（丢 5 行 patch 头、patch 不可 apply）。同理
- * `cd x && vitest run` 绕过了版本门控——vitest 5 上 rtk 会吞掉全部输出。
+ * 结果是 rtk 把后半段改成 `rtk git diff`（丢 5 行 patch 头、patch 不可 apply）。
  */
 function segmentSkipReason(
   segment: string,
@@ -100,8 +83,6 @@ function segmentSkipReason(
     reason = "user-deny";
   } else if (denyTableReason(segment) !== undefined) {
     reason = "deny-table";
-  } else if (isVitestCommand(segment)) {
-    reason = vitestGateReason(segment, options.cwd, options.vitestMaxMajor);
   }
   return reason;
 }
@@ -187,8 +168,7 @@ function headerCwd(agent: unknown): unknown {
  * `override` 是模型这次调用传的 `workdir`（宿主 bash schema 有这一位：'Working directory for
  * this command. Defaults to the session workspace; a relative path is resolved against it.'）。
  * **必须读它**，否则「模型要求在某仓里跑 `cargo test`」与「在会话根跑」会算成同一个目录：
- * `rtk rewrite` 的退出码取决于从 cwd 向上找到的 `.claude/settings*`（审批裁决会按错的仓算），
- * `detectVitestMajor` 也会从错的起点向上找 `node_modules/vitest`（版本门判错 → 该压的不压）。
+ * `rtk rewrite` 的退出码取决于从 cwd 向上找到的 `.claude/settings*`（审批裁决会按错的仓算）。
  * 合成规则与宿主 `packages/shell/tool-bash/src/index.ts` 的 `resolveWorkdir(modelWorkdir, sessionCwd)`
  * 一致：缺席/非字符串/空串 → 会话 cwd；绝对路径 → 原样；相对路径 → 拼在会话 cwd 之后。
  */

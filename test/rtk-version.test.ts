@@ -37,22 +37,23 @@ describe("parseRtkVersion", () => {
 });
 
 describe("isRtkVersionSupported", () => {
-  it("≥1.3.0 支持", () => {
-    assert.equal(isRtkVersionSupported({ major: 1, minor: 3, patch: 0 }), true);
+  it("≥1.4.0 支持", () => {
+    assert.equal(isRtkVersionSupported({ major: 1, minor: 4, patch: 0 }), true);
     assert.equal(isRtkVersionSupported({ major: 2, minor: 0, patch: 0 }), true);
   });
 
-  it("0.x 与 1.2.x 不支持", () => {
+  it("0.x、1.2.x 与 1.3.x 不支持", () => {
     assert.equal(isRtkVersionSupported({ major: 0, minor: 99, patch: 9 }), false);
     assert.equal(isRtkVersionSupported({ major: 1, minor: 2, patch: 0 }), false);
     assert.equal(isRtkVersionSupported({ major: 1, minor: 2, patch: 1 }), false);
+    assert.equal(isRtkVersionSupported({ major: 1, minor: 3, patch: 9 }), false);
   });
 
   it("同主版本比次版本、同次版本比补丁", () => {
-    assert.equal(isRtkVersionSupported({ major: 1, minor: 3, patch: 1 }), true);
+    assert.equal(isRtkVersionSupported({ major: 1, minor: 4, patch: 1 }), true);
+    assert.equal(isRtkVersionSupported({ major: 1, minor: 5, patch: 0 }), true);
+    assert.equal(isRtkVersionSupported({ major: 1, minor: 3, patch: 9 }), false);
     assert.equal(isRtkVersionSupported({ major: 1, minor: 4, patch: 0 }), true);
-    assert.equal(isRtkVersionSupported({ major: 1, minor: 1, patch: 9 }), false);
-    assert.equal(isRtkVersionSupported({ major: 1, minor: 2, patch: 9 }), false);
   });
 });
 
@@ -70,10 +71,10 @@ describe("阈值同源", () => {
 
 describe("probeRtkVersion", () => {
   it("拿到版本且支持", async () => {
-    const probe = await probeRtkVersion(async () => "rtk 1.3.0");
+    const probe = await probeRtkVersion(async () => "rtk 1.4.0");
     assert.ok(probe !== undefined);
-    assert.equal(probe.raw, "rtk 1.3.0");
-    assert.equal(formatRtkVersion(probe.version), "1.3.0");
+    assert.equal(probe.raw, "rtk 1.4.0");
+    assert.equal(formatRtkVersion(probe.version), "1.4.0");
     assert.equal(probe.supported, true);
   });
 

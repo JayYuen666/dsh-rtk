@@ -283,6 +283,9 @@ async function startListener(options) {
   const listenerDeps = {
     messages: () => ({
       cargoTestWarnHint: "",
+      rewriteDenyApprovalReason: "",
+      rewriteDenyWithReason: "",
+      rewriteDenyByApproval: "",
       spillSummary: "压缩前的完整输出已存",
       spillLocation: "压缩前的完整输出已存为 {path}。{hint}",
       spillRelaxed: "这一段删掉了 {omitted}；完整原文在 {path}。{hint}",

@@ -9,9 +9,11 @@
 import { existsSync, lstatSync, mkdirSync, statSync } from "node:fs";
 
 import type { InsightsRequest } from "./insights-shape.ts";
+import { projectPathFilter, RECENT_FAILURE_LIMIT } from "./project-scope.ts";
+import type { ProjectPathFilter } from "./project-scope.ts";
 import { physicalDirOf } from "./rtk-paths.ts";
 import { closeQuietly, errorFieldOf, openSqlite } from "./sqlite-face.ts";
-import type { DatabaseFace, ImportSqlite } from "./sqlite-face.ts";
+import type { DatabaseFace, ImportSqlite, SqliteValue } from "./sqlite-face.ts";
 import { windowStartDay } from "./time-buckets.ts";
 
 export type { DatabaseFace, SqliteModule } from "./sqlite-face.ts";
@@ -65,9 +67,26 @@ export interface LedgerWorkdirRow {
  * 计数，百分比由界面算——它是 100 × recovered / total，total 为 0 时**没有回收率可言**
  * （rtk 自己在这种情况下给 0.0%，那是「没东西可回收」不是「一次都没救回来」）。
  */
+export interface ParseFailureLocation {
+  readonly projectPath: string;
+  readonly count: number;
+  readonly recovered: number;
+}
+
+export interface ParseFailureRecentRow {
+  readonly timestamp: string;
+  readonly rawCommand: string;
+  readonly recovered: boolean;
+  readonly projectPath: string;
+}
+
 export interface ParseFailureTally {
   readonly total: number;
   readonly recovered: number;
+  /** 按 `parse_failures.project_path` 聚合的前几项；旧库没有该列时为空数组。 */
+  readonly locations: readonly ParseFailureLocation[];
+  /** 最近失败明细；旧库缺少 `project_path` 或 `raw_command` 时为空数组。 */
+  readonly recent: readonly ParseFailureRecentRow[];
 }
 
 /**
@@ -148,7 +167,7 @@ export interface PrefixLedgerResult {
 
 /** 账本端口：读一份聚合、清一次账。 */
 export interface RtkLedger {
-  readonly read: (request: InsightsRequest) => Promise<PrefixLedgerResult>;
+  readonly read: (request: InsightsRequest, projectRoot?: string) => Promise<PrefixLedgerResult>;
   readonly clear: () => Promise<void>;
 }
 
@@ -163,6 +182,8 @@ export interface RtkLedger {
 const TOP_COMMANDS = 2000;
 /** 工作目录那张榜真的是「看前几名」：目录数量天然有限，30 天里极少超过几十个。 */
 const TOP_WORKDIRS = 20;
+/** 页脚只展示失败最集中的前五个项目；完整项目维度仍由工作目录表承载。 */
+const TOP_FAILURE_PROJECTS = 5;
 /** 写事务开法：与 store 同一句，`BEGIN`（deferred）在并发下会先读后写、可能中途升级失败。 */
 const BEGIN_IMMEDIATE = "BEGIN IMMEDIATE";
 /**
@@ -191,6 +212,20 @@ const KNOWN_RTK_SCHEMA_VERSION = 5;
 const NO_SUCH_THING = /no such (?:table|column)/u;
 /** SQLite 的错误码（本层只认这一个）。 */
 const SQLITE_ERROR = "ERR_SQLITE_ERROR";
+
+function isRecord(error: unknown): error is Record<string, unknown> {
+  return typeof error === "object" && error !== null;
+}
+
+function missingSchemaErrorCode(error: unknown): string | undefined {
+  return isRecord(error) && typeof error["code"] === "string" ? error["code"] : undefined;
+}
+
+function isMissingSchemaError(error: unknown): boolean {
+  const code = missingSchemaErrorCode(error);
+  const message = error instanceof Error ? error.message : String(error);
+  return code === SQLITE_ERROR && NO_SUCH_THING.test(message);
+}
 /**
  * rtk 汇总时排除的大行门槛（tokens）。
  *
@@ -199,6 +234,7 @@ const SQLITE_ERROR = "ERR_SQLITE_ERROR";
  * 本页是全量汇总，`rtk gain` 会把这批行整行排除，两个数因此可能不一样，页脚负责解释差在哪。
  */
 const OVERSIZED_TOKENS = 7500;
+const MISSING_PROJECT_COLUMN_PATTERN = /no such column:\s*project_path/u;
 
 /** 空回执（四种非 ok 态共用同一份骨架）。 */
 function emptyResult(availability: PrefixLedgerResult["availability"]): PrefixLedgerResult {
@@ -209,7 +245,7 @@ function emptyResult(availability: PrefixLedgerResult["availability"]): PrefixLe
     workdirs: [],
     dataStart: null,
     lastCommand: null,
-    failures: { total: 0, recovered: 0 },
+    failures: { total: 0, recovered: 0, locations: [], recent: [] },
     oversized: 0,
     recall: { entries: 0, bytes: 0 },
     recallEvents: { events: 0, tokens: 0 },
@@ -324,8 +360,110 @@ function toRfc3339Utc(day: string): string {
   return `${iso.slice(0, 19)}+00:00`;
 }
 
+interface TimeProjectQuery {
+  readonly where: string;
+  readonly params: readonly SqliteValue[];
+}
+
+function timeProjectQuery(
+  start: string,
+  filter: ProjectPathFilter | undefined,
+  column = "timestamp",
+): TimeProjectQuery {
+  const clauses = [`${column} >= ?`];
+  if (filter !== undefined) {
+    clauses.push(filter.clause);
+  }
+  return {
+    where: clauses.join(" AND "),
+    params: [start, ...(filter?.params ?? [])],
+  };
+}
+
 /**
- * 读 rtk 1.3.0 的 `recall_events` 窗口汇总。
+ * 按项目读取解析失败的前几名。空项目路径是旧行的默认值，不展示成一个空目录。
+ * 旧库缺少 `project_path` 列时返回空数组；表不存在由外层 totals 查询处理。
+ */
+function readFailureLocations(
+  db: DatabaseFace,
+  start: string,
+  filter: ProjectPathFilter | undefined,
+): readonly ParseFailureLocation[] {
+  try {
+    const query = timeProjectQuery(start, filter);
+    const nonEmptyProject = "project_path IS NOT NULL AND project_path <> ''";
+    return db
+      .prepare(
+        `SELECT project_path AS projectPath,
+                COUNT(*) AS count,
+                SUM(CASE WHEN fallback_succeeded = 1 THEN 1 ELSE 0 END) AS recovered
+         FROM parse_failures
+         WHERE ${query.where}
+           AND ${nonEmptyProject}
+         GROUP BY project_path
+         ORDER BY count DESC, project_path ASC
+         LIMIT ?`,
+      )
+      .all<{
+        readonly projectPath: string;
+        readonly count: number;
+        readonly recovered: number | null;
+      }>(...query.params, TOP_FAILURE_PROJECTS)
+      .map((row): ParseFailureLocation => ({
+        projectPath: row.projectPath,
+        count: row.count,
+        /* v8 ignore next -- 分组查询有结果行时，SUM(CASE) 不会为 NULL；空表不产生分组。 */
+        recovered: row.recovered ?? 0,
+      }));
+  } catch (error) {
+    /* v8 ignore next 3 -- 非 schema 错误的透传由注入故障用例覆盖；当前覆盖率工具未给 catch 内 rethrow 计语句。 */
+    if (!isMissingSchemaError(error)) {
+      throw error;
+    }
+    return [];
+  }
+}
+
+function readFailureRecent(
+  db: DatabaseFace,
+  start: string,
+  filter: ProjectPathFilter | undefined,
+): readonly ParseFailureRecentRow[] {
+  try {
+    const query = timeProjectQuery(start, filter);
+    return db
+      .prepare(
+        `SELECT timestamp,
+                raw_command AS rawCommand,
+                fallback_succeeded AS recovered,
+                project_path AS projectPath
+         FROM parse_failures
+         WHERE ${query.where}
+         ORDER BY timestamp DESC, id DESC
+         LIMIT ?`,
+      )
+      .all<{
+        readonly timestamp: string;
+        readonly rawCommand: string;
+        readonly recovered: number;
+        readonly projectPath: string | null;
+      }>(...query.params, RECENT_FAILURE_LIMIT)
+      .map((row): ParseFailureRecentRow => ({
+        timestamp: row.timestamp,
+        rawCommand: row.rawCommand,
+        recovered: row.recovered === 1,
+        projectPath: row.projectPath ?? "",
+      }));
+  } catch (error) {
+    if (!isMissingSchemaError(error)) {
+      throw error;
+    }
+    return [];
+  }
+}
+
+/**
+ * 读 rtk 1.4.0 的 `recall_events` 窗口汇总。
  *
  * 表不存在（1.2.1 或更老）时给两个 0，不把整页拖红：那是「这个版本还没量」，
  * 不是账本损坏。
@@ -422,10 +560,123 @@ function warnOnSchemaDrift(db: DatabaseFace, warn?: (line: string) => void): voi
   }
 }
 
+interface CommandMetrics {
+  readonly days: readonly LedgerDayRow[];
+  readonly commands: readonly LedgerCommandRow[];
+  readonly workdirs: readonly LedgerWorkdirRow[];
+  readonly dataStart: string | null;
+  readonly lastCommand: LedgerLastCommand | null;
+  readonly oversized: number;
+}
+
+function readCommandMetrics(
+  db: DatabaseFace,
+  start: string,
+  projectFilter: ProjectPathFilter | undefined,
+): CommandMetrics {
+  const timeFilter = timeProjectQuery(start, projectFilter);
+  const projectOnlyWhere = projectFilter === undefined ? "" : `WHERE ${projectFilter.clause}`;
+  const projectOnlyParams = projectFilter?.params ?? [];
+  const days = db
+    .prepare(
+      `SELECT date(timestamp, 'localtime') AS day, COUNT(*) AS commands,
+         SUM(input_tokens) AS input, SUM(output_tokens) AS output, SUM(saved_tokens) AS saved
+       FROM commands WHERE ${timeFilter.where}
+       GROUP BY day ORDER BY day`,
+    )
+    .all<LedgerDayRow>(...timeFilter.params);
+  const commands = db
+    .prepare(
+      `SELECT original_cmd, rtk_cmd, COUNT(*) AS commands,
+         SUM(input_tokens) AS input, SUM(output_tokens) AS output, SUM(saved_tokens) AS saved
+       FROM commands WHERE ${timeFilter.where}
+       GROUP BY original_cmd, rtk_cmd ORDER BY saved DESC LIMIT ?`,
+    )
+    .all<LedgerCommandRow>(...timeFilter.params, TOP_COMMANDS);
+  const workdirs = db
+    .prepare(
+      `SELECT project_path, COUNT(*) AS commands, SUM(input_tokens) AS input, SUM(saved_tokens) AS saved
+       FROM commands WHERE ${timeFilter.where}
+       GROUP BY project_path ORDER BY saved DESC LIMIT ?`,
+    )
+    .all<LedgerWorkdirRow>(...timeFilter.params, TOP_WORKDIRS);
+  const first = db
+    .prepare(`SELECT MIN(timestamp) AS first FROM commands ${projectOnlyWhere}`)
+    .get<{ readonly first: string | null }>(...projectOnlyParams);
+  const lastCommand =
+    db
+      .prepare(
+        `SELECT timestamp AS ts, input_tokens AS input, output_tokens AS output,
+           saved_tokens AS saved, original_cmd AS originalCmd
+         FROM commands ${projectOnlyWhere}
+         ORDER BY timestamp DESC, id DESC LIMIT 1`,
+      )
+      .get<LedgerLastCommand>(...projectOnlyParams) ?? null;
+  /* v8 ignore next -- COUNT 聚合恒返回一行；保留可选链是 SQLite 类型与空结果防御。 */
+  const oversized =
+    db
+      .prepare(
+        `SELECT COUNT(*) AS count FROM commands
+         WHERE ${timeFilter.where} AND input_tokens > ?`,
+      )
+      .get<{ readonly count: number }>(...timeFilter.params, OVERSIZED_TOKENS)?.count ?? 0;
+  return {
+    days,
+    commands,
+    workdirs,
+    dataStart: first?.first ?? null,
+    lastCommand,
+    oversized,
+  };
+}
+
+function readFailureTally(
+  db: DatabaseFace,
+  start: string,
+  projectFilter: ProjectPathFilter | undefined,
+): ParseFailureTally {
+  const empty: ParseFailureTally = {
+    total: 0,
+    recovered: 0,
+    locations: [],
+    recent: [],
+  };
+  try {
+    const failureTimeFilter = timeProjectQuery(start, projectFilter);
+    const row = db
+      .prepare(
+        `SELECT COUNT(*) AS total,
+           SUM(CASE WHEN fallback_succeeded = 1 THEN 1 ELSE 0 END) AS recovered
+         FROM parse_failures WHERE ${failureTimeFilter.where}`,
+      )
+      .get<{ readonly total: number; readonly recovered: number | null }>(
+        ...failureTimeFilter.params,
+      );
+    return {
+      /* v8 ignore next -- COUNT 聚合恒返回一行；保留可选链是 SQLite 类型与空结果防御。 */
+      total: row?.total ?? 0,
+      recovered: row?.recovered ?? 0,
+      locations: readFailureLocations(db, start, projectFilter),
+      recent: readFailureRecent(db, start, projectFilter),
+    };
+  } catch (error) {
+    /* v8 ignore next 3 -- 非 schema 错误继续向外传播；注入故障用例已覆盖该行为，覆盖率工具未给 catch 内 rethrow 计语句。 */
+    if (!isMissingSchemaError(error)) {
+      throw error;
+    }
+    // gates-allow: 旧版 rtk 没有 parse_failures 表：留空与 rtk 同口径。
+    return empty;
+  }
+}
+
+export type PrefixLedgerRequest = InsightsRequest & {
+  readonly projectRoot?: string | undefined;
+};
+
 export async function readPrefixLedger(
   dbPath: string,
   recallDb: string,
-  request: InsightsRequest,
+  request: PrefixLedgerRequest,
   importSqlite: ImportSqlite = () => import("node:sqlite"),
   warn?: (line: string) => void,
 ): Promise<PrefixLedgerResult> {
@@ -451,83 +702,32 @@ export async function readPrefixLedger(
     // 字符串比较的顺序与 UTC 时刻一致（同为 `YYYY-MM-DDTHH:MM:SS` 前缀），所以这样比是准的；
     // 唯一代价是零时区的边界按 UTC 算——窗口起点本来就是「N 天前的本地零点再折成 UTC」。
     const start = toRfc3339Utc(windowStartDay(request.rangeDays, Date.now()));
-    const days = db
-      .prepare(
-        `SELECT date(timestamp, 'localtime') AS day, COUNT(*) AS commands,
-           SUM(input_tokens) AS input, SUM(output_tokens) AS output, SUM(saved_tokens) AS saved
-         FROM commands WHERE timestamp >= ?
-         GROUP BY day ORDER BY day`,
-      )
-      .all<LedgerDayRow>(start);
-    const commands = db
-      .prepare(
-        `SELECT original_cmd, rtk_cmd, COUNT(*) AS commands,
-           SUM(input_tokens) AS input, SUM(output_tokens) AS output, SUM(saved_tokens) AS saved
-         FROM commands WHERE timestamp >= ?
-         GROUP BY original_cmd, rtk_cmd ORDER BY saved DESC LIMIT ?`,
-      )
-      .all<LedgerCommandRow>(start, TOP_COMMANDS);
-    const workdirs = db
-      .prepare(
-        `SELECT project_path, COUNT(*) AS commands, SUM(input_tokens) AS input, SUM(saved_tokens) AS saved
-         FROM commands WHERE timestamp >= ?
-         GROUP BY project_path ORDER BY saved DESC LIMIT ?`,
-      )
-      .all<LedgerWorkdirRow>(start, TOP_WORKDIRS);
-    const first = db
-      .prepare("SELECT MIN(timestamp) AS first FROM commands")
-      .get<{ readonly first: string | null }>();
-    const lastCommand =
-      db
-        .prepare(
-          `SELECT timestamp AS ts, input_tokens AS input, output_tokens AS output,
-             saved_tokens AS saved, original_cmd AS originalCmd
-           FROM commands ORDER BY timestamp DESC, id DESC LIMIT 1`,
-        )
-        .get<LedgerLastCommand>() ?? null;
-    // 下面两个数是「与 rtk 自己那两个视图对得上」的部分，读不出来就报 0、不把整页拖红：
-    // `parse_failures` 是 rtk 后来才加的表，老库没有它（那时页脚写「解析失败 0 次」，
-    // 与 rtk gain -F 在同一个老库上的结论一致——它也是 0）。
-    let failures: ParseFailureTally = { total: 0, recovered: 0 };
-    try {
-      const row = db
-        .prepare(
-          `SELECT COUNT(*) AS total,
-             SUM(CASE WHEN fallback_succeeded = 1 THEN 1 ELSE 0 END) AS recovered
-           FROM parse_failures WHERE timestamp >= ?`,
-        )
-        .get<{ readonly total: number; readonly recovered: number | null }>(start);
-      /* v8 ignore next —— `get` 在 `COUNT(*)` 聚合上恒有行（空集也是一个 0），`row?.` 是类型位
-         防御；`recovered ?? 0` 那一半是**真**分支（空集上 `SUM` 返回 NULL），由空表用例钉住。 */
-      failures = { total: row?.total ?? 0, recovered: row?.recovered ?? 0 };
-    } catch {
-      // gates-allow: 表不存在：留空与 rtk 同口径。
-    }
+    const { projectRoot } = request;
+    const projectFilter = projectPathFilter("project_path", projectRoot);
+    const metrics = readCommandMetrics(db, start, projectFilter);
+    // `parse_failures` 是 rtk 后来才加的表；旧库缺表时按 rtk gain 同口径返回空失败集合。
+    const failures = readFailureTally(db, start, projectFilter);
     const recallEvents = readRecallEvents(db, start);
-    // 超限行只数**窗口内**的：页脚解释的是「这一屏的汇总与 rtk gain 差在哪」，而 rtk gain
-    // 那句话说的也是同一段窗口。
-    /* v8 ignore next —— 同上的 `COUNT(*)` 聚合：恒有行，`?.` 与 `?? 0` 都是类型位的兜底，
-       不是能发生的分支（「窗口内一行都没有」由空表用例钉住，走的是 `n = 0` 而不是 `n` 缺席）。 */
-    const oversized =
-      db
-        .prepare("SELECT COUNT(*) AS count FROM commands WHERE timestamp >= ? AND input_tokens > ?")
-        .get<{ readonly count: number }>(start, OVERSIZED_TOKENS)?.count ?? 0;
     return {
       availability: "ok",
-      days,
-      commands,
-      workdirs,
-      dataStart: first?.first ?? null,
-      lastCommand,
+      ...metrics,
       failures,
-      oversized,
       recall: await readRecallTally(recallDb),
       recallEvents,
     };
   } catch (error) {
     const code = errorFieldOf(error, "code");
     const message = errorFieldOf(error, "message");
-    const schema = code === SQLITE_ERROR && NO_SUCH_THING.test(message);
+    const schema = isMissingSchemaError(error);
+    if (
+      schema &&
+      request.projectRoot !== undefined &&
+      MISSING_PROJECT_COLUMN_PATTERN.test(message)
+    ) {
+      // 旧版 commands 表可能没有项目列。project 作用域没有可过滤的行，按空集合处理；
+      // all 作用域仍保持 schema 状态，避免把旧库形状问题伪装成读取成功。
+      return emptyResult("ok");
+    }
     if (!schema) {
       // `unreadable` 把权限不足、文件损坏、busy 超时三种成因折成同一种处置，但它们要修的地方
       // 完全不同。这条读面每 5 秒轮询一次、故障完全静默，所以至少留一行——没有它，界面上那句
@@ -638,7 +838,8 @@ export function createRtkLedger(
   warn?: (line: string) => void,
 ): RtkLedger {
   return {
-    read: (request) => readPrefixLedger(dbPath, recallDb, request, undefined, warn),
+    read: (request, projectRoot) =>
+      readPrefixLedger(dbPath, recallDb, { ...request, projectRoot }, undefined, warn),
     clear: () => clearRtkCommands(dbPath, undefined, warn),
   };
 }

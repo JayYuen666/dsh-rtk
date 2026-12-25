@@ -9,6 +9,7 @@ import type {
   InsightsForm,
   InsightsRequest,
   InsightsResponse,
+  InsightsScope,
   LastEvent,
   SeriesPoint,
   StatsOverview,
@@ -45,16 +46,29 @@ export const RANGE_DAYS = [7, 30, 90] as const;
 export type RangeDays = (typeof RANGE_DAYS)[number];
 export const GRANULARITIES = ["day", "week", "month"] as const;
 export type Granularity = (typeof GRANULARITIES)[number];
+export const SCOPES = ["all", "project"] as const;
+export type Scope = (typeof SCOPES)[number];
 
-/** 页面状态：一次请求的四个位（页面位置只由这四位决定）。 */
-export interface ViewState {
+/** 页面状态的旧形态：scope 是后加字段，旧夹具或持久化状态可以省略。 */
+export interface ViewStateInput {
   readonly form: InsightsForm;
   readonly rangeDays: RangeDays;
   readonly granularity: Granularity;
+  readonly scope?: Scope;
 }
 
-/** 首屏：改写形态 + 7 天 + 按日。选它是因为「昨天到今天」是新装用户唯一有数据的一段。 */
-export const INITIAL_STATE: ViewState = { form: "prefix", rangeDays: 7, granularity: "day" };
+/** 页面状态：一次请求的五个位（页面位置只由这五位决定）。 */
+export interface ViewState extends ViewStateInput {
+  readonly scope: Scope;
+}
+
+/** 首屏：改写形态 + 7 天 + 按日 + 全部项目。 */
+export const INITIAL_STATE: ViewState = {
+  form: "prefix",
+  rangeDays: 7,
+  granularity: "day",
+  scope: "all",
+};
 
 /** 页面内容的状态：有回执时以回执自己的三位为准。
  *
@@ -63,22 +77,34 @@ export const INITIAL_STATE: ViewState = { form: "prefix", rangeDays: 7, granular
  * 原来的窗口里，直到新回执一次性替换。
  */
 export function shownStateOf(
-  state: ViewState,
-  response: Pick<InsightsResponse, "form" | "rangeDays" | "granularity"> | undefined,
+  state: ViewStateInput,
+  response: Pick<InsightsResponse, "form" | "rangeDays" | "granularity" | "scope"> | undefined,
 ): ViewState {
+  const fallbackScope = state.scope ?? "all";
   if (response === undefined) {
-    return state;
+    return {
+      form: state.form,
+      rangeDays: state.rangeDays,
+      granularity: state.granularity,
+      scope: fallbackScope,
+    };
   }
   return {
     form: response.form,
     rangeDays: response.rangeDays,
     granularity: response.granularity,
+    scope: response.scope ?? fallbackScope,
   };
 }
 
-/** 状态 → 请求。三个字段逐一搬过去，不夹带 UI 状态（`pending`/`stale` 不进线上）。 */
-export function requestOf(state: ViewState): InsightsRequest {
-  return { form: state.form, rangeDays: state.rangeDays, granularity: state.granularity };
+/** 状态 → 请求。字段逐一搬过去，不夹带 UI 状态（`pending`/`stale` 不进线上）。 */
+export function requestOf(state: ViewStateInput): InsightsRequest {
+  return {
+    form: state.form,
+    rangeDays: state.rangeDays,
+    granularity: state.granularity,
+    scope: state.scope ?? "all",
+  };
 }
 
 /** 换形态。窗口与粒度保持不变：切换页签时把时间轴也重置，会让人以为数据没了。 */
@@ -94,6 +120,15 @@ export function withRange(state: ViewState, rangeDays: RangeDays): ViewState {
 /** 换粒度。 */
 export function withGranularity(state: ViewState, granularity: Granularity): ViewState {
   return { ...state, granularity };
+}
+
+/** 换项目范围。路径由宿主解析，客户端不能提交任意目录。 */
+export function withScope(state: ViewState, scope: InsightsScope): ViewState {
+  return { ...state, scope };
+}
+
+export function scopeKeyOf(scope: Scope): "scopeAll" | "scopeProject" {
+  return scope === "project" ? "scopeProject" : "scopeAll";
 }
 
 /** 图形态：稀疏（有节省的天少于 3 天）退回纯柱，不画假折线。 */
@@ -418,10 +453,16 @@ export function dataStartOf(response: { readonly dataStart: string | null }): st
   return Number.isNaN(parsed) ? raw : localDayKey(parsed);
 }
 
+/** 最近失败时间截到分钟，并把日期与时间分开显示；对齐 rtk gain 的 16 字符展示。 */
+export function recentFailureTimeOf(timestamp: string): string {
+  return timestamp.slice(0, 16).replace("T", " ");
+}
+
 /** 页脚里一条「与 rtk 自己对账」的说明：文案键 + 参数，句子归字典。 */
 export interface RtkSelfLine {
   readonly messageKey:
     | "rtkSelfFailures"
+    | "rtkSelfFailureProjects"
     | "rtkSelfOversized"
     | "rtkSelfRecall"
     | "rtkSelfRecallEvents"
@@ -429,16 +470,29 @@ export interface RtkSelfLine {
   readonly values: Record<string, string>;
 }
 
+function formatFailureLocations(
+  locations: readonly {
+    readonly projectPath: string;
+    readonly count: number;
+    readonly recovered: number;
+  }[],
+): string {
+  return locations
+    .map((item) => `${item.projectPath}（${item.count} 次，恢复 ${item.recovered} 次）`)
+    .join("；");
+}
+
 /**
  * 页脚的 rtk 自账对账行。
  *
- * 四条判据，每条都对应一个真实会误导读者的情形：
+ * 五条判据，每条都对应一个真实会误导读者的情形：
  *  - **只有 prefix 形态问**：另外两档的分子分母来自插件自己的表，而「`rtk gain` 排除超限行」
  *    说的是 `commands` 表，与那一屏无关。混在一起等于让两个口径互相解释。
  *  - **账本不可用时不问**：读不到账本时这几个位恒 0，印「解析失败 0 次」是把「没读到」说成
  *    「一次都没失败」——而这正是页脚要解释的那件事。
  *  - **0 不印**：页脚本来就在解释「为什么这一屏没有数」，再挂一句「0 次」只会把它撑长。
- * @param response - 一份回执（只要这几位：形态、账本可用性、rtk 自账三个数）
+ *  - **项目维度只在有聚合结果时印**：空数组不改变旧回执的行集合。
+ * @param response - 一份回执（只要这几位：形态、账本可用性、rtk 自账与项目聚合）
  * @returns 需要打印的那几条（可能为空）
  */
 export function rtkSelfLinesOf(response: {
@@ -447,6 +501,13 @@ export function rtkSelfLinesOf(response: {
   readonly rtkSelf: {
     readonly parseFailures: number;
     readonly recovered: number;
+    readonly failureLocations?:
+      | readonly {
+          readonly projectPath: string;
+          readonly count: number;
+          readonly recovered: number;
+        }[]
+      | undefined;
     readonly oversized: number;
     readonly recallEntries: number;
     readonly recallBytes: number;
@@ -460,6 +521,7 @@ export function rtkSelfLinesOf(response: {
   const {
     parseFailures,
     recovered,
+    failureLocations = [],
     oversized,
     recallEntries,
     recallBytes,
@@ -481,6 +543,12 @@ export function rtkSelfLinesOf(response: {
       },
     });
   }
+  if (failureLocations.length > 0) {
+    lines.push({
+      messageKey: "rtkSelfFailureProjects",
+      values: { locations: formatFailureLocations(failureLocations) },
+    });
+  }
   if (oversized > 0) {
     lines.push({ messageKey: "rtkSelfOversized", values: { oversized: String(oversized) } });
   }
@@ -492,8 +560,8 @@ export function rtkSelfLinesOf(response: {
       values: { entries: String(recallEntries), size: formatBytes(recallBytes) },
     });
   }
-  // 1.3.0 的取回计量：窗口内每次 `rtk recall` 一条。它是取回成本，不是节省量；
-  // 0 次不印（1.2.1 的库根本没有这张表，印 0 会把「这个版本还没量」说成「没取回过」）。
+  // 取回计量：窗口内每次 `rtk recall` 一条。它是取回成本，不是节省量；
+  // 0 次不印（旧版库没有这张表时，印 0 会把「这个版本还没量」说成「没取回过」）。
   if (recallEvents > 0) {
     lines.push({
       messageKey: "rtkSelfRecallEvents",

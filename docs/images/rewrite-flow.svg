@@ -111,7 +111,7 @@
   <rect x="477" y="170" width="38" height="38" rx="11" fill="url(#gi-25)" stroke="#8a91ff" stroke-opacity=".28"/>
   <use xlink:href="#ic-wand" href="#ic-wand" x="485.5" y="178.5" width="21" height="21" class="ic"/>
   <text x="529" y="195" font-size="16.5" class="t1">Rewrite &amp; segment</text>
-  <text x="439" y="234" font-size="13.2" class="t2">rejects · deny table · vitest gate</text>
+  <text x="439" y="234" font-size="13.2" class="t2">rejects · deny table</text>
   <text x="439" y="257" font-size="11.4" class="t4">↩ unrewritable → original</text>
 
   <path d="M764,212 H780" fill="none" stroke="#8a91ff" stroke-opacity=".75" stroke-width="1.6" marker-end="url(#arrowhead)"/>

@@ -598,6 +598,65 @@ describe("apply 的装配动作", () => {
     assert.equal(seen.registered.has(RTK_STATS_SERVICE_KEY), true);
   });
 
+  it("project 作用域优先使用宿主默认工作目录，且不把绝对根返回客户端", async () => {
+    const { host, seen } = makeHost();
+    (host.workingDirectory as { defaultDirectory?: string }).defaultDirectory =
+      "/tmp/rtk-host-project";
+    applyTo(host, configSchema({}));
+    await eventually(() => seen.effects.includes(INSIGHTS_STORE_EFFECT));
+
+    const service = seen.registered.get(RTK_STATS_SERVICE_KEY) as {
+      readonly insights: (request: {
+        readonly form: "pipe";
+        readonly rangeDays: 7;
+        readonly granularity: "day";
+        readonly scope: "project";
+      }) => Promise<InsightsResponse>;
+    };
+    const page = await service.insights({
+      form: "pipe",
+      rangeDays: 7,
+      granularity: "day",
+      scope: "project",
+    });
+    assert.equal(page.scope, "project");
+    assert.deepEqual(page.project, {
+      scope: "project",
+      available: true,
+      name: "rtk-host-project",
+    });
+    assert.equal(JSON.stringify(page).includes("/tmp/rtk-host-project"), false);
+
+    Reflect.deleteProperty(host.workingDirectory, "defaultDirectory");
+    const fallbackPage = await service.insights({
+      form: "pipe",
+      rangeDays: 7,
+      granularity: "day",
+      scope: "project",
+    });
+    assert.ok(fallbackPage.project !== undefined);
+    assert.equal(fallbackPage.project.available, true);
+    assert.equal(fallbackPage.project.name, path.basename(process.cwd()));
+    assert.equal(JSON.stringify(fallbackPage).includes(process.cwd()), false);
+
+    (host.workingDirectory as { defaultDirectory?: string }).defaultDirectory =
+      "/tmp/dsh-rtk-missing-working-directory";
+    const missingDirectoryPage = await service.insights({
+      form: "pipe",
+      rangeDays: 7,
+      granularity: "day",
+      scope: "project",
+    });
+    const missingProject = missingDirectoryPage.project;
+    assert.ok(missingProject);
+    assert.equal(missingProject.available, true);
+    assert.equal(missingProject.name, "dsh-rtk-missing-working-directory");
+    assert.equal(
+      JSON.stringify(missingDirectoryPage).includes("/tmp/dsh-rtk-missing-working-directory"),
+      false,
+    );
+  });
+
   it("storageDomain 打不开时只 warn 一句、装配照常走完（旧账本读不到不等于统计不可用）", async () => {
     // 迁移读的是**旧累计账本**，它读不到只意味着「新账本里没有这份快照」——而新账本照常记。
     // 所以这里的判据是「warn 一句 + 装配没被打断」，与「只留在内存」那种降级说法不同。
@@ -676,7 +735,7 @@ describe("apply 的装配动作", () => {
         done: Promise.resolve({ exitCode: 0, signal: null }),
         collected: {
           stdout: {
-            readFrom: () => ({ text: "rtk 1.3.0", nextOffset: 10, lossy: false }),
+            readFrom: () => ({ text: "rtk 1.4.0", nextOffset: 10, lossy: false }),
           },
         },
         terminate: noop,
@@ -692,7 +751,7 @@ describe("apply 的装配动作", () => {
     };
     await eventually(() => service.status().rtkVersion !== null);
     const status = service.status();
-    assert.equal(status.rtkVersion, "rtk 1.3.0");
+    assert.equal(status.rtkVersion, "rtk 1.4.0");
     assert.equal(status.supported, true);
   });
 
@@ -754,7 +813,7 @@ describe("apply 的装配动作", () => {
       spawn: () => ({
         done: Promise.resolve({ exitCode: 0, signal: null }),
         collected: {
-          stdout: { readFrom: () => ({ text: "rtk 1.3.0", nextOffset: 10, lossy: false }) },
+          stdout: { readFrom: () => ({ text: "rtk 1.4.0", nextOffset: 10, lossy: false }) },
         },
         terminate: noop,
       }),
@@ -768,7 +827,7 @@ describe("apply 的装配动作", () => {
     await eventually(() => service.status().rtkVersion !== null);
     // 先确认探测**真的落地了**，再断「一条 warn 都没有」：只断后者的话，探测还没跑完时
     // 它天然成立，漏报会被当成通过。
-    assert.equal(service.status().rtkVersion, "rtk 1.3.0");
+    assert.equal(service.status().rtkVersion, "rtk 1.4.0");
     assert.equal(seen.warns.length, 0);
   });
 
@@ -782,7 +841,7 @@ describe("apply 的装配动作", () => {
         const failed = spawns > 1;
         const text = failed
           ? "E000 not valid TOML\nW025 ... has errors and is not loaded — your other pipeline files stay active"
-          : "rtk 1.3.0";
+          : "rtk 1.4.0";
         return {
           done: Promise.resolve({ exitCode: failed ? 1 : 0, signal: null }),
           collected: {
@@ -813,7 +872,7 @@ describe("apply 的装配动作", () => {
       spawn: () => {
         spawns += 1;
         const failed = spawns > 1;
-        const text = failed ? "" : "rtk 1.3.0";
+        const text = failed ? "" : "rtk 1.4.0";
         return {
           done: Promise.resolve({ exitCode: failed ? 1 : 0, signal: null }),
           collected: {
@@ -1001,7 +1060,7 @@ describe("apply 的装配动作", () => {
         return {
           done: Promise.resolve({ exitCode: 0, signal: null }),
           collected: {
-            stdout: { readFrom: () => ({ text: "rtk 1.3.0", nextOffset: 9, lossy: false }) },
+            stdout: { readFrom: () => ({ text: "rtk 1.4.0", nextOffset: 9, lossy: false }) },
           },
           terminate: noop,
         };
@@ -1207,7 +1266,6 @@ function emptyVolatileConfig(): Parameters<typeof plugin.apply>[1] {
     pipeTimeoutMs: 3000,
     rewriteTimeoutMs: 2000,
     rewriteCacheSize: 256,
-    vitestMaxMajor: 5,
     logFilterMode: "off",
   };
 }
@@ -1416,7 +1474,7 @@ describe("b 形态的走线（经 apply 装配之后才拿得到的那一份依�
         return {
           done: Promise.resolve({ exitCode: 0, signal: null }),
           collected: {
-            stdout: { readFrom: () => ({ text: "rtk 1.3.0", nextOffset: 9, lossy: false }) },
+            stdout: { readFrom: () => ({ text: "rtk 1.4.0", nextOffset: 9, lossy: false }) },
           },
           terminate: noop,
         };
@@ -1513,7 +1571,7 @@ describe("b 形态的走线（经 apply 装配之后才拿得到的那一份依�
         return {
           done: Promise.resolve({ exitCode: 0, signal: null }),
           collected: {
-            stdout: { readFrom: () => ({ text: "rtk 1.3.0", nextOffset: 9, lossy: false }) },
+            stdout: { readFrom: () => ({ text: "rtk 1.4.0", nextOffset: 9, lossy: false }) },
           },
           terminate: noop,
         };

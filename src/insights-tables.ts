@@ -17,10 +17,11 @@ import type {
   CommandRow,
   FilterRow,
   InsightsForm,
+  RecentFailure,
   SkipReasonRow,
   WorkdirRow,
 } from "../lib/insights-shape.ts";
-import { cellsOf, showCoverage } from "../lib/insights-page-logic.ts";
+import { cellsOf, recentFailureTimeOf, showCoverage } from "../lib/insights-page-logic.ts";
 import type { SuggestionLine } from "../lib/insights-page-logic.ts";
 import { formatPct } from "../lib/insights-view.ts";
 import { Callout, DataTable, EmptyState, Meter } from "@jayyuen66/dsh-plugin-shared/client";
@@ -459,6 +460,61 @@ export function WorkdirTable(props: {
     detailCaption: t(form === "prefix" ? "workdirTableCaption" : "workdirTableCaptionPipe"),
     ...(hasNegative ? { detailNote: t("negativeNote") } : {}),
   });
+}
+
+/** 最近解析失败明细：时间、脱敏后的命令、恢复状态与相对位置。 */
+export function RecentFailuresTable(props: {
+  readonly t: Translate;
+  readonly rows: readonly RecentFailure[];
+}): ReactNode {
+  const { t, rows } = props;
+  const title = createElement("h3", { className: SECTION_TITLE }, t("recentFailuresTitle"));
+  if (rows.length === 0) {
+    return createElement(
+      "section",
+      { className: `${BLOCK} rtkc-card` },
+      title,
+      createElement(EmptyState, { title: t("emptyTitle"), plain: true }, t("recentFailuresEmpty")),
+    );
+  }
+  return createElement(
+    "section",
+    { className: `${BLOCK} rtkc-card` },
+    title,
+    createElement(DataTable, {
+      caption: t("recentFailuresTitle"),
+      foot: "",
+      stickyFirst: true,
+      columns: [
+        { key: "time", label: t("colTime"), numeric: false, width: 132 },
+        {
+          key: "command",
+          label: t("colCommand"),
+          numeric: false,
+          mono: true,
+          ellipsis: true,
+        },
+        { key: "status", label: t("colStatus"), numeric: false, width: 92 },
+        {
+          key: "location",
+          label: t("colLocation"),
+          numeric: false,
+          mono: true,
+          width: 180,
+          ellipsis: true,
+        },
+      ],
+      rows: rows.map((row, index) => ({
+        key: `${row.timestamp}-${index}`,
+        cells: [
+          recentFailureTimeOf(row.timestamp),
+          row.command,
+          row.recovered ? t("recentRecovered") : t("recentFailed"),
+          row.location ?? "",
+        ],
+      })),
+    }),
+  );
 }
 
 /**

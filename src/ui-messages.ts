@@ -129,6 +129,18 @@ export interface UiMessages {
   /** 两个下拉各自的无障碍名称：`<select>` 不能只有 `data-field`。 */
   readonly rangeLabel: string;
   readonly granularityLabel: string;
+  readonly scopeLabel: string;
+  readonly scopeAll: string;
+  readonly scopeProject: string;
+  readonly scopeProjectUnavailable: string;
+  readonly recentFailuresTitle: string;
+  readonly recentFailuresEmpty: string;
+  readonly colTime: string;
+  readonly colCommand: string;
+  readonly colStatus: string;
+  readonly colLocation: string;
+  readonly recentRecovered: string;
+  readonly recentFailed: string;
   /** 图表加载失败时填进 `loadFailed` 的 `{reason}`：写死英文会漏进中文界面。 */
   readonly loadFailedChart: string;
   /** 窗口内该形态一次调用都没有：整页换这一句话，不摊一堆 0。`{form}` 是页签名。 */
@@ -263,10 +275,13 @@ export interface UiMessages {
   /** 配置开着、但遮蔽层一次都没装上。与 `missing` 分开：这要去看日志里的那一行。 */
   readonly availPrefixUnmounted: string;
   readonly availPipeUnavailable: string;
+  readonly availProjectScopeUnavailable: string;
   /** rtk 自己那本账的对账信号（只在改写形态、账本可读、且数不为 0 时出现）。
-   *  `{failures}`/`{recovered}`/`{rate}` 是解析失败数与回收率；`{oversized}` 是被 `rtk gain`
-   *  排除在汇总之外的大行数；`{entries}`/`{size}` 是取回库的条数与磁盘占用。 */
+   *  `{failures}`/`{recovered}`/`{rate}` 是解析失败数与回收率；`{locations}` 是按项目
+   *  聚合的失败位置；`{oversized}` 是被 `rtk gain` 排除在汇总之外的大行数；
+   *  `{entries}`/`{size}` 是取回库的条数与磁盘占用。 */
   readonly rtkSelfFailures: string;
+  readonly rtkSelfFailureProjects: string;
   readonly rtkSelfOversized: string;
   readonly rtkSelfRecall: string;
   readonly rtkSelfRecallEvents: string;
@@ -342,7 +357,8 @@ export const UI_MESSAGES: MessagesCatalog<UiMessages> = {
     warnHintHint:
       "rtk cargo test 不保留编译警告；开着会追加一行提示，指向 cargo build / cargo check。",
     hostEnvLabel: "RTK_REWRITE_HOST",
-    hostEnvHint: "留空 = 不设该变量（推荐）。填 openclaw 可让 rtk 不再读 ~/.claude 的权限规则。",
+    hostEnvHint:
+      "留空 = 不设该变量（推荐）。填 openclaw 仅把无规则命中时的默认 Ask 交给 dsh 审批；rtk 仍读取 ~/.claude 规则，显式 Allow、Deny、Ask、Defer 不变。",
     saveHint: "改完点保存。带提示的项写错会让压缩整体失效，不是纯显示问题。",
     save: "保存",
     saving: "保存中…",
@@ -393,6 +409,18 @@ export const UI_MESSAGES: MessagesCatalog<UiMessages> = {
     kpiSavings: "节省率",
     rangeLabel: "时间范围",
     granularityLabel: "粒度",
+    scopeLabel: "项目范围",
+    scopeAll: "全部项目",
+    scopeProject: "当前项目",
+    scopeProjectUnavailable: "当前宿主无法解析工作目录；项目作用域暂不可用，已返回空的项目级数据。",
+    recentFailuresTitle: "最近失败明细",
+    recentFailuresEmpty: "当前窗口没有失败明细。",
+    colTime: "时间",
+    colCommand: "命令",
+    colStatus: "结果",
+    colLocation: "位置",
+    recentRecovered: "已恢复",
+    recentFailed: "未恢复",
     loadFailedChart: "图表模块没有加载起来",
     emptyWindow: "近 {days} 天没有{form}记录。换一个时间范围，或先跑几条命令。",
     chartTitlePrefix: "改写次数与节省率",
@@ -496,8 +524,11 @@ export const UI_MESSAGES: MessagesCatalog<UiMessages> = {
       "命令改写是开着的，但这台 host 里一次都没装上遮蔽层（没有可遮蔽的 shell、rtk 不在 PATH，或注册被拒）。原因见宿主日志里的 [rtk] prefix 那一行。",
     availPipeUnavailable:
       "统计库打不开（node:sqlite 不可用或文件损坏）：压缩统计不可用，压缩本身不受影响。",
+    availProjectScopeUnavailable:
+      "无法确定当前项目目录：项目范围只返回空集合，未回退到全部项目数据。",
     rtkSelfFailures:
       "rtk 自己解析失败 {failures} 次，其中 {recovered} 次回落到原命令跑成了（回收率 {rate}）。",
+    rtkSelfFailureProjects: "失败位置：{locations}。",
     rtkSelfOversized:
       "另有 {oversized} 次输入超过 rtk 的汇总上限（7500 token），`rtk gain` 会把这些整行排除在本页之外；本页不排除。",
     rtkSelfRecall:
@@ -563,7 +594,7 @@ export const UI_MESSAGES: MessagesCatalog<UiMessages> = {
       "rtk cargo test drops compile warnings; when on, one hint line points at cargo build / cargo check.",
     hostEnvLabel: "RTK_REWRITE_HOST",
     hostEnvHint:
-      "Empty = leave the variable unset (recommended). Set openclaw so rtk stops reading ~/.claude permission rules.",
+      "Empty = leave the variable unset (recommended). Setting openclaw only routes the default Ask after no rule matches to dsh approval; rtk still reads ~/.claude rules, and explicit Allow, Deny, Ask, or Defer decisions are unchanged.",
     saveHint:
       "Save when done. Items marked with a warning can disable compression entirely if mistyped - they are not cosmetic.",
     save: "Save",
@@ -616,6 +647,19 @@ export const UI_MESSAGES: MessagesCatalog<UiMessages> = {
     kpiSavings: "Savings",
     rangeLabel: "Time range",
     granularityLabel: "Granularity",
+    scopeLabel: "Project scope",
+    scopeAll: "All projects",
+    scopeProject: "Current project",
+    scopeProjectUnavailable:
+      "The host could not resolve the working directory; project-scoped data is empty and all-project data is not substituted.",
+    recentFailuresTitle: "Recent failures",
+    recentFailuresEmpty: "No failure details in this window.",
+    colTime: "Time",
+    colCommand: "Command",
+    colStatus: "Result",
+    colLocation: "Location",
+    recentRecovered: "Recovered",
+    recentFailed: "Not recovered",
     loadFailedChart: "the chart module did not load",
     emptyWindow:
       "No {form} activity in the last {days} days. Try another range, or run a few commands first.",
@@ -728,8 +772,11 @@ export const UI_MESSAGES: MessagesCatalog<UiMessages> = {
       "Command rewriting is enabled, but the shadow layer was never installed on this host (no shell tool to shadow, rtk missing from PATH, or the registration was rejected). See the [rtk] prefix line in the host log.",
     availPipeUnavailable:
       "The stats database cannot be opened (node:sqlite missing or file corrupt): compression stats are unavailable, compression itself is unaffected.",
+    availProjectScopeUnavailable:
+      "The current project directory could not be resolved: project scope returns an empty set instead of falling back to all projects.",
     rtkSelfFailures:
       "rtk itself failed to parse {failures} commands and fell back to running {recovered} of them as-is (recovery rate {rate}).",
+    rtkSelfFailureProjects: "Failure locations: {locations}.",
     rtkSelfOversized:
       "Another {oversized} calls had inputs above rtk's summary cap (7500 tokens); `rtk gain` excludes those rows entirely, this page does not.",
     rtkSelfRecall:

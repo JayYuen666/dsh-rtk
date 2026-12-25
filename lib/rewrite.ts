@@ -4,7 +4,7 @@
  * 退出码是这一层唯一的真相（`src/hooks/rewrite_cmd.rs`）：
  *   0 / 3 → 有等价改写，stdout 就是改写后的命令
  *   1     → 没有等价改写（或用户配置里禁用了该规则）
- *   2     → 被 `~/.claude` / 项目 `.claude` 的 permission deny 规则拒绝
+ *   2     → 显式 deny；若 rtk 给出说明，`message` 携带该说明，否则由宿主审批边界决定是否允许单次放行
  * 其余（含没有退出码的超时）一律原样执行——改写是纯优化，任何异常都不该改变命令的行为。
  *
  * 本模块不 spawn、不读盘：`runRewrite` 由装配层注入（Task 12 的 cli.ts 用 `ctx.subprocess` 起
@@ -15,13 +15,19 @@ import type { RewriteCache } from "./rewrite-cache.ts";
 /** 一次改写的结论。`rewritten` 才允许换命令；`original` 一律原样执行，`reason` 只进日志/统计。 */
 export type RewriteAttempt =
   | { readonly kind: "rewritten"; readonly command: string }
-  | { readonly kind: "original"; readonly reason: string };
+  | {
+      readonly kind: "original";
+      readonly reason: string;
+      /** rtk 对拒绝给出的说明；只有确定性拒绝可能携带。 */
+      readonly message?: string;
+    };
 
-/** `rtk rewrite` 进程回执里本层要的两样东西。 */
+/** `rtk rewrite` 进程回执里本层要的输出。 */
 export interface RewriteRunResult {
   /** 进程退出码；`null` = 超时/被信号杀掉（宿主 subprocess 的约定）。 */
   readonly exitCode: number | null;
   readonly stdout: string;
+  readonly stderr?: string;
 }
 
 /** 编排所需的三件外部能力。 */
@@ -82,9 +88,16 @@ function interpret(result: RewriteRunResult | undefined): RewriteAttempt {
   let attempt: RewriteAttempt = { kind: "original", reason: SPAWN_FAILED };
   if (result !== undefined) {
     const command = result.stdout.trimEnd();
+    const message = [result.stderr?.trim(), command]
+      .filter((part): part is string => Boolean(part))
+      .join("\n");
     const fixed = reasonFor(result.exitCode);
     if (fixed !== undefined) {
-      attempt = { kind: "original", reason: fixed };
+      attempt = {
+        kind: "original",
+        reason: fixed,
+        ...(fixed === "denied" && message !== "" ? { message } : {}),
+      };
     } else if (command === "") {
       // rc=0/3 但 stdout 是空的：协议被违反。空串绝不是改写结果——拿它去执行等于什么都不跑。
       attempt = { kind: "original", reason: "empty-stdout" };

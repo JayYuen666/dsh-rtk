@@ -38,6 +38,7 @@ interface Manifest {
   readonly optionalDependencies?: Record<string, string>;
   readonly devDependencies?: Record<string, string>;
   readonly peerDependencies?: Record<string, string>;
+  readonly peerDependenciesMeta?: Record<string, { readonly optional?: boolean }>;
   readonly engines?: Record<string, string>;
 }
 
@@ -228,15 +229,39 @@ describe("宿主依赖的版本形状（升级防线）", () => {
     assert.ok(window !== undefined, "engines.dsh 缺失：支持窗口没有基准");
     assert.match(window, /^\^/u, "engines.dsh 必须是 caret 范围");
     const peers = manifest.peerDependencies ?? {};
-    const bare = peers["@deepseek-ai/dsh"];
-    assert.ok(bare !== undefined, "裸 dsh 的 peer 缺失：支持窗口就失去基准了");
-    assert.equal(bare, window);
+    // 运行期入口没有静态导入裸 `@deepseek-ai/dsh` 或 `dsh-fs-patch`；二者只在宿主 profile 装配
+    // 时由外部机制提供，因此不声明 npm peer。`engines.dsh` 仍是唯一的宿主窗口基准。
+    assert.equal(peers["@deepseek-ai/dsh"], undefined);
+    assert.equal(peers["@deepseek-ai/dsh-fs-patch"], undefined);
     // 只比 dsh 家族：@deepseek-ai/schemastery 也有 peer，但它是 ^3.20.0-alpha.1，按自己那条线走。
     // 按 `@deepseek-ai/` 前缀筛会把它误判成离群。
     const offPolicy = Object.entries(peers)
       .filter(([name, range]) => name.startsWith("@deepseek-ai/dsh") && range !== window)
       .map(([name]) => name);
     assert.deepStrictEqual(offPolicy, [], "这些 peer 与 engines.dsh 不是同一条范围");
+  });
+
+  it("浏览器模块表供应的 primitives 是可选 peer，构建钉版留在 devDependencies", () => {
+    // 客户端入口值导入 `@deepseek-ai/dsh-client-ui-primitives/client`，宿主经冻结模块表供应，
+    // 因此它是可选 peer：宿主在场时不物化第二份，单仓构建/类型检查仍由精确 dev 钉版支撑。
+    // 范围必须与 engines.dsh 的 caret 窗口一致（上一条用例也会逐枚比较），这里独立钉住
+    // optional 标记与 dev 精确版本，防止有人只加 peer 忘记 meta 或把构建版本改成范围。
+    const name = "@deepseek-ai/dsh-client-ui-primitives";
+    assert.equal(
+      manifest.peerDependencies?.[name],
+      "^0.4.0-alpha.1",
+      "primitives peer 范围应对齐当前宿主线 caret",
+    );
+    assert.equal(
+      manifest.peerDependenciesMeta?.[name]?.optional,
+      true,
+      "primitives 必须标记为 optional peer",
+    );
+    assert.equal(
+      manifest.devDependencies?.[name],
+      "0.4.0-alpha.1",
+      "构建与类型检查使用的精确钉版应保持 0.4.0-alpha.1",
+    );
   });
 
   it("宿主开发依赖在 Node 侧 import 的每个宿主包都写在本仓清单里", () => {
@@ -280,8 +305,8 @@ describe("宿主依赖的版本形状（升级防线）", () => {
     );
   });
 
-  it("engines.node 取宿主自己的地板", () => {
-    assert.equal(manifest.engines?.["node"], ">=24.22.3");
+  it("engines.node 取宿主支持范围", () => {
+    assert.equal(manifest.engines?.["node"], "^24.22.3 || >=26.13.1");
   });
 
   it("exports 声明宿主与客户端真正会解析的那三个子路径", () => {

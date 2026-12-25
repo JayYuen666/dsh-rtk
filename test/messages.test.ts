@@ -20,6 +20,9 @@ const KEYS = [
   "skillDescription",
   "skillPointer",
   "usageText",
+  "rewriteDenyApprovalReason",
+  "rewriteDenyByApproval",
+  "rewriteDenyWithReason",
 ] as const;
 
 describe("messages 两语字典同源", () => {
@@ -52,6 +55,14 @@ describe("messages 关键文案", () => {
       assert.ok(text.includes("{path}"), `${locale} 少了 {path}`);
       assert.ok(text.includes("{hint}"), `${locale} 少了 {hint}`);
       assert.ok(!text.includes("{locator}"), `${locale} 用了不存在的占位符名`);
+    }
+  });
+
+  it("deny 文案保留原因与审批结果占位符", () => {
+    for (const locale of ["zh", "en"] as const) {
+      assert.ok(MESSAGES[locale].rewriteDenyWithReason.includes("{reason}"));
+      assert.ok(MESSAGES[locale].rewriteDenyByApproval.includes("{outcome}"));
+      assert.ok(MESSAGES[locale].rewriteDenyApprovalReason.length > 0);
     }
   });
 

@@ -169,8 +169,8 @@ describe("真 Context：注册与标记", () => {
       service: { ...serviceOf(seenOf()), status: () => ({ ...STATUS, rtkVersion: version }) },
     });
     assert.equal(serviceIn(ctx).status().rtkVersion, "1.2.3");
-    version = "1.3.0";
-    assert.equal(serviceIn(ctx).status().rtkVersion, "1.3.0", "status 必须现读，不能缓存");
+    version = "1.4.0";
+    assert.equal(serviceIn(ctx).status().rtkVersion, "1.4.0", "status 必须现读，不能缓存");
   });
 });
 
@@ -190,7 +190,7 @@ describe("四个端点", () => {
     installStatsRemote(ctx, depsOf(seen));
     const request: InsightsRequest = { form: "pipe", rangeDays: 30, granularity: "week" };
     const response = await serviceIn(ctx).insights(request);
-    assert.deepEqual(seen.requests, [request]);
+    assert.deepEqual(seen.requests, [{ ...request, scope: "all" }]);
     // 回执的形态/窗口/粒度必须与请求一致：页面按它们决定横轴与标题，错一位就画错图。
     assert.equal(response.form, "pipe");
     assert.equal(response.rangeDays, 30);

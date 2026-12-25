@@ -51,12 +51,15 @@ import { createRewrittenCalls } from "../../lib/dedup.ts";
 import type { PipeRecord, PrefixRecord } from "../../lib/insights-shape.ts";
 import type { PrefixMountState } from "../../lib/prefix-health.ts";
 import type { Messages } from "../../lib/messages.ts";
+import { MESSAGES } from "../../lib/messages.ts";
 import { createRewriteCache } from "../../lib/rewrite-cache.ts";
+import type { RtkDenyApprovalRequest } from "../../lib/rewrite-deny.ts";
 
 /** 假 rtk 的一条回执：进程产出的原文与退出码。 */
 export interface FakeReply {
   readonly exitCode: number;
   readonly stdout: string;
+  readonly stderr?: string;
   /** 真起进程时要等这么久才吐出回执（模拟冷启动）。 */
   readonly delayMs?: number;
 }
@@ -92,6 +95,7 @@ const FAKE_RTK_SCRIPT = [
   "const reply = plan.replies[index];",
   "setTimeout(() => {",
   "  if (reply.stdout.length > 0) { process.stdout.write(reply.stdout); }",
+  "  if ((reply.stderr || '').length > 0) { process.stderr.write(reply.stderr); }",
   "  process.exit(reply.exitCode);",
   "}, reply.delayMs || 0);",
 ].join("\n");
@@ -170,6 +174,9 @@ export function installFakeRtk(
         done: promise,
         collected: {
           stdout: { readFrom: (): { text: string } => ({ text: reply.stdout }) },
+          stderr: {
+            readFrom: (): { text: string } => ({ text: reply.stderr ?? "" }),
+          },
         },
         terminate: (): void => {
           finish(null, "SIGTERM");
@@ -728,6 +735,17 @@ interface PrefixHostOverrides {
   readonly insights?: PrefixDeps["insights"] | undefined;
   /** 给定时装一层 host registry：每次调用都把目标主机交给 `exec.host`。 */
   readonly hostTarget?: (() => ToolHostTarget | undefined) | undefined;
+  /** rtk 无说明 deny 时的审批服务结果；缺省为没有审批服务（失败关闭）。 */
+  readonly approvalOutcome?:
+    | "allowed-once"
+    | "rejected"
+    | "cancelled"
+    | "unavailable"
+    | ((request: RtkDenyApprovalRequest) => Promise<unknown>);
+  /** 模拟宿主读取审批服务本身抛错；插件应按审批不可用失败关闭。 */
+  readonly approvalGetterThrows?: boolean | undefined;
+  /** 模拟宿主上下文没有 `get` 方法；插件应按审批不可用失败关闭。 */
+  readonly approvalGetterMissing?: boolean | undefined;
 }
 
 /** 半栈对外的那一份：fake 是记账面，withAgent 是「真 agent 作用域里的遮蔽体」。 */
@@ -741,6 +759,7 @@ export interface PrefixHost {
   readonly registrations: readonly { readonly agentId: string; readonly definition: ShadedTool }[];
   withAgent: (id?: string, toolName?: string) => ShadedTool;
   readonly prefixRecords: readonly PrefixRecord[];
+  readonly approvalRequests: readonly RtkDenyApprovalRequest[];
   disposeFiber: () => Promise<void>;
   visibleShadows: () => readonly ShadedTool[];
 }
@@ -776,6 +795,16 @@ export async function startPrefixHost(overrides: PrefixHostOverrides = {}): Prom
     ...(overrides.hostTarget === undefined ? {} : { hostTarget: overrides.hostTarget }),
   });
   const prefixRecords: PrefixRecord[] = [];
+  const approvalRequests: RtkDenyApprovalRequest[] = [];
+  if (overrides.approvalOutcome !== undefined) {
+    const answer = overrides.approvalOutcome;
+    rig.root.provide("approval", {
+      request: async (request: RtkDenyApprovalRequest): Promise<unknown> => {
+        approvalRequests.push(request);
+        return typeof answer === "function" ? answer(request) : answer;
+      },
+    });
+  }
   const scopes: { dispose?: () => Promise<void>; rawDispose: () => void | Promise<void> }[] = [];
   const scopesById = new Map<
     string,
@@ -799,6 +828,7 @@ export async function startPrefixHost(overrides: PrefixHostOverrides = {}): Prom
     list: (): unknown => overrides.agentsListReply ?? listedForPlugin,
   });
   const messages: Messages = {
+    ...MESSAGES.zh,
     cargoTestWarnHint: "cargo build / cargo check",
     spillSummary: "",
     spillLocation: "{path} {hint}",
@@ -828,7 +858,6 @@ export async function startPrefixHost(overrides: PrefixHostOverrides = {}): Prom
     warn: overrides.warn,
     supported: (): boolean => true,
     denyCommands: (): readonly string[] => [],
-    vitestMaxMajor: 5,
     rewriteTimeoutMs: 5000,
     warnHint: (): boolean => true,
     rewriteHostEnv: (): string => "",
@@ -878,7 +907,15 @@ export async function startPrefixHost(overrides: PrefixHostOverrides = {}): Prom
         get: (): string => process.cwd(),
         change: (): Promise<string> => Promise.resolve(process.cwd()),
       },
-      get: (name: string): unknown => rig.root.get(name),
+      get:
+        overrides.approvalGetterMissing === true
+          ? (undefined as never)
+          : (name: string): unknown => {
+              if (name === "approval" && overrides.approvalGetterThrows === true) {
+                throw new Error("approval service unavailable");
+              }
+              return rig.root.get(name);
+            },
       on: (name: string, listener: never): void => {
         listenerNames.push(name);
         if (name === AGENT_CREATED) {
@@ -1023,6 +1060,7 @@ export async function startPrefixHost(overrides: PrefixHostOverrides = {}): Prom
     registrations,
     withAgent,
     prefixRecords,
+    approvalRequests,
     disposeFiber,
     visibleShadows: (): readonly ShadedTool[] => registrations.map((entry) => entry.definition),
   };
@@ -1239,6 +1277,7 @@ export function startPipeHost(options: PipeHostOptions = {}): PipeHost {
     },
   };
   const defaultMessages: Messages = {
+    ...MESSAGES.zh,
     cargoTestWarnHint: "",
     spillSummary: "压缩前的完整输出已另存为文件",
     spillLocation: "压缩前的完整输出已存为 {path}。{hint}",

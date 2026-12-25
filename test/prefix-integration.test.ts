@@ -479,13 +479,101 @@ describe("c 形态", () => {
       }
     });
 
-    it("rc=2（~/.claude deny）→ 原样转调，绝不拦截命令", async () => {
-      const rtk = installFakeRtk(cleanups.dirs, [{ exitCode: 2, stdout: "" }]);
+    it("rc=2 带说明时拒绝执行，且不转调原命令", async () => {
+      const reason = "denied by user rule";
+      const rtk = installFakeRtk(cleanups.dirs, [{ exitCode: 2, stdout: "", stderr: reason }]);
       try {
         const host = await startPrefixHost();
+        const result = (await host.withAgent().execute({ command: CARGO_TEST }, exec())) as {
+          isError?: boolean;
+        };
+        assert.equal(result.isError, true);
+        assert.deepEqual(host.fake.received, []);
+        assert.match(JSON.stringify(result), new RegExp(reason, "u"));
+      } finally {
+        rtk.restore();
+      }
+    });
+
+    it("rc=2 无说明且宿主一次性允许时执行原命令", async () => {
+      const rtk = installFakeRtk(cleanups.dirs, [{ exitCode: 2, stdout: "" }]);
+      try {
+        const host = await startPrefixHost({ approvalOutcome: "allowed-once" });
         const result = asResult(await host.withAgent().execute({ command: CARGO_TEST }, exec()));
         assert.deepEqual(host.fake.received, [CARGO_TEST]);
         assert.equal(result.exitCode, 0);
+        assert.equal(host.approvalRequests.length, 1);
+        const [request] = host.approvalRequests;
+        assert.ok(request !== undefined);
+        assert.equal(request.toolName, "bash");
+        assert.equal(request.callId, "call-1");
+        assert.match(request.reason, /deny/iu);
+        assert.equal((request.agent as { id: string }).id, "s1");
+      } finally {
+        rtk.restore();
+      }
+    });
+
+    it.each(["rejected", "cancelled", "unavailable"] as const)(
+      "rc=2 无说明且审批结果为 %s 时不执行原命令",
+      async (outcome) => {
+        const rtk = installFakeRtk(cleanups.dirs, [{ exitCode: 2, stdout: "" }]);
+        try {
+          const host = await startPrefixHost({ approvalOutcome: outcome });
+          const result = (await host.withAgent().execute({ command: CARGO_TEST }, exec())) as {
+            isError?: boolean;
+          };
+          assert.equal(result.isError, true);
+          assert.deepEqual(host.fake.received, []);
+          assert.match(JSON.stringify(result), new RegExp(outcome, "iu"));
+        } finally {
+          rtk.restore();
+        }
+      },
+    );
+
+    it("rc=2 无说明且审批服务缺失时失败关闭", async () => {
+      const rtk = installFakeRtk(cleanups.dirs, [{ exitCode: 2, stdout: "" }]);
+      try {
+        const host = await startPrefixHost();
+        const result = (await host.withAgent().execute({ command: CARGO_TEST }, exec())) as {
+          isError?: boolean;
+        };
+        assert.equal(result.isError, true);
+        assert.deepEqual(host.fake.received, []);
+        assert.match(JSON.stringify(result), /unavailable/iu);
+      } finally {
+        rtk.restore();
+      }
+    });
+
+    it("rc=2 无说明且读取审批服务抛错时失败关闭", async () => {
+      const rtk = installFakeRtk(cleanups.dirs, [{ exitCode: 2, stdout: "" }]);
+      try {
+        const host = await startPrefixHost({ approvalGetterThrows: true });
+        const result = (await host.withAgent().execute({ command: CARGO_TEST }, exec())) as {
+          isError?: boolean;
+        };
+        assert.equal(result.isError, true);
+        assert.deepEqual(host.fake.received, []);
+        assert.deepEqual(host.approvalRequests, []);
+        assert.match(JSON.stringify(result), /unavailable/iu);
+      } finally {
+        rtk.restore();
+      }
+    });
+
+    it("rc=2 无说明且宿主上下文没有 get 时失败关闭", async () => {
+      const rtk = installFakeRtk(cleanups.dirs, [{ exitCode: 2, stdout: "" }]);
+      try {
+        const host = await startPrefixHost({ approvalGetterMissing: true });
+        const result = (await host.withAgent().execute({ command: CARGO_TEST }, exec())) as {
+          isError?: boolean;
+        };
+        assert.equal(result.isError, true);
+        assert.deepEqual(host.fake.received, []);
+        assert.deepEqual(host.approvalRequests, []);
+        assert.match(JSON.stringify(result), /unavailable/iu);
       } finally {
         rtk.restore();
       }
@@ -493,7 +581,7 @@ describe("c 形态", () => {
 
     it("pass-through 的 rtk recall 补两个库变量，其它段不碰", async () => {
       const paths = ledgerPathUnder(path.join(tmpdir(), "rtk-recall-paths"));
-      const rtk = installFakeRtk(cleanups.dirs, [{ exitCode: 0, stdout: "rtk 1.3.0\n" }]);
+      const rtk = installFakeRtk(cleanups.dirs, [{ exitCode: 0, stdout: "rtk 1.4.0\n" }]);
       try {
         const host = await startPrefixHost({ options: { ledgerPaths: paths } });
         await host
@@ -507,7 +595,7 @@ describe("c 形态", () => {
 
     it("只开 pipe 形态时，裸 rtk recall 仍补两个库变量", async () => {
       const paths = ledgerPathUnder(path.join(tmpdir(), "rtk-recall-pipe-only"));
-      const rtk = installFakeRtk(cleanups.dirs, [{ exitCode: 0, stdout: "rtk 1.3.0\n" }]);
+      const rtk = installFakeRtk(cleanups.dirs, [{ exitCode: 0, stdout: "rtk 1.4.0\n" }]);
       try {
         const host = await startPrefixHost({
           options: { forms: () => ["pipe"], ledgerPaths: paths },
@@ -523,7 +611,7 @@ describe("c 形态", () => {
 
     it("两种形态都关时原样转调，不注入 recall 库", async () => {
       const paths = ledgerPathUnder(path.join(tmpdir(), "rtk-recall-forms-off"));
-      const rtk = installFakeRtk(cleanups.dirs, [{ exitCode: 0, stdout: "rtk 1.3.0\n" }]);
+      const rtk = installFakeRtk(cleanups.dirs, [{ exitCode: 0, stdout: "rtk 1.4.0\n" }]);
       try {
         const host = await startPrefixHost({
           options: { forms: () => [], ledgerPaths: paths },
@@ -693,7 +781,7 @@ describe("c 形态", () => {
     it("模型传的 workdir 压过会话 cwd：rewrite 在模型指定的目录里跑", async () => {
       // 宿主 `tool-bash` 按 `args.workdir` 跑命令（相对路径拼在会话 cwd 上），插件算 cwd
       // 时不读它就会与「命令实际跑在哪个目录」分叉：`rtk rewrite` 的退出码取决于从 cwd
-      // 向上找到的 `.claude/settings*`，`detectVitestMajor` 也从 cwd 向上找 `node_modules/vitest`。
+      // 向上找到的 `.claude/settings*`，项目路径等账本字段也按实际工作目录记录。
       const rtk = installFakeRtk(cleanups.dirs, [{ exitCode: 1, stdout: "" }]);
       try {
         const subprocess = recordingSubprocess();

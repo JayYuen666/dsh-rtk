@@ -70,10 +70,11 @@ describe("client 产物", () => {
     assert.match(patch, /必须保持开启/u);
   });
 
-  it("平台模块 primitives 被外置（内联会给同一页面装第二份 Modal）", async () => {
+  it("平台模块 primitives 被外置，且 manifest 把它声明为可选 peer", async () => {
     // `@deepseek-ai/dsh-client-ui-primitives/client` 是宿主 PLATFORM_MODULES 里的平台模块。它一旦被
     // 内联进本卡，页面上就有两份 primitives：`Modal` 的 `useModalLayer` 各自维护自己的层级栈，
-    // Escape 只关得掉自己那份，而焦点回归会跳到另一个栈里记的元素上。这条门禁钉的是产物面。
+    // Escape 只关得掉自己那份，而焦点回归会跳到另一个栈里记的元素上。这条门禁同时钉产物面与
+    // 清单面：外置的模块必须是可选 peer，否则 profile 安装会强依赖宿主未保证的 npm 副本。
     const body = await buildClient();
     assert.match(
       body,
@@ -82,6 +83,14 @@ describe("client 产物", () => {
     );
     // 反向：整份组件库不该出现在产物里。
     assert.ok(!body.includes("acknowledgement"), "primitives 的实现被内联进产物了");
+
+    const pkg = JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as {
+      peerDependencies?: Record<string, string>;
+      peerDependenciesMeta?: Record<string, { readonly optional?: boolean }>;
+    };
+    const name = "@deepseek-ai/dsh-client-ui-primitives";
+    assert.equal(pkg.peerDependencies?.[name], "^0.4.0-alpha.1");
+    assert.equal(pkg.peerDependenciesMeta?.[name]?.optional, true);
   });
 
   it("包内 chunk：ECharts 单独一件产物，入口用字面量 require.async 引用它", async () => {
@@ -120,11 +129,6 @@ await declareSchemaCoverage(import.meta.url, {
     {
       field: "rewriteCacheSize",
       reason: "非 volatile 部署值（cordis.yml config: 改）：结论缓存容量，内存预算项",
-    },
-    {
-      field: "vitestMaxMajor",
-      reason:
-        "非 volatile 部署值（cordis.yml config: 改）：vitest 版本门控上界，跟着 rtk 修好 vitest 5 之后抬",
     },
     {
       field: "logFilterMode",

@@ -115,7 +115,7 @@
   <rect x="480" y="166" width="38" height="38" rx="11" fill="url(#gi-34)" stroke="#8a91ff" stroke-opacity=".28"/>
   <use href="#ic-wand" xlink:href="#ic-wand" x="488.5" y="174.5" width="21" height="21" class="ic"/>
   <text x="532" y="190" font-size="16.5" class="t1">改写与分段</text>
-  <text x="442" y="220" font-size="13.2" class="t2">结构判据 · 拒绝表 · 版本门</text>
+  <text x="442" y="220" font-size="13.2" class="t2">结构判据 · 拒绝表</text>
   <text x="442" y="247" font-size="11.4" class="t4">↩ 拆不开 → 原样</text>
 
   <path d="M764,206 H780" class="flow" marker-end="url(#arrowhead)"/>

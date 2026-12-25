@@ -4,6 +4,37 @@ All notable changes to this package are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.2.12
+
+### 宿主 `0.4.0-alpha.1`、rtk `1.4.0` 与拒绝审批
+
+#### Added
+
+- **洞察页支持 `rtk gain --project` 风格的当前项目范围。** 请求新增只接受 `all` / `project` 的 `scope` 枚举；项目根由宿主 `workingDirectory.defaultDirectory` 解析并做 `realpath` 规范化，缺失时尝试 `process.cwd()`；规范化失败沿用原始路径，最终仍无法得到非空目录或工作目录服务抛错时返回明确的 `projectScopeUnavailable` 空结果，不回退全局数据。
+- **最近失败明细进入 prefix 洞察响应。** 服务按时间倒序返回最多 10 条记录，投影时间、截断后的命令、恢复状态与相对位置；不返回上游不存在的退出码或可能包含路径的原始错误消息。
+- **项目路径与命令在响应边界收敛。** 项目作用域的位置相对项目根展示，项目外路径使用占位符；全部项目作用域也隐藏主目录和完整绝对路径。命令中的项目根、主目录、`$HOME`、`~`、引号路径、外部绝对路径和 Windows 盘符路径统一脱敏。
+
+#### Changed
+
+- **宿主线前移到 `0.4.0-alpha.1`。** `engines.dsh`、dsh 家族 peer 窗口、开发依赖与 `@deepseek-ai/cordis`、`@deepseek-ai/schemastery` 钉版同步到该线；README 与发布清单同步。
+- **rtk 最低支持版本抬到 `1.4.0`。** 0.2.11 已把账本 schema 档位升到 5（对应 `parse_failures.project_path`）；本版把版本探测、CI 真实 CLI 矩阵、README、设置卡与集成夹具统一到 `1.4.0`，并移除只服务 1.3.x 的 Vitest 主版本分支。
+- **Vitest 5 报告路径按 rtk 1.4.0 启用。** 删除 `vitestMaxMajor` 配置、版本主版本保守分支、对应测试与文档项；rtk 1.4.0 可从报告文件读取 Vitest 5 JSON。本地按行删除通过用例的输出处理保留为插件自己的文本压缩路径，不再表述为旧版 rtk 解析失败的临时兼容分支。
+- **`rtk rewrite` 的 `rc=2` 按 deny 处理。** rtk 输出拒绝原因时，插件把原因作为工具错误返回；没有原因时，只有宿主审批服务给出一次性 `allowed-once` 才继续原命令。拒绝、取消、审批不可用、审批服务或当前 agent 缺失、审批异常和未知结果均失败关闭，不把显式 deny 当普通无改写放行。
+- **解析失败与命令聚合支持项目过滤。** 读取 `parse_failures.project_path`（schema 5）和 `commands.project_path`，项目作用域使用精确匹配加 POSIX/Windows 子路径前缀的 SQLite 谓词；失败位置、最近失败、命令日聚合、命令族、工作目录、最早时间、最近命令与超限计数共用时间窗和项目过滤。空路径不参与项目聚合；旧库缺少 `project_path` 列时项目作用域返回空集合，旧响应缺少新增可选字段时仍可解析。当前项目过滤只覆盖 rtk 账本表；插件自有的 `dsh_*` 日聚合表尚无项目维度，仍按全局口径聚合。
+- **`RTK_REWRITE_HOST` 文案与实际语义对齐。** 该变量只在 rtk 无规则命中、使用默认 Ask 且宿主拥有审批时放宽询问；rtk 仍读取 `~/.claude` 规则，显式 Allow、Deny、Ask、Defer 决策不变。
+- **统计远程服务键复用 shared。** 客户端完整键改为 `remoteServiceKey("rtkStats")`，结果仍为 `remote:rtkStats`；宿主 Cordis 服务键与 Typert 命名空间继续使用裸 `rtkStats`，测试保留独立字面量期望值。该导出由 shared 0.3.8 首次提供；shared 0.3.8 已发布，伞根 catalog 现为 `^0.3.8`。
+- **peer 依赖按运行期导入重新审计。** 移除未直接运行期导入的裸 `@deepseek-ai/dsh` 与 `@deepseek-ai/dsh-fs-patch` peer；保留直接值导入、浏览器模块表外供和客户端渲染所需的 peer。`fast-xml-parser` 继续作为开发依赖，供 shared 的 SVG 校验使用。
+- **浏览器模块 `@deepseek-ai/dsh-client-ui-primitives` 声明为可选 peer。** 客户端入口经 `@deepseek-ai/dsh-client-ui-primitives/client` 值导入 `RiskConfirmation`，构建把该子路径外置为宿主冻结模块表条目；`peerDependencies` 范围为 `^0.4.0-alpha.1`，`peerDependenciesMeta` 标记 `optional`，`devDependencies` 保留精确钉版 `0.4.0-alpha.1` 供类型检查与构建，口径与 `dsh-dir-prep-organize` 一致。
+
+- **第三方工具链与 CI 版本升级。** 根 catalog 工具链与 overrides 同步到 registry 最新（oxfmt 0.84.0、oxlint 1.99.0、oxlint-tsgolint 7.1.2000、typescript 7.1.2、vite 8.4.6、rolldown 1.6.0 等）；pnpm 版本升到 12.30.1，CI Node 矩阵覆盖 24.22.3 与 26.15.1，`engines.node` 对齐宿主支持范围 `^24.22.3 || >=26.13.1`（24.x 线为 24.22.3 及以上，或 26.13.1 及以上），workflow 的 `codeql-action` 锁版升到 v4.39.7。
+
+#### Fixed
+
+- **Windows 项目路径归一化覆盖反斜杠、混合分隔符、盘符大小写、`\\?\` 长路径前缀与 UNC 前缀。** 项目内路径的相对后缀按原始大小写保留，跨盘或项目外路径仍收敛为占位符，命令中的项目根前缀匹配同时接受 `/` 与 `\` 并忽略 Windows 盘符大小写；账本 GLOB 前缀先剥离扩展长度前缀，Windows 盘符额外生成另一大小写形式。POSIX 路径的大小写敏感与 `..` 逃逸语义不变。
+
+- 修复无 stderr/stdout 拒绝消息时，`rc=2` 被原样执行的问题；补充 `rc=0/1/2`、有消息与无消息、审批允许/拒绝/取消/异常/缺服务等集成测试。
+- 修正设置卡、README、DETAIL、locale 与测试中残留的 rtk `1.3.0` 最低版本、Vitest 主版本门、`RTK_REWRITE_HOST` 不再读取规则和 `rc=2` 原样放行等过期表述。
+
 ## 0.2.11
 
 ### rc.3 宿主线与工具链同步

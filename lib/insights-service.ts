@@ -24,8 +24,11 @@ import type {
   FormToday,
   InsightsRequest,
   InsightsResponse,
+  InsightsScope,
+  ResolvedInsightsRequest,
   LastEvent,
   LegacySnapshot,
+  RecentFailure,
   RtkSelf,
   SeriesPoint,
   StatsOverview,
@@ -54,6 +57,15 @@ import type { StatsStatus } from "./stats-shape.ts";
 import { commandFamilyOf } from "./command-family.ts";
 import { SANDBOX_MODE_READ_ONLY } from "./insights-shape.ts";
 import type { PrefixHealth } from "./prefix-health.ts";
+import {
+  projectDisplayPath,
+  redactCommand,
+  relativeProjectPath,
+  resolveProjectScope,
+  shortProjectPath,
+  truncateCommand,
+} from "./project-scope.ts";
+import type { ProjectScopeResolution } from "./project-scope.ts";
 import { localDayKey, localMonthKey, localWeekKey, windowStartDay } from "./time-buckets.ts";
 
 /** 建议窗口：spec §8 规定「启用未命中」与「未启用但可匹配」看最近 30 天。 */
@@ -137,6 +149,11 @@ export interface InsightsServiceDeps {
    * 而真实原因是库被别人锁着或文件坏了——这两件事必须有人能看见。
    */
   readonly warn?: ((line: string) => void) | undefined;
+  /**
+   * 解析 project 作用域的宿主工作目录。返回值只用于 SQL 过滤和工程名，不进入响应路径。
+   * 缺省或抛错时，project 请求降级为明确的不可用状态。
+   */
+  readonly resolveProjectDirectory?: (() => unknown) | undefined;
   /** 测试注入口：默认 `Date.now`。 */
   readonly now?: (() => number) | undefined;
 }
@@ -157,7 +174,7 @@ function emptyLedger(availability: PrefixLedgerResult["availability"]): PrefixLe
     commands: [],
     workdirs: [],
     dataStart: null,
-    failures: { total: 0, recovered: 0 },
+    failures: { total: 0, recovered: 0, locations: [], recent: [] },
     oversized: 0,
     recall: { entries: 0, bytes: 0 },
     recallEvents: { events: 0, tokens: 0 },
@@ -197,8 +214,12 @@ interface LedgerRead {
 function availabilityReasons(
   prefix: Availability["prefix"],
   pipeUnavailable: boolean,
+  projectUnavailable = false,
 ): AvailabilityReason[] {
   const reasons: AvailabilityReason[] = [];
+  if (projectUnavailable) {
+    reasons.push("projectScopeUnavailable");
+  }
   if (prefix === "readonly") {
     reasons.push("prefixReadonly");
   }
@@ -232,6 +253,7 @@ function availabilityOf(
   store: InsightsStore | undefined,
   prefixPtc: boolean,
   health: PrefixHealth,
+  projectUnavailable = false,
 ): Availability {
   const pipeUnavailable = store === undefined;
   let prefix: Availability["prefix"];
@@ -259,7 +281,7 @@ function availabilityOf(
   return {
     prefix,
     pipe: pipeUnavailable ? "unavailable" : "ok",
-    reasons: availabilityReasons(prefix, pipeUnavailable),
+    reasons: availabilityReasons(prefix, pipeUnavailable, projectUnavailable),
   };
 }
 
@@ -403,9 +425,12 @@ function commandRowsOf(groups: Map<string, EventGroup>, totalBashCalls: number):
 }
 
 /** 按工作目录的行。 */
-function workdirRowsOf(groups: Map<string, EventGroup>): WorkdirRow[] {
-  return Array.from(groups, ([path, group]): WorkdirRow => ({
-    path,
+function workdirRowsOf(
+  groups: Map<string, EventGroup>,
+  displayPath: (path: string) => string,
+): WorkdirRow[] {
+  return Array.from(groups, ([rawPath, group]): WorkdirRow => ({
+    path: displayPath(rawPath),
     commands: group.commands,
     savedTokens: group.savedTokens,
     savingsPct: pct(group.savedTokens, group.originalTokens),
@@ -628,9 +653,12 @@ function prefixCommandRows(rows: readonly LedgerCommandRow[]): CommandRow[] {
  * 节省率的分母是**这个目录自己的** input，不是全库 input 总和。第一版用的是全库总和，于是
  * 每个目录的「节省率」都只是自己那份节省占全库的比例——真机上最忙的那个目录 26 次省了
  * 50k，却显示 37.8%，而没有量过 input 的目录也会有个大于 0 的百分比。 */
-function prefixWorkdirRows(rows: readonly LedgerWorkdirRow[]): WorkdirRow[] {
+function prefixWorkdirRows(
+  rows: readonly LedgerWorkdirRow[],
+  displayPath: (path: string) => string,
+): WorkdirRow[] {
   return rows.map((row) => ({
-    path: row.project_path,
+    path: displayPath(row.project_path),
     commands: row.commands,
     savedTokens: row.saved,
     savingsPct: pct(row.saved, row.input),
@@ -738,7 +766,8 @@ function prefixCommandSuggestions(
  */
 function lastEventOf(
   row: LastEventRow | undefined,
-  lastCommand?: LedgerLastCommand | null,
+  lastCommand: LedgerLastCommand | null | undefined,
+  displayPath: (path: string) => string,
 ): LastEvent | null {
   if (row === undefined) {
     return null;
@@ -764,7 +793,7 @@ function lastEventOf(
     reason: row.reason,
     commandFamily: row.command_family,
     filter: row.filter,
-    workdir: row.workdir,
+    workdir: displayPath(row.workdir),
     sizeBucket: row.size_bucket,
     ...(savedTokens === undefined ? {} : { savedTokens }),
     ...(savingsPct === undefined ? {} : { savingsPct }),
@@ -784,9 +813,112 @@ function pipeDataStart(store: InsightsStore): string | null {
   return store.readPipeFirstDay();
 }
 
+interface ResolvedRequestScope {
+  readonly view: InsightsResponse["project"];
+  readonly root: string | undefined;
+}
+
+function displayPathFor(scope: InsightsScope, root: string | undefined): (path: string) => string {
+  return (path) => {
+    if (scope !== "project") {
+      return shortProjectPath(path);
+    }
+    return projectDisplayPath(path, root);
+  };
+}
+
+async function resolveRequestScope(
+  deps: InsightsServiceDeps,
+  request: ResolvedInsightsRequest,
+): Promise<ResolvedRequestScope> {
+  if (request.scope === "all") {
+    return {
+      view: { scope: "all", available: true },
+      root: undefined,
+    };
+  }
+  let value: unknown;
+  try {
+    value = await deps.resolveProjectDirectory?.();
+  } catch {
+    // gates-allow: 宿主工作目录解析失败时按不可用降级；错误文本不进入响应。
+    value = undefined;
+  }
+  const resolved: ProjectScopeResolution = resolveProjectScope(value);
+  if (resolved.status === "unavailable") {
+    return {
+      view: {
+        scope: "project",
+        available: false,
+        reason: resolved.reason,
+      },
+      root: undefined,
+    };
+  }
+  return {
+    view: {
+      scope: "project",
+      available: true,
+      name: resolved.name,
+    },
+    root: resolved.root,
+  };
+}
+
+/** 宿主无法解析当前工作目录时的确定降级：不回退成全项目数据。 */
+function unavailableProjectResponse(
+  request: ResolvedInsightsRequest,
+  now: number,
+  store: InsightsStore | undefined,
+  prefixPtc: boolean,
+  health: PrefixHealth,
+): InsightsResponse {
+  const start = windowStartDay(request.rangeDays, now);
+  const today = localDayKey(now);
+  const ledger = emptyLedger("missing");
+  const readAvailability = availabilityOf(
+    { result: ledger, readonly: false },
+    store,
+    prefixPtc,
+    health,
+    true,
+  );
+  // 工作目录不可用时不读 rtk 账本；前缀缺失等底层原因会把“无法解析项目”误导成
+  // “rtk 未安装”，因此只保留项目范围自身的原因，状态仍由真实读面决定。
+  const availability: Availability = {
+    ...readAvailability,
+    reasons: readAvailability.reasons.filter(
+      (reason) => reason === "projectScopeUnavailable" || reason === "pipeUnavailable",
+    ),
+  };
+  const shared: SharedRead = {
+    request,
+    now,
+    start,
+    ledger,
+    store: undefined,
+    enabled: [],
+    availability,
+    todayBoth: {
+      prefix: todayPrefix([], ledger, today),
+      pipe: todayPipe([], [], today),
+    },
+    legacy: null,
+    project: {
+      scope: "project",
+      available: false,
+      reason: "working-directory-unavailable",
+    },
+    projectRoot: undefined,
+    displayPath: shortProjectPath,
+  };
+  // oxlint-disable-next-line no-use-before-define -- 两个响应构造器是函数声明，提升后可在本层按形态分发。
+  return request.form === FORM_PREFIX ? prefixResponseOf(shared) : pipeResponseOf(shared);
+}
+
 /** 一次 `insights` 请求里两支共用的那几样。 */
 interface SharedRead {
-  readonly request: InsightsRequest;
+  readonly request: ResolvedInsightsRequest;
   readonly now: number;
   readonly start: string;
   readonly ledger: PrefixLedgerResult;
@@ -795,6 +927,9 @@ interface SharedRead {
   readonly availability: Availability;
   readonly todayBoth: { readonly prefix: FormToday; readonly pipe: FormToday };
   readonly legacy: LegacySnapshot;
+  readonly project: InsightsResponse["project"];
+  readonly projectRoot: string | undefined;
+  readonly displayPath: (path: string) => string;
 }
 
 /** 跳过原因行按原因合并（两张原因表的形状一样，合并逻辑也一样）。 */
@@ -814,7 +949,7 @@ function reasonRowsOf(rows: readonly ReasonRow[]): { reason: string; count: numb
 
 /** pipe 形态的完整回执。 */
 function pipeResponseOf(shared: SharedRead): InsightsResponse {
-  const { request, store, now, start, legacy, enabled } = shared;
+  const { request, store, now, start, legacy, enabled, project, displayPath } = shared;
   const days = store?.readPipeDays(start) ?? [];
   const events = store?.readPipeEvents(start) ?? [];
   const filters = groupEvents(events, (event) => event.filter);
@@ -826,15 +961,17 @@ function pipeResponseOf(shared: SharedRead): InsightsResponse {
     form: request.form,
     rangeDays: request.rangeDays,
     granularity: request.granularity,
+    scope: request.scope,
+    project,
     availability: shared.availability,
     today: shared.todayBoth,
     totals: pipeTotalsOf(days, events),
     series: pipeSeriesOf(days, events, request.granularity),
     filters: filterRowsOf(filters, totalBash),
     commands: commandRowsOf(commands, totalBash),
-    workdirs: workdirRowsOf(workdirs),
+    workdirs: workdirRowsOf(workdirs, displayPath),
     skipReasons: reasonRowsOf(store?.readPipeSkipReasons(start) ?? []),
-    lastEvent: lastEventOf(store?.readLastEventOf(FORM_PIPE)),
+    lastEvent: lastEventOf(store?.readLastEventOf(FORM_PIPE), undefined, displayPath),
     suggestions: [
       ...pipeFilterSuggestions(filters, enabled, request.rangeDays),
       ...potentialSuggestions(potential, enabled),
@@ -847,9 +984,10 @@ function pipeResponseOf(shared: SharedRead): InsightsResponse {
 
 /** prefix 形态的完整回执。 */
 function prefixResponseOf(shared: SharedRead): InsightsResponse {
-  const { request, store, start, legacy, ledger } = shared;
+  const { request, store, start, legacy, ledger, project, projectRoot, displayPath } = shared;
   const days = store?.readPrefixDays(start) ?? [];
   const commands = prefixCommandRows(ledger.commands);
+  const recentFailures = ledger.failures.recent;
   const families = new Map<string, EventGroup>();
   for (const row of commands) {
     const group = emptyGroup();
@@ -865,6 +1003,8 @@ function prefixResponseOf(shared: SharedRead): InsightsResponse {
     form: request.form,
     rangeDays: request.rangeDays,
     granularity: request.granularity,
+    scope: request.scope,
+    project,
     availability: shared.availability,
     today: shared.todayBoth,
     totals: prefixTotalsOf(days, ledger),
@@ -872,15 +1012,40 @@ function prefixResponseOf(shared: SharedRead): InsightsResponse {
     // prefix 没有 filter 这一层：rtk 的改写表按命令模板匹配，不按 filter 分类。
     filters: [],
     commands,
-    workdirs: prefixWorkdirRows(ledger.workdirs),
+    workdirs: prefixWorkdirRows(ledger.workdirs, displayPath),
     skipReasons: reasonRowsOf(store?.readPrefixGateReasons(start) ?? []),
-    lastEvent: lastEventOf(store?.readLastEventOf(FORM_PREFIX), ledger.lastCommand),
+    lastEvent: lastEventOf(store?.readLastEventOf(FORM_PREFIX), ledger.lastCommand, displayPath),
     suggestions: prefixCommandSuggestions(families, request.rangeDays),
     legacy,
     dataStart: ledger.dataStart,
     rtkSelf: {
       parseFailures: ledger.failures.total,
       recovered: ledger.failures.recovered,
+      ...(ledger.failures.locations.length > 0
+        ? {
+            failureLocations: ledger.failures.locations.map((location) => ({
+              projectPath: displayPath(location.projectPath),
+              count: location.count,
+              recovered: location.recovered,
+            })),
+          }
+        : {}),
+      ...(recentFailures.length > 0
+        ? {
+            recentFailures: recentFailures.map((failure): RecentFailure => {
+              const location = relativeProjectPath(failure.projectPath, projectRoot);
+              const view: RecentFailure = {
+                timestamp: failure.timestamp,
+                command: truncateCommand(redactCommand(failure.rawCommand, projectRoot)),
+                recovered: failure.recovered,
+              };
+              if (location !== "") {
+                view.location = location;
+              }
+              return view;
+            }),
+          }
+        : {}),
       oversized: ledger.oversized,
       recallEntries: ledger.recall.entries,
       recallBytes: ledger.recall.bytes,
@@ -893,8 +1058,9 @@ function prefixResponseOf(shared: SharedRead): InsightsResponse {
 /** 账本读面：PTC 根连原始 bash 注册都拿不到时 prefix 不可用；read-only 也不读 rtk 的库。 */
 async function readLedger(
   deps: InsightsServiceDeps,
-  request: InsightsRequest,
+  request: ResolvedInsightsRequest,
   prefixPtc: boolean,
+  projectRoot?: string,
 ): Promise<LedgerRead> {
   if (prefixPtc) {
     return { result: emptyLedger("missing"), readonly: false };
@@ -902,7 +1068,10 @@ async function readLedger(
   if (deps.sandboxMode() === SANDBOX_MODE_READ_ONLY) {
     return { result: emptyLedger("missing"), readonly: true };
   }
-  return { result: await deps.ledger.read(request), readonly: false };
+  return {
+    result: await deps.ledger.read(request, projectRoot),
+    readonly: false,
+  };
 }
 
 /**
@@ -914,12 +1083,13 @@ async function readLedger(
  */
 async function ledgerFor(
   deps: InsightsServiceDeps,
-  request: InsightsRequest,
+  request: ResolvedInsightsRequest,
   prefixPtc: boolean,
   health: PrefixHealth,
+  projectRoot?: string,
 ): Promise<LedgerRead> {
   if (health !== "off") {
-    return readLedger(deps, request, prefixPtc);
+    return readLedger(deps, request, prefixPtc, projectRoot);
   }
   return {
     result: emptyLedger("missing"),
@@ -928,10 +1098,11 @@ async function ledgerFor(
 }
 
 /** 概览用的固定请求（只关心「今天」，形态取 prefix，粒度取日）。 */
-const OVERVIEW_REQUEST: InsightsRequest = {
+const OVERVIEW_REQUEST: ResolvedInsightsRequest = {
   form: "prefix",
   rangeDays: OVERVIEW_DAYS,
   granularity: "day",
+  scope: "all",
 };
 
 /**
@@ -1018,13 +1189,16 @@ export function createInsightsService(deps: InsightsServiceDeps): InsightsServic
   };
 
   /** 两支共用的那几样（两个形态的回执都从这里起步）。 */
-  const sharedOf = async (request: InsightsRequest): Promise<SharedRead> => {
+  const sharedOf = async (
+    request: ResolvedInsightsRequest,
+    scope: ResolvedRequestScope,
+  ): Promise<SharedRead> => {
     const now = clock();
     const start = windowStartDay(request.rangeDays, now);
     const today = localDayKey(now);
     const prefixPtc = deps.prefixPtc();
     const health = deps.prefixHealth();
-    const ledger = await ledgerFor(deps, request, prefixPtc, health);
+    const ledger = await ledgerFor(deps, request, prefixPtc, health, scope.root);
     const store = guardedStoreOf(deps.store(), deps.warn);
     return {
       request,
@@ -1034,6 +1208,9 @@ export function createInsightsService(deps: InsightsServiceDeps): InsightsServic
       store,
       enabled: store === undefined ? [] : deps.enabledFilters(),
       availability: availabilityOf(ledger, store, prefixPtc, health),
+      project: scope.view,
+      projectRoot: scope.root,
+      displayPath: displayPathFor(request.scope, scope.root),
       todayBoth: {
         prefix: todayPrefix(store?.readPrefixDays(start) ?? [], ledger.result, today),
         pipe: todayPipe(
@@ -1049,8 +1226,19 @@ export function createInsightsService(deps: InsightsServiceDeps): InsightsServic
   return {
     overview,
     insights: async (request) => {
-      const shared = await sharedOf(request);
-      return request.form === FORM_PREFIX ? prefixResponseOf(shared) : pipeResponseOf(shared);
+      const normalized: ResolvedInsightsRequest = {
+        ...request,
+        scope: request.scope ?? "all",
+      };
+      const scope = await resolveRequestScope(deps, normalized);
+      if (scope.root === undefined && normalized.scope === "project") {
+        const prefixPtc = deps.prefixPtc();
+        const health = deps.prefixHealth();
+        const store = guardedStoreOf(deps.store(), deps.warn);
+        return unavailableProjectResponse(normalized, clock(), store, prefixPtc, health);
+      }
+      const shared = await sharedOf(normalized, scope);
+      return normalized.form === FORM_PREFIX ? prefixResponseOf(shared) : pipeResponseOf(shared);
     },
     reset: async () => {
       // 两步各自「尽量清」：任一步失败只让对应形态的 availability 变差，不抛。

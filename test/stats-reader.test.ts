@@ -12,16 +12,21 @@ import { PACKAGE_NAME, STATS_DESCRIPTORS, createStatsReader } from "../src/stats
 import type { RemoteHost } from "@jayyuen66/dsh-plugin-shared/client";
 import type { InsightsRequest } from "../lib/insights-shape.ts";
 
-/** 网关给命名空间注册的服务键（与 src/stats-reader.ts 的 `remote.<namespace>` 同源）。 */
-const SERVICE_KEY = "remote.rtkStats";
+// 独立写死的网关键契约：期望值不能从 remoteServiceKey 或命名空间常量派生。
+const SERVICE_KEY = "remote:rtkStats";
 
 /** 复用的字面量。 */
 const NAMESPACE = "rtkStats";
 const METHODS = ["overview", "insights", "status", "reset"] as const;
 const CARGO_FILTER = "cargo-test";
 const CARGO_FAMILY = "cargo test";
-const MISSING_NAMESPACE = /remote namespace remote\.rtkStats is missing/u;
-const REQUEST: InsightsRequest = { form: "pipe", rangeDays: 7, granularity: "day" };
+const MISSING_NAMESPACE = /remote namespace remote:rtkStats is missing/u;
+const REQUEST: InsightsRequest = {
+  form: "pipe",
+  rangeDays: 7,
+  granularity: "day",
+  scope: "all",
+};
 
 /** 可编程替身：`remote` 与命名空间各自可换、`$mount` 结局可逐次给。 */
 interface StubOptions {
@@ -180,7 +185,7 @@ function statusOf(enabled: boolean): {
 } {
   return {
     rtkPath: "/opt/homebrew/bin/rtk",
-    rtkVersion: "rtk 1.3.0",
+    rtkVersion: "rtk 1.4.0",
     supported: true,
     enabled,
     forms: ["prefix"],

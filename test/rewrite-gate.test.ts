@@ -1,22 +1,17 @@
-// lib/rewrite-gate.ts 单测：五道拒绝来源（结构 / 用户 / 内建表 / vitest 版本）+ workdir 三级真源。
+// lib/rewrite-gate.ts 单测：拒绝来源（结构 / 用户 / 内建表）+ workdir 三级真源。
 //
 // 拒绝层是「改写前」唯一的闸门：它先回答「这条命令该不该交给 rtk」，答案是否就原样执行。
-// 判据次序有意义——结构判据不读盘，用户表是显式意图，内建表是证据表，版本门控要读
-// `node_modules`（最贵），所以按这个顺序短路。
-import { describe, it, afterAll, beforeEach } from "vitest";
+// 判据次序有意义——结构判据不读盘，用户表是显式意图，内建表是证据表。
+import { describe, it } from "vitest";
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
 import path from "node:path";
 import { resolveWorkdir, shouldSkipRewrite } from "../lib/rewrite-gate.ts";
-import { resetVitestMajorCache } from "../lib/vitest-major.ts";
 
 /** 门禁的固定参数；用例只覆盖自己关心的那一位。 */
-const BASE = { denyCommands: [] as readonly string[], cwd: "/tmp", vitestMaxMajor: 5 };
+const BASE = { denyCommands: [] as readonly string[] };
 
 /** 被大量复用的命令串与原因串：一处改名，全部断言跟着走。 */
 const CARGO_TEST = "cargo test";
-const VITEST_VERSION = "vitest-version";
 const DENY_TABLE = "deny-table";
 /** 复合命令的两段样例：后半段命中拒绝表那一组反复用同一串。 */
 const CD_PREFIX = "cd x && ";
@@ -39,26 +34,6 @@ function headerExec(cwd: unknown): { agent: unknown } {
 /** 简化调用：把 over 叠到 BASE 上。 */
 function gate(command: string, over: Partial<typeof BASE> = {}): string | undefined {
   return shouldSkipRewrite(command, { ...BASE, ...over });
-}
-
-/** 本轮建出来的临时根，`afterAll` 统一清掉。 */
-const tempRoots: string[] = [];
-
-/** 新建一个登记过清理的临时根。 */
-function newRoot(): string {
-  const root = mkdtempSync(path.join(tmpdir(), "rtk-gate-"));
-  tempRoots.push(root);
-  return root;
-}
-
-/** 造一个装了指定版本 vitest 的工程目录；`version` 为 undefined 时写坏 JSON。 */
-function makeProject(root: string, relative: string, version: string | undefined): string {
-  const dir = path.join(root, relative);
-  const vitestPkg = path.join(dir, "node_modules", "vitest");
-  mkdirSync(vitestPkg, { recursive: true });
-  const body = version === undefined ? "{ not json" : JSON.stringify({ name: "vitest", version });
-  writeFileSync(path.join(vitestPkg, "package.json"), body);
-  return dir;
 }
 
 describe("结构判据", () => {
@@ -180,48 +155,11 @@ describe("内建拒绝表（只留结论会变错的那条）", () => {
   });
 });
 
-describe("vitest 版本门控", () => {
-  beforeEach(() => {
-    resetVitestMajorCache();
-  });
-
-  afterAll(() => {
-    for (const dir of tempRoots) {
-      rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  it("vitest 4 放行", () => {
-    const dir = makeProject(newRoot(), "v4", "4.1.12");
-    assert.equal(gate(VITEST_RUN, { cwd: dir }), undefined);
-  });
-
-  it("vitest 5 拒（实测输出掉到 123B）", () => {
-    const dir = makeProject(newRoot(), "v5", "5.1.0");
-    assert.equal(gate(VITEST_RUN, { cwd: dir }), VITEST_VERSION);
-  });
-
-  it("vitestMaxMajor 收紧后 4 也拒", () => {
-    const dir = makeProject(newRoot(), "v4tight", "4.1.12");
-    assert.equal(gate("npx vitest run", { cwd: dir, vitestMaxMajor: 4 }), "vitest-version");
-  });
-
-  it("检测不到版本也拒", () => {
-    const bad = makeProject(newRoot(), "bad", undefined);
-    assert.equal(gate(VITEST_RUN, { cwd: bad }), VITEST_VERSION);
-    const nowhere = path.join(newRoot(), "nowhere");
-    mkdirSync(nowhere, { recursive: true });
-    assert.equal(gate(VITEST_RUN, { cwd: nowhere }), VITEST_VERSION);
-  });
-
-  it("脚本别名同样门控", () => {
-    const dir = makeProject(newRoot(), "v5alias", "5.1.0");
-    assert.equal(gate("pnpm test", { cwd: dir }), VITEST_VERSION);
-  });
-
-  it("非 vitest 命令不受版本门控影响", () => {
-    const dir = makeProject(newRoot(), "v5other", "5.1.0");
-    assert.equal(gate(CARGO_TEST, { cwd: dir }), undefined);
+describe("vitest 5 命令", () => {
+  it("rtk 1.4.0 已支持 Vitest 5，插件不再按主版本跳过", () => {
+    assert.equal(gate(VITEST_RUN), undefined);
+    assert.equal(gate("npx vitest run"), undefined);
+    assert.equal(gate("pnpm test"), undefined);
   });
 });
 
@@ -280,7 +218,7 @@ describe("resolveWorkdir", () => {
 
   // 下面四条钉的是「模型按调用传的 workdir」这一位：宿主 `tool-bash` 的 `resolveWorkdir(modelWorkdir,
   // sessionCwd)` 就是三支（缺席回会话 cwd / 绝对原样 / 相对拼在后面），插件算 cwd 时必须同口径，
-  // 否则 `rtk rewrite` 与 `detectVitestMajor` 会按另一个目录判。
+  // 否则 `rtk rewrite` 会按另一个目录读取规则与账本。
   it("模型传绝对 workdir 时原样采用（压过会话 cwd）", async () => {
     const fromModel = await resolveWorkdir(headerExec(HEADER_CWD), fromEnsure, "/abs/repo");
     assert.equal(fromModel, "/abs/repo");
@@ -297,7 +235,7 @@ describe("resolveWorkdir", () => {
   it("相对 workdir 是原样追加，不做分隔符归一化", async () => {
     // 判据：宿主 `resolveWorkdir` 只有一句 `${sessionCwd}${sep}${modelWorkdir}`（`dsh-tool-bash`
     // 的 `resolveWorkdir` 实现），插件算出的 cwd 必须与宿主真拿去起进程的那个字符串**逐字节**相同，
-    // 否则 `rtk rewrite` 与 `detectVitestMajor` 会按另一个目录判。`path.join` / `path.resolve`
+    // 否则 `rtk rewrite` 会按另一个目录读取规则与账本。`path.join` / `path.resolve`
     // 会把 `sub//dir` 折成 `sub/dir`，于是「看起来等价、实际换了目录」。
     //
     // 双斜杠与尾分隔符在**任何平台**上都把「原样追加」与「归一化」分开，所以这条用例不需要

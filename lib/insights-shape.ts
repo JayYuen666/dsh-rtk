@@ -20,17 +20,23 @@ export const InsightsFormSchema = z.enum(["prefix", "pipe"]);
 export type InsightsForm = z.infer<typeof InsightsFormSchema>;
 
 /** 窗口天数：只允许这三档。放宽成任意整数会让缓存与横轴刻度都失去上界。 */
-const RangeDaysSchema = z.union([z.literal(7), z.literal(30), z.literal(90)]);
+export const RangeDaysSchema = z.union([z.literal(7), z.literal(30), z.literal(90)]);
 /** 粒度：日 / 周 / 月。周以周一为首（`lib/time-buckets.ts`）。 */
-const GranularitySchema = z.enum(["day", "week", "month"]);
+export const GranularitySchema = z.enum(["day", "week", "month"]);
+/** 项目范围：全部目录或宿主解析出的当前工作目录。 */
+export const InsightsScopeSchema = z.enum(["all", "project"]);
+export type InsightsScope = z.infer<typeof InsightsScopeSchema>;
 
 /** 页面请求。 */
 export const InsightsRequestSchema = z.object({
   form: InsightsFormSchema,
   rangeDays: RangeDaysSchema,
   granularity: GranularitySchema,
+  scope: InsightsScopeSchema.default("all"),
 });
-export type InsightsRequest = z.infer<typeof InsightsRequestSchema>;
+/** 远程入口允许旧客户端省略 scope；解析后由默认值补成 all。 */
+export type InsightsRequest = z.input<typeof InsightsRequestSchema>;
+export type ResolvedInsightsRequest = z.output<typeof InsightsRequestSchema>;
 
 /** 某个形态今天的摘要（设置卡那一行）。 */
 const FormTodaySchema = z.object({
@@ -116,9 +122,29 @@ export type FilterRow = z.infer<typeof FilterRowSchema>;
 const CommandRowSchema = FilterRowSchema.extend({ family: z.string() }).omit({ name: true });
 export type CommandRow = z.infer<typeof CommandRowSchema>;
 
+const WINDOWS_ABSOLUTE_PATH_PATTERN = /^[a-z]:[\\/]/iu;
+const EXPANDED_HOME_PATH_PATTERN = /(?:^|[\s"'=])\/(?:Users|home)\/[^/\\]+(?:[\\/]|$)/u;
+
+/**
+ * 对外展示的目录位置。项目作用域内是相对路径或 `.`，全部项目作用域只保留末两级；
+ * 不允许出现本地绝对路径、Windows 盘符路径或主目录展开形式。
+ */
+export const DisplayLocationSchema = z
+  .string()
+  .refine(
+    (value) =>
+      value === "" ||
+      (!value.startsWith("/") &&
+        !WINDOWS_ABSOLUTE_PATH_PATTERN.test(value) &&
+        !value.startsWith("~") &&
+        !EXPANDED_HOME_PATH_PATTERN.test(value)),
+    "directory location must be relative or shortened",
+  );
+export type DisplayLocation = z.infer<typeof DisplayLocationSchema>;
+
 /** 按工作目录的一行。只保留命令数、节省量、节省率三项：再细就是原始数据了。 */
 const WorkdirRowSchema = z.object({
-  path: z.string(),
+  path: DisplayLocationSchema,
   commands: z.int().nonnegative(),
   savedTokens: z.int(),
   savingsPct: z.number(),
@@ -151,7 +177,7 @@ const LastEventSchema = z.object({
   reason: z.string(),
   commandFamily: z.string(),
   filter: z.string().nullable(),
-  workdir: z.string(),
+  workdir: DisplayLocationSchema,
   sizeBucket: SizeBucketSchema,
   /** 量到的节省量与比率；prefix 不量 token，所以这两格缺席而不是 0。 */
   savedTokens: z.number().nonnegative().optional(),
@@ -214,6 +240,7 @@ export const AvailabilityReasonSchema = z.enum([
   "prefixOff",
   "prefixUnmounted",
   "pipeUnavailable",
+  "projectScopeUnavailable",
 ]);
 export type AvailabilityReason = z.infer<typeof AvailabilityReasonSchema>;
 
@@ -266,9 +293,32 @@ export type LegacySnapshot = z.infer<typeof LegacySnapshotSchema>;
  * - `recallEvents` / `recallTokens`：rtk 1.3.0 的 `recall_events` 窗口内汇总（每次
  *   `rtk recall` 一条，token 由 rtk 按取回字节估算）。它是取回成本，不参与节省率。
  */
+export const FailureLocationSchema = z.object({
+  /** 项目作用域内为相对路径；全部项目作用域为不含主目录的末级展示路径。 */
+  projectPath: DisplayLocationSchema,
+  count: z.int().nonnegative(),
+  recovered: z.int().nonnegative(),
+});
+export type FailureLocation = z.infer<typeof FailureLocationSchema>;
+
+/** rtk gain 最近失败明细的投影。退出码未由上游 parse_failures 表记录，因此不虚构。 */
+export const RecentFailureSchema = z.object({
+  timestamp: z.string(),
+  /** 已收敛绝对路径与主目录的命令原文，展示前还会按上游长度截断。 */
+  command: z.string(),
+  recovered: z.boolean(),
+  /** 项目作用域内的相对位置；根目录为 `.`，无法安全定位时省略。 */
+  location: DisplayLocationSchema.optional(),
+});
+export type RecentFailure = z.infer<typeof RecentFailureSchema>;
+
 export const RtkSelfSchema = z.object({
   parseFailures: z.int().nonnegative(),
   recovered: z.int().nonnegative(),
+  /** rtk 1.4.0 起按项目记录的解析失败；旧账本缺列时省略。 */
+  failureLocations: z.array(FailureLocationSchema).optional(),
+  /** 最近 10 条；旧账本缺列或没有记录时省略，避免用 null 侵入旧客户端。 */
+  recentFailures: z.array(RecentFailureSchema).optional(),
   oversized: z.int().nonnegative(),
   recallEntries: z.int().nonnegative(),
   recallBytes: z.int().nonnegative(),
@@ -277,11 +327,24 @@ export const RtkSelfSchema = z.object({
 });
 export type RtkSelf = z.infer<typeof RtkSelfSchema>;
 
+export const ProjectScopeViewSchema = z.object({
+  scope: InsightsScopeSchema,
+  available: z.boolean(),
+  /** 仅工程名，不返回绝对路径；全部项目作用域不提供单个项目名。 */
+  name: z.string().optional(),
+  reason: z.literal("working-directory-unavailable").optional(),
+});
+export type ProjectScopeView = z.infer<typeof ProjectScopeViewSchema>;
+
 /** 页面回执。 */
 export const InsightsResponseSchema = z.object({
   form: InsightsFormSchema,
   rangeDays: RangeDaysSchema,
   granularity: GranularitySchema,
+  /** 旧版宿主不回显范围；新客户端按 all 处理。 */
+  scope: InsightsScopeSchema.optional(),
+  /** 旧版宿主没有项目解析状态；缺失时不展示项目名或不可用提示。 */
+  project: ProjectScopeViewSchema.optional(),
   availability: AvailabilitySchema,
   today: z.object({ prefix: FormTodaySchema, pipe: FormTodaySchema }),
   totals: TotalsSchema,

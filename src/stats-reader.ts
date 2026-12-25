@@ -16,7 +16,12 @@ import type {
   RemoteResult,
   TypertCodec,
 } from "@deepseek-ai/dsh-typert-protocol";
-import { isRecord, parseOrThrow, remoteMounterOf } from "@jayyuen66/dsh-plugin-shared/client";
+import {
+  isRecord,
+  parseOrThrow,
+  remoteMounterOf,
+  remoteServiceKey,
+} from "@jayyuen66/dsh-plugin-shared/client";
 import type { RemoteHost } from "@jayyuen66/dsh-plugin-shared/client";
 import { z } from "zod";
 
@@ -34,14 +39,12 @@ import type { StatsStatus } from "../lib/stats-shape.ts";
 /** 卡片所在 bundle 的包名：`$mount` 的 `package` 位与插槽键同源（见 src/client-entry.ts）。 */
 export const PACKAGE_NAME = "@jayyuen66/dsh-rtk";
 
-/** 服务键 = 线上命名空间。宿主侧 `RTK_STATS_SERVICE_KEY` 是同一个串（产物各自打包，
- *  无法跨产物引用）；改这里必须同步 lib/stats-remote.ts。 */
+/** Typert 命名空间；宿主侧 lib/stats-remote.ts 也使用同一个值。 */
 const STATS_NAMESPACE = "rtkStats";
 
-/** 网关给命名空间注册的服务键：`remote.<namespace>`。它在 `$mount` 完成**之后**才存在。 */
-const STATS_SERVICE_KEY = `remote.${STATS_NAMESPACE}`;
+/** 客户端挂载后按 `remote:<namespace>` 查找的服务键。 */
+const STATS_SERVICE_KEY = remoteServiceKey(STATS_NAMESPACE);
 
-/**
 /**
  * `insights` 的入参 codec。
  *

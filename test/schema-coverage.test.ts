@@ -31,20 +31,19 @@ const RESTART_ONLY = [
   "pipeTimeoutMs",
   "rewriteCacheSize",
   "rewriteTimeoutMs",
-  "vitestMaxMajor",
 ] as const;
 
 describe("volatile 集合", () => {
-  it("两个集合不重叠且并集等于全部十六项", () => {
+  it("两个集合不重叠且并集等于全部十五项", () => {
     const all = [...VOLATILE, ...RESTART_ONLY].toSorted();
-    assert.equal(all.length, 16);
-    assert.equal(new Set(all).size, 16);
+    assert.equal(all.length, 15);
+    assert.equal(new Set(all).size, 15);
     assert.deepEqual(all, Object.keys(configSchema({})).toSorted());
   });
 
-  it("volatile 十一项 + 部署级五项 = 十六项（卡片 allowUnbound 的补集恰好是那五项）", () => {
-    // 两边数量相加必须等于 16：多一项要么卡片少一格，要么这门少认一个字段。
-    assert.equal(VOLATILE.length + 5, 16);
-    assert.equal(RESTART_ONLY.length, 5);
+  it("volatile 十一项 + 部署级四项 = 十五项（卡片 allowUnbound 的补集恰好是那四项）", () => {
+    // 两边数量相加必须等于 15：多一项要么卡片少一格，要么这门少认一个字段。
+    assert.equal(VOLATILE.length + 4, 15);
+    assert.equal(RESTART_ONLY.length, 4);
   });
 });

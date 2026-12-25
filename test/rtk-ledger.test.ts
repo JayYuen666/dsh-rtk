@@ -35,7 +35,9 @@ const CARGO_ORIGINAL = "cargo test";
 const CARGO_REWRITTEN = "rtk cargo test";
 const GIT_ORIGINAL = "git status";
 const REPO_WORKDIR = "/repo/app";
+const APP_SRC_WORKDIR = "/repo/app/src";
 const OTHER_WORKDIR = "/repo/lib";
+const DEFAULT_COMMAND = "rtk ps aux";
 
 /**
  * 「构造即抛」的 sqlite 桩函数体。
@@ -82,7 +84,12 @@ interface CommandRowSeed {
  * @param dbPath - 库路径
  * @param rows - 要插入的记录
  */
-async function seedLedger(dbPath: string, rows: readonly CommandRowSeed[]): Promise<void> {
+async function seedLedger(
+  dbPath: string,
+  rows: readonly CommandRowSeed[],
+  options: { readonly includeProjectPath?: boolean } = {},
+): Promise<void> {
+  const includeProjectPath = options.includeProjectPath ?? true;
   const { DatabaseSync } = await import("node:sqlite");
   const db = new DatabaseSync(dbPath);
   // gates-allow: 测试临时库的建表/改表语句：只在本用例的 mkdtemp 路径上执行，不是运行期迁移
@@ -95,13 +102,12 @@ async function seedLedger(dbPath: string, rows: readonly CommandRowSeed[]): Prom
     output_tokens INTEGER NOT NULL,
     saved_tokens INTEGER NOT NULL,
     savings_pct REAL NOT NULL,
-    exec_time_ms INTEGER DEFAULT 0,
-    project_path TEXT DEFAULT ''
+    exec_time_ms INTEGER DEFAULT 0${includeProjectPath ? ", project_path TEXT DEFAULT ''" : ""}
   )`);
   const insert = db.prepare(
     `INSERT INTO commands (timestamp, original_cmd, rtk_cmd, input_tokens, output_tokens,
-       saved_tokens, savings_pct, exec_time_ms, project_path)
-     VALUES (?, ?, ?, ?, ?, ?, 0, 0, ?)`,
+       saved_tokens, savings_pct, exec_time_ms${includeProjectPath ? ", project_path" : ""})
+     VALUES (?, ?, ?, ?, ?, ?, 0, 0${includeProjectPath ? ", ?" : ""})`,
   );
   for (const row of rows) {
     insert.run(
@@ -111,7 +117,7 @@ async function seedLedger(dbPath: string, rows: readonly CommandRowSeed[]): Prom
       row.input ?? 1000,
       row.output ?? 200,
       row.saved ?? 800,
-      row.workdir ?? REPO_WORKDIR,
+      ...(includeProjectPath ? [row.workdir ?? REPO_WORKDIR] : []),
     );
   }
   db.close();
@@ -132,16 +138,23 @@ async function seedEmptyDb(dbPath: string): Promise<void> {
 /**
  * 往已存在的库里补一张 `parse_failures`（rtk 后来才加的表，所以单独造）。
  *
- * 列与类型逐字取自现量 DDL：`CREATE TABLE parse_failures (id INTEGER PRIMARY KEY,
- * timestamp TEXT NOT NULL, raw_command TEXT NOT NULL, error_message TEXT NOT NULL,
- * fallback_succeeded INTEGER NOT NULL DEFAULT 0)`。
+ * 新库列与类型取自 rtk 1.4.0 的迁移结果：`project_path TEXT DEFAULT ''`。旧库缺少这一列时，
+ * 用 `includeProjectPath: false` 单独模拟，验证项目聚合降级为空数组。
  * @param dbPath - 库路径
- * @param rows - `{at, succeeded}` 两列，其余列填占位
+ * @param rows - `{at, succeeded, projectPath?}` 记录；其余列填占位
+ * @param options - 是否包含 rtk 1.4.0 新增的 `project_path` 列
  */
 async function seedParseFailures(
   dbPath: string,
-  rows: readonly { readonly at: number; readonly succeeded: boolean }[],
+  rows: readonly {
+    readonly at: number;
+    readonly succeeded: boolean;
+    readonly projectPath?: string | null;
+    readonly command?: string;
+  }[],
+  options: { readonly includeProjectPath?: boolean } = {},
 ): Promise<void> {
+  const includeProjectPath = options.includeProjectPath ?? true;
   const { DatabaseSync } = await import("node:sqlite");
   const db = new DatabaseSync(dbPath);
   // gates-allow: 测试临时库的建表/改表语句：只在本用例的 mkdtemp 路径上执行，不是运行期迁移
@@ -150,17 +163,26 @@ async function seedParseFailures(
     timestamp TEXT NOT NULL,
     raw_command TEXT NOT NULL,
     error_message TEXT NOT NULL,
-    fallback_succeeded INTEGER NOT NULL DEFAULT 0
+    fallback_succeeded INTEGER NOT NULL DEFAULT 0${
+      includeProjectPath ? ", project_path TEXT DEFAULT ''" : ""
+    }
   )`);
   const insert = db.prepare(
-    "INSERT INTO parse_failures (timestamp, raw_command, error_message, fallback_succeeded) VALUES (?, ?, ?, ?)",
+    includeProjectPath
+      ? `INSERT INTO parse_failures
+         (timestamp, raw_command, error_message, fallback_succeeded, project_path)
+         VALUES (?, ?, ?, ?, ?)`
+      : `INSERT INTO parse_failures
+         (timestamp, raw_command, error_message, fallback_succeeded)
+         VALUES (?, ?, ?, ?)`,
   );
   for (const row of rows) {
     insert.run(
       new Date(row.at).toISOString(),
-      "rtk ps aux",
+      row.command ?? DEFAULT_COMMAND,
       "error: unrecognized subcommand 'ps'",
       row.succeeded ? 1 : 0,
+      ...(includeProjectPath ? [row.projectPath === undefined ? "" : row.projectPath] : []),
     );
   }
   db.close();
@@ -547,7 +569,7 @@ describe("readPrefixLedger", () => {
       { at: old, input: 9000, output: 200, saved: 100 },
     ]);
     await seedParseFailures(dbPath, [
-      { at: now, succeeded: true },
+      { at: now, succeeded: true, projectPath: null },
       { at: now, succeeded: true },
       { at: now, succeeded: false },
       { at: old, succeeded: false },
@@ -558,7 +580,21 @@ describe("readPrefixLedger", () => {
       granularity: "day",
     });
     // 窗口内的三条里两条救回来了 → 2/3；40 天前那条落在窗口外，不进分子也不进分母。
-    assert.deepEqual({ ...weekly.failures }, { total: 3, recovered: 2 });
+    assert.equal(weekly.failures.total, 3);
+    assert.equal(weekly.failures.recovered, 2);
+    assert.deepEqual(weekly.failures.locations, []);
+    assert.deepEqual(
+      weekly.failures.recent.map((failure) => ({
+        command: failure.rawCommand,
+        recovered: failure.recovered,
+        projectPath: failure.projectPath,
+      })),
+      [
+        { command: DEFAULT_COMMAND, recovered: false, projectPath: "" },
+        { command: DEFAULT_COMMAND, recovered: true, projectPath: "" },
+        { command: DEFAULT_COMMAND, recovered: true, projectPath: "" },
+      ],
+    );
     // 7501 算一行、7500 不算（判据是严格大于）、9000 在窗口外。
     assert.equal(weekly.oversized, 1);
     const monthly = await readPrefixLedger(dbPath, "", {
@@ -566,8 +602,320 @@ describe("readPrefixLedger", () => {
       rangeDays: 90,
       granularity: "day",
     });
-    assert.deepEqual({ ...monthly.failures }, { total: 4, recovered: 2 });
+    assert.equal(monthly.failures.total, 4);
+    assert.equal(monthly.failures.recovered, 2);
+    assert.deepEqual(monthly.failures.locations, []);
+    assert.equal(monthly.failures.recent.length, 4);
     assert.equal(monthly.oversized, 2);
+  });
+
+  it("按非空 project_path 聚合解析失败，且最多返回计数最高的五个项目", async () => {
+    const dir = await tempDir();
+    const dbPath = path.join(dir, HISTORY_DB);
+    const now = Date.now();
+    const old = now - 40 * DAY_MS;
+    await seedLedger(dbPath, [{ at: now, saved: 100 }]);
+    await seedParseFailures(dbPath, [
+      ...Array.from({ length: 4 }, () => ({
+        at: now,
+        succeeded: true,
+        projectPath: "/repo/a",
+      })),
+      ...Array.from({ length: 3 }, () => ({
+        at: now,
+        succeeded: false,
+        projectPath: "/repo/b",
+      })),
+      ...Array.from({ length: 2 }, () => ({
+        at: now,
+        succeeded: true,
+        projectPath: "/repo/c",
+      })),
+      ...["/repo/d", "/repo/e", "/repo/f", "/repo/g"].map((projectPath) => ({
+        at: now,
+        succeeded: false,
+        projectPath,
+      })),
+      { at: now, succeeded: false, projectPath: "" },
+      { at: old, succeeded: false, projectPath: "/repo/old" },
+    ]);
+
+    const ledger = await readPrefixLedger(dbPath, "", {
+      form: "prefix",
+      rangeDays: 7,
+      granularity: "day",
+    });
+
+    assert.equal(ledger.failures.total, 14);
+    assert.equal(ledger.failures.recovered, 6);
+    assert.deepEqual(ledger.failures.locations, [
+      { projectPath: "/repo/a", count: 4, recovered: 4 },
+      { projectPath: "/repo/b", count: 3, recovered: 0 },
+      { projectPath: "/repo/c", count: 2, recovered: 2 },
+      { projectPath: "/repo/d", count: 1, recovered: 0 },
+      { projectPath: "/repo/e", count: 1, recovered: 0 },
+    ]);
+  });
+
+  it("旧 parse_failures 表缺少 project_path 列时项目维度为空，总数仍可读", async () => {
+    const dir = await tempDir();
+    const dbPath = path.join(dir, HISTORY_DB);
+    await seedLedger(dbPath, [{ at: Date.now(), saved: 100 }]);
+    await seedParseFailures(
+      dbPath,
+      [
+        { at: Date.now(), succeeded: true },
+        { at: Date.now(), succeeded: false },
+      ],
+      { includeProjectPath: false },
+    );
+
+    const ledger = await readPrefixLedger(dbPath, "", {
+      form: "prefix",
+      rangeDays: 7,
+      granularity: "day",
+    });
+
+    assert.equal(ledger.failures.total, 2);
+    assert.equal(ledger.failures.recovered, 1);
+    assert.deepEqual(ledger.failures.locations, []);
+  });
+
+  it("project 作用域按精确目录和子路径过滤命令与失败，并保留窗口边界", async () => {
+    const dir = await tempDir();
+    const dbPath = path.join(dir, HISTORY_DB);
+    const now = Date.now();
+    const old = now - 40 * DAY_MS;
+    await seedLedger(dbPath, [
+      { at: now, workdir: "/repo/app", saved: 100 },
+      { at: now, workdir: APP_SRC_WORKDIR, saved: 200 },
+      { at: now, workdir: "/repo/lib", saved: 400 },
+      { at: old, workdir: "/repo/app", saved: 900 },
+    ]);
+    await seedParseFailures(dbPath, [
+      { at: now, succeeded: true, projectPath: "/repo/app" },
+      { at: now, succeeded: false, projectPath: APP_SRC_WORKDIR },
+      { at: now, succeeded: true, projectPath: "/repo/lib" },
+      { at: now, succeeded: false, projectPath: "" },
+      { at: old, succeeded: false, projectPath: "/repo/app" },
+    ]);
+
+    const ledger = await readPrefixLedger(dbPath, "", {
+      form: "prefix",
+      rangeDays: 7,
+      granularity: "day",
+      projectRoot: "/repo/app",
+    });
+
+    assert.equal(ledger.availability, "ok");
+    assert.equal(ledger.days[0]?.commands, 2);
+    assert.deepEqual(ledger.workdirs.map((row) => row.project_path).toSorted(), [
+      "/repo/app",
+      APP_SRC_WORKDIR,
+    ]);
+    assert.equal(ledger.failures.total, 2);
+    assert.equal(ledger.failures.recovered, 1);
+    assert.deepEqual(ledger.failures.locations.map((row) => row.projectPath).toSorted(), [
+      "/repo/app",
+      APP_SRC_WORKDIR,
+    ]);
+    assert.equal(ledger.failures.recent.length, 2);
+    assert.deepEqual(ledger.failures.recent.map((row) => row.projectPath).toSorted(), [
+      "/repo/app",
+      APP_SRC_WORKDIR,
+    ]);
+  });
+
+  it("project 作用域兼容 Windows 分隔符和 GLOB 特殊字符", async () => {
+    const dir = await tempDir();
+    const dbPath = path.join(dir, HISTORY_DB);
+    const now = Date.now();
+    await seedLedger(dbPath, [
+      { at: now, workdir: String.raw`C:\Users\alice\repo\src` },
+      { at: now, workdir: String.raw`C:\Users\alice\other` },
+      { at: now, workdir: "/tmp/a*b?[c]/child" },
+      { at: now, workdir: "/tmp/other" },
+    ]);
+    await seedParseFailures(dbPath, [
+      {
+        at: now,
+        succeeded: false,
+        projectPath: String.raw`C:\Users\alice\repo\src`,
+      },
+      {
+        at: now,
+        succeeded: false,
+        projectPath: "/tmp/a*b?[c]/child",
+      },
+    ]);
+
+    const windows = await readPrefixLedger(dbPath, "", {
+      form: "prefix",
+      rangeDays: 7,
+      granularity: "day",
+      projectRoot: String.raw`C:\Users\alice\repo`,
+    });
+    assert.equal(windows.days[0]?.commands, 1);
+    assert.deepEqual(
+      windows.workdirs.map((row) => row.project_path),
+      [String.raw`C:\Users\alice\repo\src`],
+    );
+    assert.equal(windows.failures.total, 1);
+
+    const globSpecial = await readPrefixLedger(dbPath, "", {
+      form: "prefix",
+      rangeDays: 7,
+      granularity: "day",
+      projectRoot: "/tmp/a*b?[c]",
+    });
+    assert.equal(globSpecial.days[0]?.commands, 1);
+    assert.equal(globSpecial.failures.total, 1);
+  });
+
+  it("最近失败按时间和 id 倒序截断为 10 条，并投影命令与项目路径", async () => {
+    const dir = await tempDir();
+    const dbPath = path.join(dir, HISTORY_DB);
+    const now = Date.now();
+    await seedLedger(dbPath, [{ at: now }]);
+    await seedParseFailures(
+      dbPath,
+      Array.from({ length: 12 }, (_value, index) => ({
+        at: now,
+        succeeded: index % 2 === 0,
+        projectPath: `/repo/app/${index}`,
+        command: `rtk cmd-${index + 1}`,
+      })),
+    );
+
+    const ledger = await readPrefixLedger(dbPath, "", {
+      form: "prefix",
+      rangeDays: 7,
+      granularity: "day",
+      projectRoot: "/repo/app",
+    });
+
+    assert.equal(ledger.failures.total, 12);
+    assert.equal(ledger.failures.recent.length, 10);
+    const newest = ledger.failures.recent.at(0);
+    const thirdOldest = ledger.failures.recent.at(9);
+    assert.ok(newest !== undefined);
+    assert.ok(thirdOldest !== undefined);
+    assert.equal(newest.rawCommand, "rtk cmd-12");
+    assert.equal(thirdOldest.rawCommand, "rtk cmd-3");
+    assert.equal(newest.recovered, false);
+    assert.equal(newest.projectPath, "/repo/app/11");
+  });
+
+  it("旧 commands 表缺少 project_path 时，project 作用域返回空聚合而不是 schema 错误", async () => {
+    const dir = await tempDir();
+    const dbPath = path.join(dir, HISTORY_DB);
+    await seedLedger(dbPath, [{ at: Date.now(), saved: 100 }], { includeProjectPath: false });
+
+    const project = await readPrefixLedger(dbPath, "", {
+      form: "prefix",
+      rangeDays: 7,
+      granularity: "day",
+      projectRoot: "/repo/app",
+    });
+    assert.equal(project.availability, "ok");
+    assert.deepEqual(project.days, []);
+    assert.deepEqual(project.commands, []);
+    assert.deepEqual(project.workdirs, []);
+    assert.equal(project.dataStart, null);
+
+    const all = await readPrefixLedger(dbPath, "", {
+      form: "prefix",
+      rangeDays: 7,
+      granularity: "day",
+    });
+    assert.equal(all.availability, "schema");
+  });
+
+  it("旧 parse_failures 表缺少 project_path 时，project 作用域失败数为空但不影响命令聚合", async () => {
+    const dir = await tempDir();
+    const dbPath = path.join(dir, HISTORY_DB);
+    await seedLedger(dbPath, [{ at: Date.now(), saved: 100 }]);
+    await seedParseFailures(
+      dbPath,
+      [{ at: Date.now(), succeeded: true, projectPath: "/repo/app" }],
+      { includeProjectPath: false },
+    );
+
+    const ledger = await readPrefixLedger(dbPath, "", {
+      form: "prefix",
+      rangeDays: 7,
+      granularity: "day",
+      projectRoot: "/repo/app",
+    });
+
+    assert.equal(ledger.availability, "ok");
+    assert.equal(ledger.days[0]?.commands, 1);
+    assert.equal(ledger.failures.total, 0);
+    assert.equal(ledger.failures.recovered, 0);
+    assert.deepEqual(ledger.failures.locations, []);
+    assert.deepEqual(ledger.failures.recent, []);
+  });
+
+  it("最近失败查询的非 schema 异常归为账本不可读，不伪装成空数组", async () => {
+    const dbPath = path.join(await tempDir(), HISTORY_DB);
+    await seedLedger(dbPath, [{ at: Date.now(), saved: 100 }]);
+    await seedParseFailures(dbPath, [
+      { at: Date.now(), succeeded: false, projectPath: "/repo/app" },
+    ]);
+    const { DatabaseSync } = await import("node:sqlite");
+
+    function RecentFailureDatabase(file: string): DatabaseFace {
+      const db = new DatabaseSync(file, { readOnly: true, timeout: 500 });
+      return {
+        prepare: (sql: string): StatementFace => {
+          const statement = db.prepare(sql) as StatementFace;
+          if (sql.includes("raw_command AS rawCommand")) {
+            return {
+              run: (...params) => statement.run(...params),
+              get: (...params) => statement.get(...params),
+              all: () => {
+                // oxlint-disable-next-line no-throw-literal, typescript/only-throw-error -- 覆盖非 Error 异常归一化。
+                throw { message: "recent read failed" };
+              },
+            };
+          }
+          return {
+            run: (...params) => statement.run(...params),
+            get: (...params) => statement.get(...params),
+            all: (...params) => statement.all(...params),
+          };
+        },
+        exec: (sql: string) => {
+          db.exec(sql);
+        },
+        close: () => {
+          db.close();
+        },
+      };
+    }
+
+    const stub: SqliteModule = {
+      // type-escape: 注入真实 node:sqlite 数据库的局部故障替身，只覆盖失败查询路径。
+      DatabaseSync: RecentFailureDatabase as unknown as SqliteModule["DatabaseSync"],
+    };
+    const warns: string[] = [];
+    const ledger = await readPrefixLedger(
+      dbPath,
+      "",
+      {
+        form: "prefix",
+        rangeDays: 7,
+        granularity: "day",
+        projectRoot: "/repo/app",
+      },
+      () => Promise.resolve(stub),
+      (line) => {
+        warns.push(line);
+      },
+    );
+
+    assert.equal(ledger.availability, "unreadable");
+    assert.match(warns[0] ?? "", /recent read failed/u);
   });
 
   it("recall_events 的取回次数与 token 只聚合窗口内的行", async () => {
@@ -605,7 +953,15 @@ describe("readPrefixLedger", () => {
       granularity: "day",
     });
     assert.equal(ledger.availability, "ok");
-    assert.deepEqual({ ...ledger.failures }, { total: 0, recovered: 0 });
+    assert.deepEqual(
+      { ...ledger.failures },
+      {
+        total: 0,
+        recovered: 0,
+        locations: [],
+        recent: [],
+      },
+    );
     assert.deepEqual({ ...ledger.recallEvents }, { events: 0, tokens: 0 });
     assert.equal(ledger.oversized, 0);
   });
@@ -622,9 +978,75 @@ describe("readPrefixLedger", () => {
       granularity: "day",
     });
     assert.equal(ledger.availability, "ok");
-    assert.deepEqual({ ...ledger.failures }, { total: 0, recovered: 0 });
+    assert.deepEqual(
+      { ...ledger.failures },
+      {
+        total: 0,
+        recovered: 0,
+        locations: [],
+        recent: [],
+      },
+    );
     assert.equal(ledger.oversized, 0);
     assert.equal(ledger.dataStart, null);
+  });
+
+  it("项目聚合查询发生非 schema 错误时按账本不可读处理", async () => {
+    const dbPath = path.join(await tempDir(), HISTORY_DB);
+    await seedLedger(dbPath, [{ at: Date.now(), saved: 100 }]);
+    await seedParseFailures(dbPath, [
+      { at: Date.now(), succeeded: false, projectPath: REPO_WORKDIR },
+    ]);
+    const { DatabaseSync } = await import("node:sqlite");
+
+    function LocationFailureDatabase(file: string): DatabaseFace {
+      const db = new DatabaseSync(file, { readOnly: true, timeout: 500 });
+      return {
+        prepare: (sql: string): StatementFace => {
+          const statement = db.prepare(sql) as StatementFace;
+          if (sql.includes("GROUP BY project_path")) {
+            return {
+              run: (...params) => statement.run(...params),
+              get: (...params) => statement.get(...params),
+              all: () => {
+                // oxlint-disable-next-line no-throw-literal, typescript/only-throw-error -- 覆盖非 Error 异常的消息归一化。
+                throw { message: "location read failed" };
+              },
+            };
+          }
+          return {
+            run: (...params) => statement.run(...params),
+            get: (...params) => statement.get(...params),
+            all: (...params) => statement.all(...params),
+          };
+        },
+        exec: (sql: string) => {
+          db.exec(sql);
+        },
+        close: () => {
+          db.close();
+        },
+      };
+    }
+
+    const stub: SqliteModule = {
+      // type-escape: 测试包装器只实现聚合读取用到的结构面，构造签名与官方驱动不同源
+      DatabaseSync: LocationFailureDatabase as unknown as SqliteModule["DatabaseSync"],
+    };
+    const warns: string[] = [];
+    const ledger = await readPrefixLedger(
+      dbPath,
+      "",
+      { form: "prefix", rangeDays: 7, granularity: "day" },
+      () => Promise.resolve(stub),
+      (line) => {
+        warns.push(line);
+      },
+    );
+
+    assert.equal(ledger.availability, "unreadable");
+    assert.equal(warns.length, 1);
+    assert.match(warns[0] ?? "", /location read failed/u);
   });
 
   it("recall 库的体检数按条数与文件大小给，不按窗口", async () => {

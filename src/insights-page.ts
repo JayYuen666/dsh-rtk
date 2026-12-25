@@ -25,17 +25,27 @@ import {
   kpiRowsOf,
   lastEventLineOf,
   rangeKeyOf,
+  SCOPES,
   recentTitleKeyOf,
   requestOf,
   rtkSelfLinesOf,
+  scopeKeyOf,
   shownStateOf,
   savingsValuesOf,
   suggestionLinesOf,
   withForm,
   withGranularity,
   withRange,
+  withScope,
 } from "../lib/insights-page-logic.ts";
-import type { Granularity, KpiDelta, RangeDays, ViewState } from "../lib/insights-page-logic.ts";
+import type {
+  Granularity,
+  KpiDelta,
+  RangeDays,
+  Scope,
+  ViewState,
+  ViewStateInput,
+} from "../lib/insights-page-logic.ts";
 import { zeroFillSeries } from "../lib/insights-view.ts";
 import {
   Callout,
@@ -52,6 +62,7 @@ import { RtkPanelIcon } from "./insights-icon.ts";
 import {
   CommandTable,
   FilterTable,
+  RecentFailuresTable,
   ReasonsTable,
   Suggestions,
   WorkdirTable,
@@ -93,7 +104,7 @@ async function loadOnce(reader: StatsReader | undefined, state: ViewState): Prom
  */
 function chartSpecOf(
   response: InsightsResponse,
-  state: ViewState,
+  state: ViewStateInput,
   labels: { readonly bar: string; readonly savings: string; readonly count: string },
   now: number,
 ): ChartSpec {
@@ -446,6 +457,15 @@ function TablesBlock(props: {
     ),
     createElement(ReasonsTable, { t, rows: response.skipReasons }),
     createElement(WorkdirTable, { t, form: response.form, rows: response.workdirs }),
+    ...(response.form === "prefix"
+      ? [
+          createElement(RecentFailuresTable, {
+            key: "recent-failures",
+            t,
+            rows: response.rtkSelf.recentFailures ?? [],
+          }),
+        ]
+      : []),
   );
 }
 
@@ -459,6 +479,7 @@ const AVAILABILITY_KEYS: Readonly<Record<AvailabilityReason, keyof UiMessages>> 
   prefixOff: "availPrefixOff",
   prefixUnmounted: "availPrefixUnmounted",
   pipeUnavailable: "availPipeUnavailable",
+  projectScopeUnavailable: "availProjectScopeUnavailable",
 };
 
 /** 数据说明：起始日 + 窗口 + 不可用原因。这一行存在的理由是「0 不代表从来没有过」。 */
@@ -538,6 +559,63 @@ function PageHeader(props: {
   return createElement("header", { className: "rtkc-page-head" }, title, actions);
 }
 
+function TimeFilterBar(props: {
+  readonly t: Translate;
+  readonly state: ViewState;
+  readonly scopeUnavailable: boolean;
+  readonly onRange: (rangeDays: RangeDays) => void;
+  readonly onGranularity: (granularity: Granularity) => void;
+  readonly onScope: (scope: Scope) => void;
+}): ReactNode {
+  const { t, state, scopeUnavailable, onRange, onGranularity, onScope } = props;
+  const labelClassName = "rtkc-timebar-label";
+  return createElement(
+    "div",
+    { className: "rtkc-timebar" },
+    createElement("label", { className: labelClassName }, t("rangeLabel")),
+    createElement(Picker<RangeDays>, {
+      name: "rangeDays",
+      label: t("rangeLabel"),
+      value: state.rangeDays,
+      options: RANGE_DAYS.map((days) => ({ value: days, label: t(rangeKeyOf(days)) })),
+      onChange: onRange,
+    }),
+    createElement("label", { className: labelClassName }, t("granularityLabel")),
+    createElement(Picker<Granularity>, {
+      name: "granularity",
+      label: t("granularityLabel"),
+      value: state.granularity,
+      options: GRANULARITIES.map((granularity) => ({
+        value: granularity,
+        label: t(granularityKeyOf(granularity)),
+      })),
+      onChange: onGranularity,
+    }),
+    createElement(
+      "label",
+      {
+        className: labelClassName,
+        ...(scopeUnavailable ? { title: t("scopeProjectUnavailable") } : {}),
+      },
+      t("scopeLabel"),
+    ),
+    createElement(Segmented, {
+      ariaLabel: t("scopeLabel"),
+      options: SCOPES.map((scope) => ({
+        value: scope,
+        label: t(scopeKeyOf(scope)),
+      })),
+      value: state.scope,
+      onChange: (value) => {
+        /* v8 ignore next -- Segmented 只由固定的 SCOPES 选项触发；非法值没有可达控件。 */
+        if (value === "all" || value === "project") {
+          onScope(value);
+        }
+      },
+    }),
+  );
+}
+
 /** 页面本体。`props.reader` 缺席时整页只显示一行「未连接」，不画空图。 */
 export function InsightsPage(props: {
   readonly reader: StatsReader | undefined;
@@ -611,33 +689,20 @@ export function InsightsPage(props: {
     }),
   );
 
-  const timeFilter = createElement(
-    "div",
-    { className: "rtkc-timebar" },
-    createElement("label", { className: "rtkc-timebar-label" }, t("rangeLabel")),
-    createElement(Picker<RangeDays>, {
-      name: "rangeDays",
-      label: t("rangeLabel"),
-      value: state.rangeDays,
-      options: RANGE_DAYS.map((days) => ({ value: days, label: t(rangeKeyOf(days)) })),
-      onChange: (days) => {
-        setState((prev) => withRange(prev, days));
-      },
-    }),
-    createElement("label", { className: "rtkc-timebar-label" }, t("granularityLabel")),
-    createElement(Picker<Granularity>, {
-      name: "granularity",
-      label: t("granularityLabel"),
-      value: state.granularity,
-      options: GRANULARITIES.map((granularity) => ({
-        value: granularity,
-        label: t(granularityKeyOf(granularity)),
-      })),
-      onChange: (granularity) => {
-        setState((prev) => withGranularity(prev, granularity));
-      },
-    }),
-  );
+  const timeFilter = createElement(TimeFilterBar, {
+    t,
+    state,
+    scopeUnavailable: response?.project?.available === false,
+    onRange: (rangeDays) => {
+      setState((prev) => withRange(prev, rangeDays));
+    },
+    onGranularity: (granularity) => {
+      setState((prev) => withGranularity(prev, granularity));
+    },
+    onScope: (scope) => {
+      setState((prev) => withScope(prev, scope));
+    },
+  });
 
   const shell = (...children: readonly ReactNode[]): ReactNode =>
     createElement(
@@ -672,6 +737,15 @@ export function InsightsPage(props: {
   if (isEmptyWindow(response.totals)) {
     return shell(
       createElement(EmptyWindow, { t, state: contentState }),
+      ...(response.form === "prefix"
+        ? [
+            createElement(RecentFailuresTable, {
+              key: "recent-failures",
+              t,
+              rows: response.rtkSelf.recentFailures ?? [],
+            }),
+          ]
+        : []),
       createElement(Footnote, { t, response, state: contentState }),
     );
   }

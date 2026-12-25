@@ -1,17 +1,12 @@
 /**
  * vitest 输出的「按行删通过测试」压缩。
  *
- * 为什么需要它：rtk 在 vitest 5 上只能 passthrough —— 它给 vitest 注入 `--reporter=json`，
- * 而 vitest 5 把 JSON 写进文件（`.vitest/json/output.json`），stdout 只剩一行通告，三级解析
- * 全失败（见 `vitest-major.ts` 的注释）。实测 `rtk vitest run` 对 850 通过 + 4 失败的输出只回
- * 127 B 的两行通告；那比「什么都不压」更糟——它连测试名都没了。
+ * 为什么保留这一层：rtk 1.4.0 已能从 JSON 报告文件读取 Vitest 5 结果；这里不是旧版报告解析
+ * 失败的兼容分支，而是插件侧稳定的文本压缩路径，只删除「通过」行，失败块、console 与汇总行
+ * 原地不动。
  *
- * 换 `--outputFile=/dev/stdout` 也不成立：vitest 单次 `writeFile` 写到**非阻塞管道**时写不动就
- * 放弃（stderr 一句 `EAGAIN: resource temporarily unavailable`），输出恒被砍在 65536 B；rtk
- * 内部正是 `cmd.output()` 的管道，于是 JSON 超过 64 KiB 就截断 → 解析失败 → passthrough 2000
- * 字符。真实仓库（850 个通过用例）的 JSON 是 149 KB，**必然崩**。
- *
- * 所以这一层不等 rtk：它只做一件纯文本变换——把「通过」的行删掉，失败块与汇总行原地不动。
+ * 这一层仍有独立价值：它不依赖 JSON 报告体积和写文件行为，能直接处理模型可见的终端文本；
+ * 真实仓库的大 JSON 也不会因为输出管道截断而改变本模块的输入契约。
  * 实测（本仓 860 用例真实输出 4105 B）：删 73 行后 412 B（省 90%），
  * `Test Files 52 passed (52)` / `Tests 860 passed (860)` / `Duration` 全在。
  *

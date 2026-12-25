@@ -18,7 +18,7 @@ import assert from "node:assert/strict";
 import type { HostContext } from "../host.ts";
 import plugin, { Config as configSchema, sandboxModeOf } from "../host.ts";
 
-/** 十六项终表（十一个 volatile + 五个部署级）。 */
+/** 十五项终表（十一个 volatile + 四个部署级）。 */
 const DEFAULTS = {
   enabled: true,
   // 数组与联合字面量都写显式类型：schema 的输入面要的是可变数组与那条联合，
@@ -49,7 +49,6 @@ const DEFAULTS = {
   pipeTimeoutMs: 3000,
   rewriteTimeoutMs: 2000,
   rewriteCacheSize: 256,
-  vitestMaxMajor: 5,
   logFilterMode: "off" as "off" | "on",
 };
 
@@ -83,7 +82,7 @@ function readField(parsed: Record<string, unknown>, key: string): unknown {
 }
 
 describe("config 默认值", () => {
-  it("十六项逐项等于终表", () => {
+  it("十五项逐项等于终表", () => {
     // type-escape: configSchema 的返回是 schemastery Schema 实例，字段表只在运行期有，按字段名读键得先落 Record
     const parsed = configSchema(DEFAULTS) as unknown as Record<string, unknown>;
     for (const [key, want] of Object.entries(DEFAULTS)) {
@@ -107,7 +106,6 @@ describe("config 默认值", () => {
       "hook",
     ]);
     assert.equal(readField(parsed, "rewriteHostEnv"), "");
-    assert.equal(readField(parsed, "vitestMaxMajor"), 5);
     assert.equal(readField(parsed, "logFilterMode"), "off");
   });
 
@@ -163,8 +161,8 @@ describe("config 默认值", () => {
     // type-escape: 未知键是否被过滤是运行期行为，按已知字段类型读根本看不见它
     const parsed = configSchema({ unknownThing: 1 }) as unknown as Record<string, unknown>;
     assert.equal(Object.hasOwn(parsed, "unknownThing"), true);
-    // 但已知字段照样被 schema 归一，两者互不影响。
-    assert.equal(readField(parsed, "vitestMaxMajor"), 5);
+    // 但已知字段照样被 schema 归一，两者互不影响；已下线的旧字段也不阻断旧配置加载。
+    assert.equal(readField(parsed, "rewriteCacheSize"), 256);
   });
 });
 

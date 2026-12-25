@@ -18,8 +18,11 @@ import { RTK_STATS_NAMESPACE } from "./stats-shape.ts";
 import type { StatsStatus } from "./stats-shape.ts";
 import type { InsightsService } from "./insights-service.ts";
 
-/** 客户端侧的**服务键 = 线上命名空间**。`src/stats-reader.ts` 里内联了同一个串（两个产物各自
- *  打包，本串无法跨产物引用），改这里必须同步那一处。 */
+/**
+ * 宿主 Cordis 服务键与 Typert 命名空间都使用 `rtkStats`。客户端的完整查找键是
+ * `remote:rtkStats`，由 shared 的 `remoteServiceKey` 生成；宿主侧不要加 `remote:` 前缀，
+ * 否则 `TypertRemoteService` 与 Cordis 注册名会不一致。
+ */
 export const RTK_STATS_SERVICE_KEY = RTK_STATS_NAMESPACE;
 
 /**
