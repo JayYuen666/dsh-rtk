@@ -1,8 +1,7 @@
-// lib/rewrite-verify.ts 单测：P1~P4 四道后置校验，逐条有用例，任何一条判据被删掉都要变红。
+// lib/rewrite-verify.ts 测试 P1 至 P4 后置校验；每条拒绝原因均有对应断言。
 //
-// 为什么不能只信 rtk 的退出码：rc=3 只说明「有等价改写」，不说明改写对插件无损。实测反例两类——
-// 把 rtk 插进 wrapper 内部（`uv run rtk cargo test`），以及把 `npm run lint` 塌缩成 `rtk lint`
-// （用户脚本完全不跑、无 eslint 时仍 rc=0 伪造成功）。
+// rtk 退出码只表示是否存在等价改写，不能证明改写保留了原命令的执行语义。
+// 包装器内部插入 rtk，或把脚本运行入口塌缩为具体工具命令，都可能改变实际执行的程序。
 import { describe, it } from "vitest";
 import assert from "node:assert/strict";
 import { verifyRewrite } from "../lib/rewrite-verify.ts";
@@ -23,7 +22,7 @@ const SCRIPT_STRIPPED = "script-runner-stripped";
 
 describe("P1 必须以 rtk 开头（或前置透明包装器）", () => {
   it("会改执行语义的 wrapper 中间插 rtk 则拒", () => {
-    // 实测形态：`uv run cargo test` 被改成 `uv run rtk cargo test`；wrapper 语义未知，统一拒绝。
+    // `uv run cargo test` 被改写为 `uv run rtk cargo test` 时，包装器的执行语义无法由插件确认，因此拒绝。
     assert.equal(verifyRewrite(UV_RUN_CARGO_TEST, "uv run rtk cargo test"), NOT_PREFIXED);
     assert.equal(verifyRewrite("timeout 5 cargo test", "timeout 5 rtk cargo test"), NOT_PREFIXED);
     assert.equal(verifyRewrite("nice -n 5 cargo test", "nice -n 5 rtk cargo test"), NOT_PREFIXED);
@@ -32,8 +31,8 @@ describe("P1 必须以 rtk 开头（或前置透明包装器）", () => {
   });
 
   it("透明包装器（env/command/time/nohup、赋值）中间插 rtk 放行（P1-4）", () => {
-    // rtk 1.2.1 会把前缀留在原处：`env FOO=1 cargo test` → `env FOO=1 rtk cargo test`。
-    // 这类包装器不改退出码与输出，所以「rtk 是真正被执行的那个」仍然成立。
+    // 透明环境变量包装器位于实际 rtk 命令之前时，属于当前允许的前缀形态。
+    // 该校验约束的是命令段结构和脚本入口，不把退出码或输出不变作为推断前提。
     assert.equal(verifyRewrite("env FOO=1 cargo test", "env FOO=1 rtk cargo test"), undefined);
     assert.equal(verifyRewrite("FOO=1 cargo test", "FOO=1 rtk cargo test"), undefined);
     assert.equal(verifyRewrite("command cargo test", "command rtk cargo test"), undefined);
@@ -42,10 +41,8 @@ describe("P1 必须以 rtk 开头（或前置透明包装器）", () => {
   });
 
   it("链式命令按段校验：只前插了 rtk 的那一段通过，其余段必须原样", () => {
-    // 早期版本在这里整条拒（rtk 把 `rtk ` 插在中间，P1 只认开头）。改判的理由：rtk 逐段改写
-    // （discover/registry.rs 的 rewrite_compound），实测产物就是 `cd /tmp && rtk cargo test`——
-    // 只有承载输出的那一段被换掉。§「复合命令按段校验」把这条形状收进合法面，安全性由
-    // 「分隔符序列必须逐一相同 + 每段各自过 P1~P4」两条保证。
+    // 复合命令按段校验：只允许承载输出的命令段发生前缀改写，其余段和分隔符序列保持不变。
+    // 每个命令段还需分别通过 P1 至 P4 校验。
     assert.equal(verifyRewrite(CD_CARGO, CD_RTK_CARGO), undefined);
     // 动到没被改写的那一段 → 拒（点名第几段）。
     assert.equal(
@@ -60,9 +57,8 @@ describe("P1 必须以 rtk 开头（或前置透明包装器）", () => {
   });
 
   it("段本身已经是 rtk 形态时不再接受二次前插", () => {
-    // `structuralReject` 只看整条命令的开头，所以 `cd a && rtk cargo test` 会在它那一关放行
-    // （首词是 cd）。真正拦住「压两次」的是这里：第二段本来就是 rtk 形态，再前插一层就是
-    // `rtk rtk cargo test`——在 P1~P4 眼里完全合法，只有这条段级判据能拒。
+    // 整条命令的首词可能是复合命令的第一段，不能据此识别后续段是否已是 rtk 形态。
+    // 已带 rtk 前缀的命令再次前插会形成重复前缀，由段级判据拒绝。
     assert.equal(
       verifyRewrite("cd a && rtk cargo test", "cd a && rtk rtk cargo test"),
       "segment 1: already-rtk",
@@ -83,7 +79,7 @@ describe("P1 必须以 rtk 开头（或前置透明包装器）", () => {
     );
     // 管道同形。
     assert.equal(verifyRewrite("cargo test | tail -5", "rtk cargo test | tail -5"), undefined);
-    // 第二段被换成「不是纯前插」的形态（`cat f` → `rtk read f`：rtk 会这么改，但读法变了）→ 拒。
+    // 改写结果改变工具名或参数结构时，即使文本仍有部分重合，也应按非纯前缀改写拒绝。
     assert.equal(
       verifyRewrite("cargo test | cat f", "rtk cargo test | rtk read f"),
       "segment 1: not-a-suffix",
@@ -127,22 +123,17 @@ describe("P3 只许剥前缀", () => {
   });
 
   it("改写把尾部参数删掉时拒（判据必须是后缀，不是包含）", () => {
-    // 这一格专门钉 `endsWith` 与 `includes` 的差别，用的是**能让两者分叉**的那一对：
-    // 原命令 `cargo build extra` 里*包含* `build`，且切掉末尾 5 个字符后正好停在空白上
-    // （`cargo build `）——所以写成 `includes` 时 P3 会放行，等于允许「悄悄删掉尾参数」。
-    // 真实形态就是 rtk 把 `npm run lint` 塌缩成 `rtk lint` 这一类（尾词被吃掉）。
+    // 后缀匹配需要保留完整参数边界；宽泛的包含判断可能放行删除尾部参数后的命令。
     assert.equal(verifyRewrite("cargo build extra", "rtk build"), NOT_A_SUFFIX);
   });
 
   it("词边界：工具名被换掉、参数逐字符相同则拒", () => {
-    // 与上一组是两种形态：那条参数也变了（`src --format json` ≠ `src`），这条参数一位没动、
-    // 只有工具名从 `eslint` 换成 `lint`。少了词边界判据时它会以「剥掉前缀」的名义被放行，
-    // 而 `rtk lint` 正是那个会伪造成功的过滤器。
+    // 参数未变但工具名发生变化时，仍需通过词边界和后缀结构判断；仅比较参数文本不能识别工具名替换。
     assert.equal(verifyRewrite("eslint src", "rtk lint src"), NOT_A_SUFFIX);
   });
 
   it("词边界反例：前缀确实以空白结尾则放行", () => {
-    // 实测 `rtk rewrite 'pnpm exec tsc --noEmit'` → `rtk tsc --noEmit`，剥掉的是 `pnpm exec `。
+    // `pnpm exec` 作为透明执行前缀被移除时，后续工具名和参数应保持不变。
     assert.equal(verifyRewrite("pnpm exec tsc --noEmit", "rtk tsc --noEmit"), undefined);
   });
 
@@ -153,7 +144,7 @@ describe("P3 只许剥前缀", () => {
 
 describe("P4 被剥前缀不得含脚本运行词", () => {
   it("npm run 脚本被塌缩则拒（最危险的官方坏改写）", () => {
-    // 实测后果：用户脚本完全不跑、转去跑 ESLint，无 eslint 时仍 rc=0 伪造成功。
+    // 脚本运行入口被替换为具体工具命令后，原脚本可能不再执行；退出码不能证明原脚本成功。
     assert.equal(verifyRewrite("npm run lint", "rtk lint"), SCRIPT_STRIPPED);
     assert.equal(verifyRewrite("pnpm run test", "rtk test"), SCRIPT_STRIPPED);
     assert.equal(verifyRewrite("yarn run-script build", "rtk build"), SCRIPT_STRIPPED);
@@ -165,8 +156,7 @@ describe("P4 被剥前缀不得含脚本运行词", () => {
   });
 
   it("白名单不影响不含 run 词的具名 wrapper（bin/）", () => {
-    // 防有人把白名单与 SCRIPT_RUNNER 写成 if / else if：那样这条也绿，但白名单一旦短路就
-    // 再没有独立判据了。这条钉住「两条判据各自成立」。
+    // 不含脚本运行词的具名包装器不应被脚本入口规则拒绝；该用例独立覆盖包装器放行条件。
     assert.equal(verifyRewrite("bin/rspec spec", "rtk rspec spec"), undefined);
   });
 

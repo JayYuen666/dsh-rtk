@@ -28,18 +28,11 @@ interface DenyEntry {
 }
 
 /**
- * 内建拒绝表：只留「改写会让**结论**变错」的那几条。
+ * 内建拒绝表只保留改写会改变命令结论或退出码含义的条目。
  *
- * **口径（修订，用户裁定）**：这个插件的默认形态就是「rtk 支持什么就改写什么」，
- * 输出变短是缩略该做的事，**不是拒绝改写的理由**。所以这张表里不再有「丢 hash / 丢路径 /
- * 丢 warning」这类条目——那些命令 rtk 全都支持（`rtk rewrite` 对 `git log`、`git diff`、
- * `git show`、`ls`、`find`、`grep`、`rg`、`cargo clippy` 一律回 rc=3，实测），一律改写。
- *
- * 上一版这里曾有九条，前八条的依据是「输出会变短」，那是把插件的目标判反了；第九条 `aws`
- * 留下，因为它造成的不是信息量变化而是**退出码换了含义**：`aws` 不在 PATH 上时原生回
- * rc=127（command not found），经 rtk 回 rc=1（generic error）——模型会据此把「环境没装」
- * 读成「命令跑失败」。实测见 `src/cmds/cloud/aws_cmd.rs:250`：aws 存在时 rtk 原样透传
- * 退出码，所以这一条只在「命令不存在」这一态上成立。
+ * 输出变短本身不是拒绝改写的理由；日志、补丁摘要和测试输出的压缩由结果层及对应过滤器处理。
+ * `aws` 被保留，是因为命令不存在时原生 shell 与 rtk 包装后的退出码语义不同，模型可能把
+ * “可执行文件缺失”误判为命令执行失败。该判断只针对命令不存在的场景。
  */
 const DENY_TABLE: readonly DenyEntry[] = [
   { first: "aws", note: "退出码换含义：命令不存在时原生 rc=127、rtk 回 rc=1" },
@@ -67,12 +60,7 @@ export interface RewriteGateOptions {
   readonly denyCommands: readonly string[];
 }
 
-/**
- * 单段的判据：用户拒绝表 → 内建信息损失表。
- *
- * **必须逐段判**：`cd x && git diff` 的首词是 `cd`，按整条命令判会让内建表整片失效，
- * 结果是 rtk 把后半段改成 `rtk git diff`（丢 5 行 patch 头、patch 不可 apply）。
- */
+/** 单段判据按用户拒绝表、内建拒绝表的顺序执行；复合命令必须逐段判断。 */
 function segmentSkipReason(
   segment: string,
   options: RewriteGateOptions,
@@ -92,11 +80,9 @@ function segmentSkipReason(
  *
  * `undefined` = 可以交给 `rtk rewrite`；返回值 = 原样执行的原因。
  *
- * 结构判据对**整条**命令判（拆不开就是拆不开）。**只有全部段都不能改写时才整条跳**——
- * 只要有一段能改写，就把整条交给 rtk，再由 `restoreGatedSegments` 把不能改的那几段还原成
- * 原文。这个次序是被实测逼出来的：`rtk rewrite` 是**逐段**改写的，它会连同不能改的段一起
- * 加上 `rtk`（实测 `aws s3 ls && cargo test` → 两段都加），所以「整条交出去 + 逐段还原」
- * 才能既拿到能改的那部分、又不让不能改的段被改。
+ * 结构判据针对整条命令；无法安全拆分时原样执行。可拆分命令中只要存在可改写段，就先交给
+ * rtk，再由 `restoreGatedSegments` 还原被门禁拒绝的段。rtk 可能对复合命令的多个段统一添加
+ * 前缀，因此需要在改写后按原始段逐段恢复。
  */
 export function shouldSkipRewrite(
   command: string,

@@ -30,13 +30,18 @@ import {
   FORM_MODES,
   cardStore,
   draftFields,
+  fieldOperationOf,
   formModeOf,
   formsOf,
   hintOf,
-  numberOf,
-  stringListOf,
+  mutateCardFields,
 } from "../lib/card-logic.ts";
-import type { CardSnapshot, CardFields, SettingScope } from "../lib/card-logic.ts";
+import type {
+  CardFieldOperation,
+  CardFields,
+  CardSnapshot,
+  SettingScope,
+} from "../lib/card-logic.ts";
 import { ALL_FILTERS } from "../lib/command-filter.ts";
 import { MIN_RTK_VERSION } from "../lib/rtk-version.ts";
 import type { AvailabilityReason, StatsOverview } from "../lib/insights-shape.ts";
@@ -80,7 +85,7 @@ const NS = "rtk";
  *  与 NS 分开写：分区 id 是**页面位置**的名字，命名空间是**配置与文案**的名字，两者
  *  哪天拆开（比如一个分区放两张卡）时不该互相牵连。 */
 const SECTION_ID = "rtk";
-/** 分区在导航里的位次：宿主已占 -10/0/10/15/20，本包三个分区排 30 起。 */
+/** 设置分区的导航顺序，取值需避开宿主已有设置分区。 */
 const SECTION_ORDER = 31;
 /** 统计轮询间隔：卡片挂在设置页/插件页期间每 5 秒拉一次概览与 status。 */
 const STATS_REFRESH_MS = 5000;
@@ -90,8 +95,7 @@ export const inject = ["slots", "configForms", "locale"];
 interface CardSlotProps {
   readonly t: Translate;
   readonly useCard: <Type>(selector: (snap: CardSnapshot) => Type) => Type;
-  readonly set: (field: string, value: unknown) => Promise<boolean>;
-  readonly unset: (field: string) => Promise<boolean>;
+  readonly mutate: (operations: readonly CardFieldOperation[]) => Promise<boolean>;
   readonly statsRemote: StatsReader | undefined;
 }
 
@@ -145,8 +149,7 @@ function RtkHint(props: {
   if (hint === undefined) {
     return null;
   }
-  // 三支各自一句话：缺失与过旧是错误/警告，就绪支不再是裸 hint——设计稿 C 决定
-  // 「徽章 + 检测」与 ocrReview 的状态件对齐，手动检测补足 5s 轮询；四态文案仍按现码口径。
+  // 缺失、版本过低和就绪分别呈现；就绪状态显示徽章、解析路径和手动检测按钮，检测中由按钮状态反馈。
   let node: ReactNode;
   if (hint.kind === "missing") {
     node = createElement(Callout, { tone: "err" }, t("rtkMissingHint"));
@@ -185,7 +188,7 @@ function RtkHint(props: {
   return node;
 }
 
-/** `67 次 · 81.3k token`：数字加粗、量纲词小一号且淡一档，换行时以「·」为界断开。 */
+/** 今日摘要数字排版：数值加粗，量纲词使用较小字号和较弱颜色，分隔符位于两项之间。 */
 function kpiLineOf(t: Translate, row: CardKpiRow): ReactNode {
   return createElement(
     "div",
@@ -223,8 +226,7 @@ function cardKpiBodyOf(t: Translate, row: CardKpiRow): ReactNode {
  * 为什么用卡片格而不是一行文字：卡片里是一格一格的配置项，纯文字行在它们中间读起来像脚注；
  * 洞察页已经把「一格一个数」这套语言立起来了，两处同一套才不会像两个插件。
  *
- * `idle` 那一支渲染「还没有记录」而不是三个 0：0 会被读成「跑了命令但一分钱没省」，
- * 而事实是今天这条形态没被用过（真机反馈原话「没有的就不要显示避免误导」）。
+ * `idle` 状态显示“还没有记录”，避免把未执行过的形态误读为执行后没有节省。
  */
 function CardKpi(props: { t: Translate; row: CardKpiRow }): ReactNode {
   const { t, row } = props;
@@ -244,8 +246,7 @@ function CardKpi(props: { t: Translate; row: CardKpiRow }): ReactNode {
  * 设置卡里的今日摘要（`StatsOverview`）。
  *
  * 只报**今天**：一屏之内说清「今天省了多少」就够，要看历史去 Insights 页。
- * 两形态并排写而不是合并成一个节省率——spec §6 的口径是两档分开记账，
- * 合起来算会得到一个既不是改写收益也不是压缩收益的数。
+ * 两种形态分别记账和展示；合并比率会混合不同统计口径，不能代表单一形态的收益。
  *
  * 读数缺席（remote 未连接 / 库打不开 / 首读还没回来）时给一行说明，不判错：
  * 压缩本身不依赖统计，卡片上没有数字不等于功能坏了。
@@ -314,7 +315,7 @@ function CardChart(props: { t: Translate; overview: StatsOverview | undefined })
             gridColor: "",
             tooltipBg: "",
             tooltipText: "",
-            // 这张图只有 132px 高（`.rtkc-card-chart`）：走紧凑档，刻线降到三条。
+            // 卡片图采用紧凑布局，刻度数量少于完整 Insights 图表。
             compact: true,
           },
     [overview, t],
@@ -358,9 +359,9 @@ function CardChart(props: { t: Translate; overview: StatsOverview | undefined })
  * `role="dialog"` / `aria-modal` / Escape 与焦点回归，未勾选时确认键保持 disabled。自己拼一个
  * 弹窗要重做这一整套无障碍行为，而漏掉的那半在键盘用户那里就是「关不掉」或「直接执行」。
  *
- * 为什么值得一次确认：清零不是只清本插件的表——它连同一份库里的 rtk `commands` 一起删，
- * 删掉的行里带着每条改写命令的原始与改写后文本，误点一次找不回来。（清的是 dsh 自己的库，
- * 用户终端里的 `rtk gain` 历史不受影响——这一点写在弹窗正文里，免得用户以为全局数据被清。）
+ * 清零会删除插件统计表、共享数据库中的 rtk 账本明细和 recall 计数，recall 正文保留。
+ * 当宿主通过环境变量把 rtk 指向该数据库时，终端中的 `rtk gain` 会读取同一份数据；使用独立
+ * 默认数据库路径时则不受影响，具体范围以确认弹窗正文为准。
  */
 function ResetConfirmation(props: {
   t: Translate;
@@ -446,58 +447,6 @@ function StatsSection(props: {
     createElement("p", { className: "rtkc-note" }, t("statsNote")),
     dialog,
   );
-}
-
-/**
- * 十一个可写字段的写入分派。**字段名必须是字面量**：schema-coverage 门禁按 `set("字段名")`
- * 的字面量识别「这一格有绑定」，拼变量名会让它判成未绑定、整包门禁红。
- */
-async function writeField(
-  set: (field: string, value: unknown) => Promise<boolean>,
-  key: string,
-  draft: unknown,
-): Promise<boolean> {
-  if (key === "enabled") {
-    return set("enabled", draft === true);
-  }
-  if (key === "enabledForms") {
-    return set("enabledForms", formsOf(formModeOf(draft)));
-  }
-  if (key === "denyCommands") {
-    return set("denyCommands", stringListOf(draft));
-  }
-  if (key === "enabledFilters") {
-    return set("enabledFilters", stringListOf(draft));
-  }
-  if (key === "minBytes") {
-    return set("minBytes", numberOf(draft));
-  }
-  if (key === "minGainRatio") {
-    return set("minGainRatio", numberOf(draft));
-  }
-  if (key === "stdoutCapBytes") {
-    return set("stdoutCapBytes", numberOf(draft));
-  }
-  if (key === "windowHeadLines") {
-    return set("windowHeadLines", numberOf(draft));
-  }
-  if (key === "windowTailLines") {
-    return set("windowTailLines", numberOf(draft));
-  }
-  if (key === "warnHint") {
-    return set("warnHint", draft !== false);
-  }
-  // 到这里只剩文本字段：调用方是 `TextField`，它只会交出字符串；`String` 兜住
-  // 外部直接调用 `writeField` 时传进来的其他原始值，不再为不可达的类型分支留一条死路。
-  return set("rewriteHostEnv", String(draft));
-}
-
-/** 一个键的落盘动作：草稿不存在（= 用户清空）走 unset 恢复默认，否则写。 */
-async function commitField(props: CardSlotProps, key: string, draft: unknown): Promise<boolean> {
-  if (draft === undefined) {
-    return props.unset(key);
-  }
-  return writeField(props.set, key, draft);
 }
 
 /** 草稿副本去掉一批键（保存成功后的清理；不就地改 state）。 */
@@ -886,8 +835,9 @@ function RtkCard(props: CardSlotProps): ReactNode {
     // 不一致就整次作废（集合与 resetToken 都不动），用户的新草稿与保存门禁一起保住。
     const invalidAtSubmit = invalid.fields;
     try {
-      const results = await Promise.all(dirty.map((key) => commitField(props, key, touched[key])));
-      if (results.some((accepted) => !accepted)) {
+      const operations = dirty.map((key) => fieldOperationOf(key, touched[key]));
+      const accepted = await props.mutate(operations);
+      if (!accepted) {
         setSaveError(t("saveRejected"));
         return;
       }
@@ -964,13 +914,9 @@ function RtkCard(props: CardSlotProps): ReactNode {
 /**
  * 设置页导航图标（`settings.section.icon`）。
  *
- * 图形是 **rtk 官方标记**（`src/rtk-icon.ts` 里内联的那张 PNG，字节与 sha256 都记在那边）：
- * 用户明确要求「直接使用 rtk 官方的」，不要矢量化、不要剪影。这里只做一件事——把官方位图
- * 当 alpha 遮罩、用 `currentColor` 上色，于是深色主题是浅色标记、浅色主题是深色标记，
- * 与宿主导航行同色。**形状与 alpha 一个像素都不改**。
- *
- * 为什么用遮罩而不是直接 `<img src>`：官方标记是**白色**线稿，浅色主题下直接放进去就是
- * 白底白图看不见；而先改图再内联等于动官方像素（正是被否决的那条路）。遮罩只取 alpha。
+ * 图形使用 rtk 官方位图并保留原始像素；客户端将其作为 alpha 遮罩，用 `currentColor` 上色，
+ * 使深浅色主题都与宿主导航文字同色。直接使用白色位图无法适配浅色背景，修改像素又会改变
+ * 官方标记，因此只读取 alpha 通道。
  *
  * 样式写在 `client-styles.ts` 的 `.rtkc-icon` 里（data URI 那份长字符串只在样式表里出现一次）。
  *
@@ -1117,21 +1063,13 @@ function apply(ctx: ClientCtx): void {
   const t = ctx.locale.bind(NS);
   const statsRemote = createStatsReader(ctx);
 
-  // 写通道受理结果**原样透传**给卡片（消费在 save()：false → saveRejected 且保留 touched；
-  // 这里只补字段级 console.error 供排查，rejection 照旧上抛、统一处理成 saveFailed 文案）。
-  const writeFieldOf = async (field: string, value: unknown): Promise<boolean> => {
+  // 写通道受理结果原样透传给卡片；失败时保留草稿并显示保存错误。
+  const mutateFields = async (operations: readonly CardFieldOperation[]): Promise<boolean> => {
     try {
-      return await scope.set(field, value);
+      return await mutateCardFields(scope, operations);
     } catch (error) {
-      console.error(`[rtk] set ${field} failed:`, error);
-      throw error;
-    }
-  };
-  const unsetField = async (field: string): Promise<boolean> => {
-    try {
-      return await scope.unset(field);
-    } catch (error) {
-      console.error(`[rtk] unset ${field} failed:`, error);
+      const fields = operations.map((operation) => operation.path[0]).join(", ");
+      console.error(`[rtk] settings mutate failed for ${fields}:`, error);
       throw error;
     }
   };
@@ -1142,14 +1080,12 @@ function apply(ctx: ClientCtx): void {
   const cardInject = (): {
     readonly t: Translate;
     readonly hooks: { readonly card: typeof store };
-    readonly set: (field: string, value: unknown) => Promise<boolean>;
-    readonly unset: (field: string) => Promise<boolean>;
+    readonly mutate: (operations: readonly CardFieldOperation[]) => Promise<boolean>;
     readonly statsRemote: StatsReader | undefined;
   } => ({
     t,
     hooks: { card: store },
-    set: writeFieldOf,
-    unset: unsetField,
+    mutate: mutateFields,
     statsRemote,
   });
 
@@ -1180,8 +1116,7 @@ function apply(ctx: ClientCtx): void {
     ),
   );
 
-  // 导航图标：id 必须与上面那条 `settings.section` 的 id 逐字相同，对不上时宿主
-  // 一条都不渲染（`settings.section.icon` 的 doc 原文），症状是分区还在、图标一直是默认齿轮。
+  // 图标注册的分区 id 必须与 `settings.section` 的 id 一致；不一致时宿主无法关联设置分区图标。
   ctx.slots.inject("settings.section.icon", () =>
     ctx.slots.register(
       {

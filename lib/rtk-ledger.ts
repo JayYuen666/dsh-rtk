@@ -21,13 +21,7 @@ export type { DatabaseFace, SqliteModule } from "./sqlite-face.ts";
 /** 一天的分桶行。 */
 export interface LedgerDayRow {
   readonly day: string;
-  /**
-   * 当天写进账本的命令条数。
-   *
-   * 当前**没有消费者**：页面上的「改写次数」来自插件自己的日表（它才知道被改写的是哪一次），
-   * 账本这边只用 `input` / `output` / `saved`。留着这一格是因为它是那条 SQL 的 `COUNT(*)`，
-   * 而且排查「rtk 到底记了几行」时要用——但它不是界面上的任何一个数字。
-   */
+  /** 当天写入 rtk 账本的原始命令条数；作为 SQL 聚合结果保留，具体页面指标由 service 按口径计算。 */
   readonly commands: number;
   readonly input: number;
   readonly output: number;
@@ -90,11 +84,12 @@ export interface ParseFailureTally {
 }
 
 /**
- * `recall.db` 的两个读数：存了多少条、占多少字节。
+ * `recall.db` 的两个读数：存了多少条、主库文件占多少字节。
  *
- * 这是**取回通道**的体检数，不是节省量：rtk 把被折叠掉的中段（`[+N hidden: rtk recall <hash>]`
- * 指向的那些）存进这里，模型可以按 hash 取回。页脚显示它只为一件事——让人知道「有一个库在
- * 悄悄长大」，以及去哪个目录找它。
+ * 这是**取回通道**的物理存储体检数，不是节省量，也不是 rtk `recall_stats` 的业务计数：
+ * rtk 把被折叠掉的中段（`[+N hidden: rtk recall <hash>]` 指向的那些）存进这里，模型可以按
+ * hash 取回。字节数只统计主库文件，不含 `-wal`、`-shm` 侧车文件。页脚显示它只为一件事——
+ * 让人知道「有一个库在悄悄长大」，以及去哪个目录找它。
  */
 export interface RecallTally {
   readonly entries: number;
@@ -102,11 +97,11 @@ export interface RecallTally {
 }
 
 /**
- * rtk 1.3.0 的 `recall_events` 汇总（`history.db` 内、窗口内）。
+ * rtk 1.3.0 起的 `recall_events` 汇总（`history.db` 内、窗口内；1.4.0 仍使用）。
  *
- * 与上面的 `RecallTally` 分开：那个是 `recall.db` 的体检数（整库、不是窗口），
- * 这个是 rtk 自己量到的「取回输出」：每次 `rtk recall` 一条，`tokens` 是 rtk 按
- * `emitted_bytes` 估算的 token。它是**取回成本**，不是节省量；页脚只把它当作
+ * 与上面的 `RecallTally` 分开：那个是 `recall.db` 的物理存储体检数（整库、不是窗口），
+ * 这个是 rtk 自己量到的「取回输出」：每次写入事件一条，`tokens` 是 rtk 按
+ * `output_tokens` 记录的估算值。它是**取回成本**，不是节省量；页脚只把它当作
  * 「这一屏的取回活动」展示，不参与节省率。
  */
 export interface RecallEventTally {
@@ -171,35 +166,19 @@ export interface RtkLedger {
   readonly clear: () => Promise<void>;
 }
 
-/**
- * 明细命令行的取样上限。
- *
- * 原先 100，且 `ORDER BY saved DESC`——于是「按命令家族」那张表只统计到节省量最高的 100 条
- * 命令行，低收益的长尾被切掉：家族合计既对不上 `commands` 的总行数，也解释了为什么「某家族
- * 只省了 3%」这种东西永远不出现（那些行根本没进来）。2000 是「30 天 × 每天几十条」的量级，
- * 再大就真要分页了；这里只取 `original_cmd / rtk_cmd / saved` 三列，2000 行不到 200 KB。
- */
+/** 命令明细按节省量排序后的取样上限，避免聚合结果随命令总量无界增长。 */
 const TOP_COMMANDS = 2000;
-/** 工作目录那张榜真的是「看前几名」：目录数量天然有限，30 天里极少超过几十个。 */
+/** 工作目录聚合榜的返回上限。 */
 const TOP_WORKDIRS = 20;
-/** 页脚只展示失败最集中的前五个项目；完整项目维度仍由工作目录表承载。 */
+/** 解析失败项目榜的返回上限；完整工作目录维度由工作目录聚合承载。 */
 const TOP_FAILURE_PROJECTS = 5;
 /** 写事务开法：与 store 同一句，`BEGIN`（deferred）在并发下会先读后写、可能中途升级失败。 */
 const BEGIN_IMMEDIATE = "BEGIN IMMEDIATE";
-/**
- * 打开库的等待上限（毫秒）。
- *
- * 从 1000 提到 5000 是因为**现在与 rtk 共用同一个文件**：rtk 自己的写入器设的是 5000
- * （`src/core/tracking.rs:2083` 的 `PRAGMA busy_timeout=5000`），我们比它短就等于在它写的时候
- * 先认输。读面读不到会报 unreadable，页面上就是「数据没有了」——比多等四秒糟得多。
- */
+/** 写入与清零操作的 SQLite 锁等待上限；共享数据库存在并发写入时，避免过早失败。 */
 const BUSY_TIMEOUT_MS = 5000;
 /**
- * 读面的等待上限（毫秒）。
- *
- * 与写面分开：`node:sqlite` 是同步 API，`busy_timeout` 期间**整个宿主主线程被按住**。读面由
- * 统计页每 5 秒轮询一次，用 5000 的话「rtk 正在写」就会变成「页面卡五秒」。500 足够覆盖一次
- * 常规写入（实测单行 INSERT 在毫秒级），读不到就如实报 unreadable，比卡住强。
+ * 只读聚合的锁等待上限。`node:sqlite` 的同步调用会占用当前执行线程，读面采用较短超时，
+ * 锁等待超时时按不可用处理，避免统计轮询长时间阻塞宿主。
  */
 const READ_BUSY_TIMEOUT_MS = 500;
 /**
@@ -322,14 +301,8 @@ export function registerRtkWritableRoot(
   if (!isWritableRootPolicy(policy)) {
     return;
   }
-  // 必须先折成物理路径，且**登记失败绝不能冒泡**。
-  //
-  // 宿主的 `additionalRoot()`（dsh-sandbox）用 `realpathSync` 与原文比：两者不等就抛
-  // `SANDBOX_INVALID_ROOT`（`use the physical directory path …; symlinked grants are not supported`）。
-  // macOS 上 `/tmp` 就是 `/private/tmp`，于是 `DSH_HOME=/tmp/...` 时那次登记必抛；而这一行
-  // 在工具的 execute 路径上，异常会变成模型看到的**工具失败**——一次记账附加项的登记错误
-  // 把整条 bash 调用废掉，真机实测如此。所以这里两件事一起做：折物理路径，再包一层兜底，
-  // 最坏情况只是 rtk 写不进库、Insights 页报不可用，命令照跑。
+  // 沙箱登记使用解析后的物理路径；符号链接或未解析路径可能被拒绝。登记失败只影响账本写入，
+  // 不能让原本的命令执行失败，因此捕获异常并返回空清理函数。
   ctx.effect(() => {
     try {
       return policy.registerWritableRoot(agent.session, physicalDirOf(dir));
@@ -469,21 +442,27 @@ function readFailureRecent(
  * 不是账本损坏。
  * @param db - 已打开的 tracking 库
  * @param start - 窗口起点的 RFC3339 UTC 串
+ * @param projectFilter - 当前项目的路径谓词
  * @returns 取回次数与 rtk 估算的输出 token
  */
-function readRecallEvents(db: DatabaseFace, start: string): RecallEventTally {
+function readRecallEvents(
+  db: DatabaseFace,
+  start: string,
+  projectFilter: ProjectPathFilter | undefined,
+): RecallEventTally {
   let tally: RecallEventTally = { events: 0, tokens: 0 };
   try {
+    const timeFilter = timeProjectQuery(start, projectFilter);
     const row = db
       .prepare(
         `SELECT COUNT(*) AS events, COALESCE(SUM(output_tokens), 0) AS tokens
-         FROM recall_events WHERE timestamp >= ?`,
+         FROM recall_events WHERE ${timeFilter.where}`,
       )
-      .get<{ readonly events: number; readonly tokens: number }>(start);
+      .get<{ readonly events: number; readonly tokens: number }>(...timeFilter.params);
     /* v8 ignore next —— `COUNT(*)` 聚合恒有行；`row?.` 是类型位兜底，由空表用例走过 0 值。 */
     tally = { events: row?.events ?? 0, tokens: row?.tokens ?? 0 };
   } catch {
-    // gates-allow: 表不存在或列形状不对：留空，不把整页拖红。
+    // gates-allow: 缺表、缺列、锁等待或文件损坏都只让页脚取回活动归零，不拖红主统计面。
   }
   return tally;
 }
@@ -495,9 +474,8 @@ function readRecallEvents(db: DatabaseFace, start: string): RecallEventTally {
  * schema 或 rtk 用的是 tee 模式）、读超时（那台机器正被 rtk 写着）。recall 只是取回通道，
  * 它的体检数读不到不该把整页判成不可用——与 `parse_failures` 同一条取舍。
  *
- * 字节数取**文件大小**而不是 `SUM(byte_size)`：后者是压缩前的原始字节，而用户关心的「这个库
- * 在长大」说的是磁盘上的那份。实测 rtk 的 `recall.byte_size` 是未压缩长度，`codec` 是
- * `gzip`（`src/core/retriever.rs` 的 `CompressedBlob`）。
+ * 字节数取 recall 主库文件大小，反映磁盘占用；`byte_size` 等字段表示条目自身的编码或原始长度，
+ * 不能替代文件级占用统计。该读数不包含 WAL、SHM 等侧车文件。
  * @param dbPath - `recall.db` 的路径；空串 = 不读
  * @param importSqlite - 测试注入口
  * @returns 两个计数（读不到给两个 0）
@@ -707,7 +685,7 @@ export async function readPrefixLedger(
     const metrics = readCommandMetrics(db, start, projectFilter);
     // `parse_failures` 是 rtk 后来才加的表；旧库缺表时按 rtk gain 同口径返回空失败集合。
     const failures = readFailureTally(db, start, projectFilter);
-    const recallEvents = readRecallEvents(db, start);
+    const recallEvents = readRecallEvents(db, start, projectFilter);
     return {
       availability: "ok",
       ...metrics,
@@ -747,8 +725,8 @@ export async function readPrefixLedger(
  * rtk 自己那几本账：1.2.1 的 `rtk gain --reset` 清五张（`reset_all()`；
  * `classifier_cache` 是缓存不是账，也一起清）；1.3.0 增加 `recall_events`，共六张。
  *
- * 我们不清 `parse_failures` 之外的内部表就会留下「清零之后 total 是 0、故障数还是 306」这种
- * 自相矛盾的页面，所以照它的清单来。`recall_events` 在 1.2.1 不存在，逐表 DELETE 的 catch
+ * 遗漏 rtk 重置范围内的表，会让清零后的成功计数与失败计数不一致，因此照上游清单执行。
+ * `recall_events` 在 1.2.1 不存在，逐表 DELETE 的 catch
  * 会跳过它；1.3.0 上则与 `rtk gain --reset` 对齐。
  */
 const RTK_TABLES = [
@@ -761,6 +739,67 @@ const RTK_TABLES = [
 ] as const;
 
 /**
+ * 重置 `recall.db` 里的取回统计，同时保留 `recall` 正文行。
+ *
+ * 上游 `rtk gain --reset` 先清 tracking 库，再在 `recall.db` 执行同一组语句：
+ * `DELETE FROM recall_stats`、`DELETE FROM tee_reads`、`UPDATE recall SET recalled = 0`。
+ * 旧库可能没有 `recall_stats`、`tee_reads` 或 `recall.recalled`；这里按现量对象跳过，
+ * 不替 rtk 做 schema 迁移。
+ */
+async function resetRecallStats(
+  dbPath: string,
+  importSqlite: ImportSqlite,
+  warn?: (line: string) => void,
+): Promise<void> {
+  if (dbPath === "" || !existsSync(dbPath)) {
+    return;
+  }
+  try {
+    if (lstatSync(dbPath).isSymbolicLink()) {
+      warn?.(
+        `[rtk] insights: refusing to reset ${dbPath}: it is a symbolic link, and resetting it would update rows from whatever it points at`,
+      );
+      return;
+    }
+  } catch (error) {
+    // gates-allow: 查不出是不是链接时继续开库，由后面的同一结论统一播报
+    /* v8 ignore next —— `existsSync` 刚说文件在，紧接着 `lstat` 失败只可能是两次系统调用
+       之间文件被删除或权限改变；继续开库会给出同一条失败播报。 */
+    warn?.(`[rtk] insights: cannot inspect ${dbPath} (${describeError(error)})`);
+  }
+
+  let db: DatabaseFace | undefined;
+  try {
+    db = await openSqlite(dbPath, { timeout: BUSY_TIMEOUT_MS }, importSqlite);
+    const tables = new Set(
+      db
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+        .all<{ readonly name: string }>()
+        .map((row) => row.name),
+    );
+    db.exec(BEGIN_IMMEDIATE);
+    if (tables.has("recall_stats")) {
+      db.exec("DELETE FROM recall_stats");
+    }
+    if (tables.has("tee_reads")) {
+      db.exec("DELETE FROM tee_reads");
+    }
+    if (tables.has("recall")) {
+      const columns = db.prepare("PRAGMA table_info(recall)").all<{ readonly name: string }>();
+      if (columns.some((column) => column.name === "recalled")) {
+        db.exec("UPDATE recall SET recalled = 0");
+      }
+    }
+    db.exec("COMMIT");
+  } catch (error) {
+    // gates-allow: recall 统计重置失败只播报；关闭连接时 SQLite 会回滚未提交事务。
+    warn?.(`[rtk] insights: cannot reset rtk recall stats (${describeError(error)})`);
+  } finally {
+    closeQuietly(db);
+  }
+}
+
+/**
  * 清空 rtk 账本。
  *
  * **这是不可撤销的删除**，调用它的 UI 必须已经做过二次确认。删的是 rtk 自己的表：
@@ -771,65 +810,74 @@ const RTK_TABLES = [
  * 事务里**：半清的状态（`commands` 空了、`engine_attribution` 还在）比彻底失败更难解释，
  * 而用户点的是「清零」，不是「清一部分」。
  *
+ * tracking 库清理失败时不继续重置 `recall.db`，与上游 `rtk gain --reset` 的失败顺序一致；
+ * tracking 库不存在时视为空库清理成功。`recall` 正文行不会删除，只重置取回计数和标记。
+ *
  * 库文件本身若是符号链接就直接不碰：`DELETE` 会顺着链接删掉目标库里的行，而那个目标可能是
  * 用户另指的真实账本。这里只认普通文件。
  * @param dbPath - `history.db` 的路径
  * @param importSqlite - 测试注入口
  * @param warn - 清不掉时的诊断口
+ * @param recallDbPath - `recall.db` 的路径；空串或文件不存在时跳过统计重置
  */
 export async function clearRtkCommands(
   dbPath: string,
   importSqlite: ImportSqlite = () => import("node:sqlite"),
   warn?: (line: string) => void,
+  recallDbPath = "",
 ): Promise<void> {
-  if (!existsSync(dbPath)) {
-    return;
-  }
-  try {
-    if (lstatSync(dbPath).isSymbolicLink()) {
-      warn?.(
-        `[rtk] insights: refusing to clear ${dbPath}: it is a symbolic link, and clearing it would delete rows from whatever it points at`,
-      );
-      return;
-    }
-  } catch (error) {
-    // gates-allow: 查不出是不是链接时继续开库，由后面的同一结论统一播报
-    /* v8 ignore next —— `existsSync` 刚说这个文件在，紧接着 `lstat` 才失败，只可能是两次
-       系统调用之间它被删掉或被改了权限。不 `return`：这里只是「查不出是不是链接」，
-       接下去开库会给出同一个结论并走同一条 `cannot clear` 播报——多一条出口只会多一条
-       没有真实触发条件的路径。 */
-    warn?.(`[rtk] insights: cannot inspect ${dbPath} (${describeError(error)})`);
-  }
-  let db: DatabaseFace | undefined;
-  try {
-    db = await openSqlite(dbPath, { timeout: BUSY_TIMEOUT_MS }, importSqlite);
-    db.exec(BEGIN_IMMEDIATE);
-    for (const table of RTK_TABLES) {
-      try {
-        db.exec(`DELETE FROM ${table}`);
-      } catch {
-        // gates-allow: 这张表不存在（更老的 schema）：跳过它，其余照清。
+  let trackingCleared = !existsSync(dbPath);
+  if (existsSync(dbPath)) {
+    try {
+      if (lstatSync(dbPath).isSymbolicLink()) {
+        warn?.(
+          `[rtk] insights: refusing to clear ${dbPath}: it is a symbolic link, and clearing it would delete rows from whatever it points at`,
+        );
+        return;
       }
+    } catch (error) {
+      // gates-allow: 查不出是不是链接时继续开库，由后面的同一结论统一播报
+      /* v8 ignore next —— `existsSync` 刚说这个文件在，紧接着 `lstat` 才失败，只可能是两次
+         系统调用之间它被删掉或被改了权限。不 `return`：这里只是「查不出是不是链接」，
+         接下去开库会给出同一个结论并走同一条 `cannot clear` 播报——多一条出口只会多一条
+         没有真实触发条件的路径。 */
+      warn?.(`[rtk] insights: cannot inspect ${dbPath} (${describeError(error)})`);
     }
-    db.exec("COMMIT");
-  } catch (error) {
-    // gates-allow: 清库失败只播报；finally 还要关库，return 会跳过关闭
-    warn?.(`[rtk] insights: cannot clear rtk's ledger tables (${describeError(error)})`);
-  } finally {
-    closeQuietly(db);
+    let db: DatabaseFace | undefined;
+    try {
+      db = await openSqlite(dbPath, { timeout: BUSY_TIMEOUT_MS }, importSqlite);
+      db.exec(BEGIN_IMMEDIATE);
+      for (const table of RTK_TABLES) {
+        try {
+          db.exec(`DELETE FROM ${table}`);
+        } catch {
+          // gates-allow: 这张表不存在（更老的 schema）：跳过它，其余照清。
+        }
+      }
+      db.exec("COMMIT");
+      trackingCleared = true;
+    } catch (error) {
+      // gates-allow: 清库失败只播报；finally 还要关库，return 会跳过关闭
+      warn?.(`[rtk] insights: cannot clear rtk's ledger tables (${describeError(error)})`);
+    } finally {
+      closeQuietly(db);
+    }
+  }
+
+  if (trackingCleared) {
+    await resetRecallStats(recallDbPath, importSqlite, warn);
   }
 }
 
 /** 把两个函数收成一个端口，供 service 层按依赖注入使用。
  *
- * `clear` **不碰 `recall.db`**：那个库存的是已经发给模型（可能还在上下文里）的
- * `[+N hidden: rtk recall <hash>]` 指针所指向的原文。清掉它等于让历史轮次里的取回指引全部
- * 失效，而用户点「清零」要清的是统计计数。rtk 自己的 `gain --reset` 只清
- * `commands`/`parse_failures`/`hook_decisions`/`engine_attribution`/`classifier_cache`
- * （1.3.0 起再加 `recall_events`），`recall.db` 是另一个文件、不在此列。
+ * `clear` 保留 `recall.db` 里的取回正文：那些 blob 是已经发给模型（可能还在上下文里）的
+ * `[+N hidden: rtk recall <hash>]` 指针所指向的原文，删除会让历史轮次的取回指引失效。
+ * 它会按 rtk 1.4.0 的 `gain --reset` 重置 `recall_stats`、`tee_reads` 和
+ * `recall.recalled`；`recall_events` 属于 tracking 库，已在 `RTK_TABLES` 中清除。
  * @param dbPath - `history.db` 的路径
- * @param recallDb - `recall.db` 的路径（只用于读体检数）
- * @param warn - 读失败时的诊断口（透传给 `readPrefixLedger`）
+ * @param recallDb - `recall.db` 的路径（读体检数与清零时重置计数器）
+ * @param warn - 读、清失败时的诊断口（透传给 `readPrefixLedger` 和 `clearRtkCommands`）
  * @returns 账本端口
  */
 export function createRtkLedger(
@@ -840,6 +888,6 @@ export function createRtkLedger(
   return {
     read: (request, projectRoot) =>
       readPrefixLedger(dbPath, recallDb, { ...request, projectRoot }, undefined, warn),
-    clear: () => clearRtkCommands(dbPath, undefined, warn),
+    clear: () => clearRtkCommands(dbPath, undefined, warn, recallDb),
   };
 }

@@ -1,8 +1,5 @@
-// 图表生命周期引擎的单测：不碰 DOM、不碰 React、不碰真正的 ECharts。
-//
-// 这里盯的是「一个容器上同时只许一趟挂载」以及 await 之后世界变了怎么办。旧实现的两处
-// 坏法都在这层：两趟挂载各自 init、先回来的 dispose 把后回来的共用实例拆掉；以及等待者
-// 回放排队时的主题快照，把观察器刚写进去的深色覆盖回浅色。
+// 图表生命周期引擎测试：使用假挂载依赖，不依赖 DOM、React 或真实 ECharts。
+// 覆盖同一容器的并发挂载、等待期间规格与主题变化，以及卸载后异步结果的处理。
 import { setTimeout as delay } from "node:timers/promises";
 import { describe, expect, it, vi } from "vitest";
 import type { Mock } from "vitest";

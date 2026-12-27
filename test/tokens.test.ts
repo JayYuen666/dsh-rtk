@@ -1,23 +1,12 @@
-// lib/tokens.ts 单测：定价的两个口径与三种边界。
+// lib/tokens.ts 测试宿主 tokenMeter 与 UTF-8 字节估算两条定价路径，以及服务晚到和无效对象处理。
 //
-// 为什么值得单独一份：token 定价是卡片上「省了多少」的分母来源，而它的两个分支
-// （宿主 tokenMeter 在 / 不在）在生产里**都不会报错**——错了只是数字不同。所以每条分支
-// 都必须有一格断言把结论钉住，不能靠「压缩流程跑通了」间接代表。
-//
-// 断言全部独立写死期望值：若期望从被测实现推出来（例如再跑一遍 `Math.ceil(bytes / 4)`），
-// 实现改口径时测试会跟着一起改，永远绿。
+// 定价错误不会抛出异常，只会改变统计数值，因此各分支使用独立的固定输入和期望值。
 import { describe, it } from "vitest";
 import assert from "node:assert/strict";
 
 import { tokenPricerOf } from "../lib/tokens.ts";
 
-/**
- * 假的「取不到服务」。
- *
- * 用 `{}` 而不是 `() => undefined`：回退分支只判「拿到的不是可用服务」，`get` 交回 undefined
- * 与交回一个普通对象走的是同一条路（`isTokenMeter` 都判否）。写成对象还顺带钉住了
- * 「一个空对象不能冒充 tokenMeter」。
- */
+/** 无效的 tokenMeter 服务：普通对象不能通过服务可用性判断。 */
 const NO_METER: unknown = {};
 
 /** 只记调用的 tokenMeter 替身：`estimateMessage` 回固定值，并把收到的消息原样留下。 */
@@ -43,8 +32,7 @@ describe("tokenPricerOf", () => {
     const price = tokenPricerOf({ get: (name) => (name === "tokenMeter" ? service : undefined) });
     assert.equal(price("hello"), 42);
     assert.equal(calls.length, 1);
-    // 包的形状本身是判据：`estimateMessage` 只收 Message，纯文本没有入口。角色与内容块
-    // 写错都不会报错，只会算出另一个数——所以这一格逐字段比对。
+    // estimateMessage 接收消息对象；角色和内容块错误不会触发类型异常，但会改变计价输入。
     assert.deepEqual(
       { role: (calls[0] as { role?: unknown }).role },
       { role: "user" },
@@ -67,7 +55,7 @@ describe("tokenPricerOf", () => {
   });
 
   it("ctx 没有 get 这个面时也走回退，不抛错", () => {
-    // `HostContext.get` 是可选位：老宿主/替身上可能整个缺失。
+    // HostContext 可以不提供 get 方法，此时使用字节估算回退。
     const price = tokenPricerOf({});
     assert.equal(price("abcd"), 1);
   });
@@ -79,9 +67,8 @@ describe("tokenPricerOf", () => {
   });
 
   it("每次调用都重新查服务：后挂上的 tokenMeter 立刻生效（不缓存口径）", () => {
-    // 这一格是「为什么不在工厂里缓存」的判据面：装配时刻服务可能还没就位，
-    // 缓存等于把装载顺序变成定价口径的开关，而那种变化没有任何东西会红。
-    // 初值给「取不到服务」的普通对象：与真装配里服务尚未挂上时的形状同形。
+    // 每次计价重新查询服务，使装配后注册的 tokenMeter 立即生效。
+    // 初始对象表示服务尚未就绪，后续替换为可用实现。
     let service: unknown = NO_METER;
     const { service: meter } = meterOf(99);
     const price = tokenPricerOf({ get: (name) => (name === "tokenMeter" ? service : undefined) });

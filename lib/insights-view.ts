@@ -96,9 +96,8 @@ function ratioOf(part: number, whole: number): number {
  * @param granularity - 桶粒度
  * @param now - 当前时刻（毫秒）；测试注入用，页面传 `Date.now()`
  * @param dataStart - 数据起始日（`YYYY-MM-DD`，可空）。给了就从**那一天所在的桶**开始画：
- *   窗口比数据还长的那些天不该补成零柱——「这段时间没有数据」与「那段时间一次都没省下」
- *   在图上长得一样，读者只会得到后者。2026-11-18 真机上一眼看到的正是这个：近 30 天视图
- *   左端挂着一根 0 高度的柱子和一个 0% 的折线起点，而那天账本里根本没有记录。
+ *   窗口比数据还长的那些天不该补成零柱；「这段时间没有数据」与「那段时间一次都没省下」
+ *   会被画成相同的零值，读者无法区分。
  */
 export function zeroFillSeries(
   series: readonly SeriesPoint[],

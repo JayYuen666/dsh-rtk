@@ -109,9 +109,9 @@ export function createDeferredInsights(options: DeferredInsightsOptions): Deferr
       );
       return false;
     }
-    // 谁 open 谁 close：挂插件 fiber，卸载时按注册逆序跑。disposer 必须交回 promise——
-    // 契约是「返回 thenable 就等它」，返回 undefined 等于宣告同步撤完了，而下一次装配会撞上
-    // 上一个连接还没释放（`lib/stats-store.ts` 的同款注释记着那次真机现场）。
+    // 谁 open 谁 close：清理函数注册到插件生命周期，卸载时按注册顺序反向执行。disposer
+    // 返回 store.close() 的 Promise，使宿主等待数据库连接关闭；返回 undefined 会被视为
+    // 同步清理完成。
     options.effect(
       () => () => {
         // 撤的时候先把 `active` 清掉：否则撤完之后 `store()` 仍然给出一个正在关闭（或已关闭）

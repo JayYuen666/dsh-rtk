@@ -1,9 +1,5 @@
-// test/prefix-insights.test.ts —— C 形态的统计埋点（spec §6 的 prefix 分账）。
-//
-// 判据只有一条：**哪几条 `PrefixRecord` 以什么顺序到达**。所以这里用半栈的真收件箱
-// （`host.prefixRecords`），不 mock `createRewriter`/`runRtkRewrite`——埋点错位最典型的形态
-// 就是「记录对了、时机错了」（例如 attempt 记在 spawn 之后、latency 记了两遍），
-// 那只有跑真装配序才看得见。
+// prefix 形态统计埋点测试：通过真实装配和 prefixRecords 收件箱验证记录种类、字段和顺序。
+// 不 mock 改写执行器，以覆盖尝试、派生结果和延迟统计的实际发生时机。
 import { afterAll, describe, it } from "vitest";
 import assert from "node:assert/strict";
 
@@ -82,8 +78,7 @@ describe("c 形态：统计埋点", () => {
   });
 
   it("闸门跳过 → 只有 bash-call 与 gate-skip，一条 attempt 都没有", async () => {
-    // `aws` 是内建拒绝表里**唯一**剩下的一条（退出码换含义：命令不存在时原生 127、rtk 回 1），
-    // 闸门在 spawn 之前就拒。`git log` 之类不再被拒——它们的输出变短是缩略该做的事。
+    // aws 位于当前内建拒绝表中；拒绝发生在 rtk 进程启动前。输出变短本身不构成拒绝理由。
     const rtk = installFakeRtk(cleanups.dirs, [{ exitCode: 3, stdout: RTK_GIT_STATUS }]);
     try {
       const host = await startPrefixHost();
@@ -167,12 +162,8 @@ describe("c 形态：统计埋点", () => {
   });
 
   it("读不到命令串也计一次 bash-call（family 落 unknown），之后原样转调", async () => {
-    // 分母不能只收「形状正确」的调用：否则「模型发来的形状不对」这一整类会从覆盖率里消失。
-    //
-    // 这条用例验的是**埋点**，不验改写：所以它同样要装假 rtk。装配期门禁只剩
-    // `findOnPath("rtk")`，PATH 上没有 rtk 时整层根本不装（`withAgent()` 直接抛
-    // 「遮蔽层没有注册任何工具体」）。早先它没装，只是恰好跑在装了 rtk 的开发机上；
-    // 夹具因此必须自足，不能依赖机器或 CI 上那支真 rtk。
+    // 调用参数形状不完整时仍计入 bash-call 分母，避免异常输入从覆盖率统计中消失。
+    // 测试自行安装可执行的假 rtk，使装配不依赖宿主 PATH 上的真实程序。
     const rtk = installFakeRtk(cleanups.dirs, [{ exitCode: 1, stdout: "" }]);
     try {
       const host = await startPrefixHost();

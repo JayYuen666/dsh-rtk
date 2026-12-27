@@ -1,9 +1,7 @@
 // @vitest-environment happy-dom
 // 浏览器入口的渲染契约：设置卡、分区外壳、侧栏行/小节与 Insights 页都从 apply
-// 注册出来的真实组件出发，用 happy-dom + react-dom/act 走真实的挂载、事件与异步回读。
-//
-// 这些组件此前没有任何 DOM 用例，覆盖率是 0；本文件只补「用户真会走到的路径」，
-// 不为凑行数调用内部函数。
+// 注册的真实组件出发，用 happy-dom 与 react-dom/act 覆盖挂载、事件和异步回读。
+// 用例覆盖用户可触发的交互路径，不通过内部函数伪造组件事件。
 import { setTimeout as delay } from "node:timers/promises";
 import React, { act, useSyncExternalStore } from "react";
 import { createRoot } from "react-dom/client";
@@ -13,8 +11,8 @@ import type { ConfigFormSnapshot } from "@deepseek-ai/dsh-client-ui-settings/cli
 
 import { apply } from "../src/client-entry.ts";
 import { CommandTable } from "../src/insights-tables.ts";
-import type { CardSnapshot, SettingScope } from "../lib/card-logic.ts";
-import { cardStore } from "../lib/card-logic.ts";
+import { cardStore, mutateCardFields } from "../lib/card-logic.ts";
+import type { CardFieldOperation, CardSnapshot, SettingScope } from "../lib/card-logic.ts";
 import type { InsightsResponse, StatsOverview } from "../lib/insights-shape.ts";
 import type { StatsStatus } from "../lib/stats-shape.ts";
 import { localDayKey } from "../lib/time-buckets.ts";
@@ -104,18 +102,35 @@ function snap(over: Partial<FormSnapshot> = {}): FormSnapshot {
   };
 }
 
+interface CapturedFieldOp {
+  readonly op: "set" | "unset";
+  readonly field: string | undefined;
+  readonly value?: unknown;
+}
+
+interface CapturedMutation {
+  readonly ops: readonly {
+    readonly op: "set" | "unset";
+    readonly path: readonly string[];
+    readonly value?: unknown;
+  }[];
+}
+
 interface ScopeMock extends SettingScope {
   push: (next: FormSnapshot) => void;
-  calls: { op: "set" | "unset"; field: string; value?: unknown }[];
+  calls: CapturedFieldOp[];
+  mutations: CapturedMutation[];
   reject: boolean;
 }
 
 function makeScope(initial: FormSnapshot): ScopeMock {
   let current = initial;
   const listeners = new Set<() => void>();
-  const calls: ScopeMock["calls"] = [];
+  const calls: CapturedFieldOp[] = [];
+  const mutations: CapturedMutation[] = [];
   const scope: ScopeMock = {
     calls,
+    mutations,
     reject: false,
     getSnapshot: () => current,
     subscribe: (listener) => {
@@ -124,7 +139,21 @@ function makeScope(initial: FormSnapshot): ScopeMock {
         listeners.delete(listener);
       };
     },
-    mutate: async () => true,
+    mutate: async (ops) => {
+      mutations.push({ ops: ops.map((operation) => ({ ...operation })) });
+      const captured = ops.map((operation) => {
+        if (operation.op === "unset") {
+          return { op: "unset" as const, field: operation.path[0] };
+        }
+        return {
+          op: "set" as const,
+          field: operation.path[0],
+          value: operation.value,
+        };
+      });
+      calls.push(...captured);
+      return !scope.reject;
+    },
     set: async (field, value) => {
       calls.push({ op: "set", field, value });
       return !scope.reject;
@@ -150,7 +179,7 @@ interface Captured {
 }
 
 function noopLocaleDispose(): void {
-  // 没有可回收的字典状态
+  // 测试夹具不持有需要释放的字典状态。
 }
 
 function captureSlots(scope: ScopeMock): {
@@ -170,7 +199,7 @@ function captureSlots(scope: ScopeMock): {
     locale: {
       register: () => {
         localeDispose = () => {
-          // 注销不做事
+          // noop
         };
         return localeDispose;
       },
@@ -185,7 +214,7 @@ function captureSlots(scope: ScopeMock): {
           component: component as React.ComponentType<Record<string, unknown>>,
         });
         return () => {
-          // 槽位注销不做事
+          // noop
         };
       },
     },
@@ -215,8 +244,8 @@ function cardProps(scope: ScopeMock, reader?: StatsReader): Record<string, unkno
     t,
     useCard: cardHookOf(store),
     hooks: { card: store },
-    set: async (field: string, value: unknown) => scope.set(field, value),
-    unset: async (field: string) => scope.unset(field),
+    mutate: async (operations: readonly CardFieldOperation[]) =>
+      mutateCardFields(scope, operations),
     statsRemote: reader,
   };
 }
@@ -254,12 +283,12 @@ const STATUS: StatsStatus = {
   forms: ["prefix"],
 };
 
-/** 桶键必须相对「今天」算：页面按墙钟算窗口，写死的日历日过几天就被补零裁掉，同一份夹具会换形态。 */
+/** 桶键相对当前日期生成，使夹具日期与页面窗口计算使用同一时间基准。 */
 const DAY_MS = 86_400_000;
 const dayKeyBack = (days: number): string => localDayKey(Date.now() - days * DAY_MS);
 const FIRST_DAY = dayKeyBack(2);
 const SECOND_DAY = dayKeyBack(1);
-/** 注入给页面的固定锚点（本地时间 2026-12-04 12:00）：配合写死的桶键，断言不再随日历漂。 */
+/** 固定本地时间锚点；配合固定桶键稳定窗口边界。 */
 const FIXED_NOW = new Date(2026, 11, 4, 12, 0, 0).getTime();
 
 function response(over: Partial<InsightsResponse> = {}): InsightsResponse {
@@ -425,7 +454,7 @@ function click(element: Element | null): void {
   });
 }
 
-/** React 把 props 挂在 DOM 节点上的那个键，用来直接驱动受控输入的回调。 */
+/** 返回 React 挂载在 DOM 节点上的 props 对象，用于调用受控输入回调。 */
 function reactPropsOf(element: Element): Record<string, unknown> {
   const key = Object.keys(element).find((name) => name.startsWith("__reactProps$"));
   const bag: unknown = key === undefined ? undefined : Reflect.get(element, key);
@@ -435,7 +464,7 @@ function reactPropsOf(element: Element): Record<string, unknown> {
   return bag as Record<string, unknown>;
 }
 
-/** 受控输入的统一改法：拿组件真正接到的 onChange 喂一个值，绕过 happy-dom 的事件合成。 */
+/** 通过组件实际接收的 onChange 写入值，避免依赖 happy-dom 的事件合成。 */
 function editField(field: string, value: string | boolean): void {
   const element = host.querySelector(`[data-field="${field}"]`);
   if (element === null) {
@@ -454,7 +483,7 @@ function editField(field: string, value: string | boolean): void {
   });
 }
 
-/** 下拉不是原生 select：点开 combobox 再按文案点选项。 */
+/** 该下拉控件不是原生 select，先展开 combobox，再按选项文本点击。 */
 async function pickOption(field: string, label: string): Promise<void> {
   const trigger = host.querySelector(`[data-field="${field}"]`);
   click(trigger);
@@ -467,9 +496,8 @@ async function pickOption(field: string, label: string): Promise<void> {
 }
 
 describe("夹具自己的时间锚点", () => {
-  // 页面按墙钟算 7 天窗口，`zeroFillSeries` 把窗口外的行补零丢掉。夹具若写死日历日，
-  // 窗口滑过去之后同一份响应会变成「全零补桶」：图上没有节省、整页退成柱子，
-  // 组合图那条分支就此失去唯一的覆盖者，而失败点只会出现在覆盖率读数里。
+  // 页面按当前日期计算 7 天窗口，zeroFillSeries 会裁掉窗口外的桶。
+  // 该用例保证夹具中的节省数据位于当前窗口内。
   it("默认响应的两个桶都在当前窗口内（写死日期会在这里先红）", () => {
     const base = response();
     const filled = zeroFillSeries(base.series, 7, "day", Date.now(), base.dataStart ?? undefined);
@@ -481,8 +509,8 @@ describe("夹具自己的时间锚点", () => {
 describe("client entry DOM", () => {
   beforeEach(() => {
     Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
-    // 测试宿主没有 `require.async`，图表 chunk 必然加载失败；这条告警已由
-    // insights-chart-loader 的单测逐字断言，DOM 用例只关心容器与降级态，不再重复刷屏。
+    // 测试环境不提供 require.async，图表 chunk 会加载失败；该告警由图表加载器测试覆盖，
+    // 这里过滤预期告警，保留其余控制台输出。
     const passthroughWarn = console.warn.bind(console);
     vi.spyOn(console, "warn").mockImplementation((...args: unknown[]) => {
       if (String(args[0]).startsWith("[rtk] chart chunk did not load")) {
@@ -653,7 +681,7 @@ describe("client entry DOM", () => {
       click(host.querySelector(FIELD_SAVE));
       await flush();
 
-      expect(scope.calls).toStrictEqual([
+      const expectedCalls: CapturedFieldOp[] = [
         { op: "set", field: "enabled", value: true },
         { op: "set", field: "enabledForms", value: ["prefix", "pipe"] },
         { op: "set", field: "denyCommands", value: ["rm", "npm"] },
@@ -665,7 +693,17 @@ describe("client entry DOM", () => {
         { op: "set", field: "windowTailLines", value: 20 },
         { op: "set", field: "warnHint", value: true },
         { op: "set", field: "rewriteHostEnv", value: "openclaw" },
-      ]);
+      ];
+
+      expect(scope.calls).toStrictEqual(expectedCalls);
+      expect(scope.mutations).toHaveLength(1);
+      expect(scope.mutations[0]?.ops).toStrictEqual(
+        expectedCalls.map((entry) =>
+          entry.op === "unset"
+            ? { op: "unset", path: [entry.field] }
+            : { op: "set", path: [entry.field], value: entry.value },
+        ),
+      );
 
       editField("windowTailLines", "");
       await flush();
@@ -673,6 +711,8 @@ describe("client entry DOM", () => {
       await flush();
 
       expect(scope.calls.at(-1)).toStrictEqual({ op: "unset", field: "windowTailLines" });
+      expect(scope.mutations).toHaveLength(2);
+      expect(scope.mutations[1]?.ops).toStrictEqual([{ op: "unset", path: ["windowTailLines"] }]);
     });
 
     it("写请求被拒与抛错都停在卡片上，越界字段挡住保存", async () => {
@@ -698,7 +738,7 @@ describe("client entry DOM", () => {
       scope.reject = false;
       click(host.querySelector(FIELD_ENABLED));
       await flush();
-      scope.set = async () => {
+      scope.mutate = async () => {
         throw new Error("write failed");
       };
       click(host.querySelector(FIELD_SAVE));
@@ -944,24 +984,20 @@ describe("client entry DOM", () => {
 
       expect(injected["t"]).toBe(t);
 
-      scope.set = async () => {
-        throw new Error("set failed");
+      scope.mutate = async () => {
+        throw new Error("mutate failed");
       };
 
       await expect(
-        (injected["set"] as (field: string, value: unknown) => Promise<boolean>)("enabled", true),
-      ).rejects.toThrow("set failed");
+        (injected["mutate"] as (operations: unknown[]) => Promise<boolean>)([
+          { op: "set", path: ["enabled"], value: true },
+        ]),
+      ).rejects.toThrow("mutate failed");
 
-      scope.unset = async () => {
-        throw new Error("unset failed");
-      };
-
-      await expect(
-        (injected["unset"] as (field: string) => Promise<boolean>)("minBytes"),
-      ).rejects.toThrow("unset failed");
-
-      expect(errors).toHaveBeenCalledWith("[rtk] set enabled failed:", expect.any(Error));
-      expect(errors).toHaveBeenCalledWith("[rtk] unset minBytes failed:", expect.any(Error));
+      expect(errors).toHaveBeenCalledWith(
+        "[rtk] settings mutate failed for enabled:",
+        expect.any(Error),
+      );
 
       const panel = (slot(slots, "main").desc["inject"] as () => Record<string, unknown>)();
 
@@ -1657,8 +1693,7 @@ describe("client entry DOM", () => {
       const scope = makeScope(snap());
       const { slots } = captureSlots(scope);
       const base = response();
-      // 窗口按注入的锚点算：夹具可以继续用写死的日历日，到了明年这几天依旧在窗口里。
-      // 不注入时窗口跟墙上时钟走，写死的日期过一周就被补零裁掉，图静默退回柱子。
+      // 注入固定时间锚点后，窗口边界与夹具桶键可独立于测试运行当天确定。
       const days = ["2026-12-01", "2026-12-02", "2026-12-03", "2026-12-04"];
       const points = Array.from({ length: days.length }, (_unused, index) => ({
         ...base.series[0]!,
@@ -1666,7 +1701,7 @@ describe("client entry DOM", () => {
         savedTokens: 600,
         savingsPct: 60,
       }));
-      // 数据起始日也要跟着这组写死的桶走：它落在窗口之后时，整段窗口都会被裁空。
+      // 数据起始日与桶键保持同一时间范围；起始日晚于窗口结束时，窗口数据会被裁空。
       const reader = readerOf({
         insights: async () => response({ series: points, dataStart: "2026-12-01" }),
       });

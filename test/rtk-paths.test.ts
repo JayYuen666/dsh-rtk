@@ -1,12 +1,8 @@
-// test/rtk-paths.test.ts —— 账本位置（`$DSH_HOME/rtk/history.db`）与那段 `RTK_DB_PATH` 注入。
+// test/rtk-paths.test.ts 覆盖账本路径解析、Hook 配置目录、环境变量注入和 shell 转义。
 //
-// 这一层单独成文件是因为它决定**rtk 会把行写进哪个文件**。算错的后果不会自己冒出来：插件照常
-// 打开一个「合法的」路径，只是 rtk 从来不往那里写，于是页面上永远是 0，而日志里一个字都没有。
-//
-// 两种错法各有一条用例兜着：
-//   · 位置退化成 rtk 的全局目录——那时页面上会混进用户自己终端跑的几千条命令，与「只统计 dsh
-//     会话」的计数自相矛盾（真机上出现过「改写成功 0 次、却省了 1.7M token」的一屏）。
-//   · 注入把命令改坏——`cd x && ls` 拼成 `cd x ls`，命令本身变成了另一个东西，而且它照样退出 0。
+// 账本路径决定 rtk 写入的数据库；路径解析错误时，命令记录可能进入其他数据库，插件界面不会
+// 直接报错。注入格式错误还可能改变待执行命令，因此需要覆盖复合命令分段、环境变量成对注入、
+// 路径回退和引号转义。
 import { mkdir, mkdtemp, rm, symlink } from "node:fs/promises";
 import { homedir, tmpdir } from "node:os";
 import path from "node:path";
@@ -26,7 +22,7 @@ import {
   withoutRtkDbEnv,
 } from "../lib/rtk-paths.ts";
 
-/** 反复出现的字面量提到模块级（`sonarjs(no-duplicate-string)` 数到三次就红）。 */
+/** 高频字面量提取为模块级常量，避免重复字符串触发 lint 规则。 */
 const HISTORY_DB = "history.db";
 const RECALL_DB = "recall.db";
 const RTK_DIR = "rtk";
@@ -128,8 +124,7 @@ describe("resolveLedgerPaths", () => {
   it("dir 永远是库文件的父目录（沙箱登记的是它，不是文件）", async () => {
     const home = await tempDir();
     const paths = resolveLedgerPaths({ DSH_HOME: home });
-    // 目录不再由 `RtkPaths` 携带第二份：调用点一律 `path.dirname(historyDb)` 现取，
-    // 这样「登记哪个目录」与「库文件在哪」不可能各说一套。
+    // 目录由数据库文件路径派生，避免单独维护的目录字段与文件路径不一致。
     assert.equal(path.dirname(paths.historyDb), path.join(home, RTK_DIR));
   });
 
@@ -182,8 +177,7 @@ describe("prepareHookConfig", () => {
   });
 
   it("连 home 也一起建：rtk 要往那里写自己的状态文件", async () => {
-    // 少建这一个的后果不是报错：rtk 会退回平台的真实数据目录，把用户全局那份
-    // `pipeline-status.json` 删掉（实测），而会话里什么都看不到。
+    // Hook 运行所需的 home 目录需要提前创建；缺少该目录时，rtk 可能使用其他默认状态目录。
     const home = await tempDir();
     const paths = resolveHookPaths({ DSH_HOME: home });
     prepareHookConfig(paths, TOML);
@@ -264,8 +258,8 @@ describe("withRtkLedgerEnv", () => {
   });
 
   it("包装器在中间时也注入（P1-4：rtk 仍是真正被执行的那个）", () => {
-    // rtk 1.2.1 对 `env FOO=1 cargo test` 给 `env FOO=1 rtk cargo test`。
-    // 注入必须跟着那一段走，否则这次 rtk 调用会写进用户的全局账本。
+    // 透明包装器位于 rtk 前时，环境变量注入仍需作用于实际 rtk 命令段；
+    // 数据库路径错误会使命令记录写入其他位置。
     const command = "env FOO=1 rtk git status";
     const injected = withRtkLedgerEnv(command, PATHS);
 
@@ -396,8 +390,8 @@ describe("withoutRtkDbEnv", () => {
     });
     assert.equal(env["RTK_DB_PATH"], undefined);
     assert.equal(env["DSH_RTK_DB_PATH"], undefined);
-    // `RTK_RECALL_DB` 也要抹：父 shell 里有人导出过它时，那两条子进程（rewrite / pipe）本来
-    // 就不碰 recall 库（都带 `RTK_RECALL=0`），留着它只会让「到哪取回」多一个说不清的来源。
+    // rewrite 与 pipe 子进程不使用 recall 数据库；保留父 shell 中的 `RTK_RECALL_DB`
+    // 会增加取回路径来源的不确定性，因此需要移除。
     assert.equal(env["RTK_RECALL_DB"], undefined);
     assert.equal(env["RTK_NO_TOML"], "1");
   });

@@ -204,6 +204,66 @@ export function draftFields(
   };
 }
 
+/** 卡片可提交的 JSON 字段值。 */
+export type CardFieldValue = boolean | number | string | string[];
+
+/** 一次字段写入。 */
+export type CardFieldOperation =
+  | { readonly op: "set"; readonly path: [string]; readonly value: CardFieldValue }
+  | { readonly op: "unset"; readonly path: [string] };
+
+interface CardMutationWriter {
+  readonly mutate: (
+    operations: readonly CardFieldOperation[],
+    expectedRevision?: number,
+  ) => Promise<boolean>;
+}
+
+/** 把卡片草稿转换成宿主设置路径操作；`undefined` 表示清空并恢复默认值。 */
+export function fieldOperationOf(key: string, draft: unknown): CardFieldOperation {
+  if (draft === undefined) {
+    return { op: "unset", path: [key] };
+  }
+  if (key === "enabled") {
+    return { op: "set", path: [key], value: draft === true };
+  }
+  if (key === "enabledForms") {
+    return { op: "set", path: [key], value: [...formsOf(formModeOf(draft))] };
+  }
+  if (key === "denyCommands") {
+    return { op: "set", path: [key], value: [...stringListOf(draft)] };
+  }
+  if (key === "enabledFilters") {
+    return { op: "set", path: [key], value: [...stringListOf(draft)] };
+  }
+  if (
+    key === "minBytes" ||
+    key === "minGainRatio" ||
+    key === "stdoutCapBytes" ||
+    key === "windowHeadLines" ||
+    key === "windowTailLines"
+  ) {
+    const numeric = numberOf(draft);
+    if (numeric === undefined) {
+      return { op: "unset", path: [key] };
+    }
+    return { op: "set", path: [key], value: numeric };
+  }
+  if (key === "warnHint") {
+    return { op: "set", path: [key], value: draft !== false };
+  }
+  // oxlint-disable-next-line typescript/no-base-to-string -- 文本字段的调用方只传字符串；非字符串兜底沿用原写入行为。
+  return { op: "set", path: [key], value: String(draft) };
+}
+
+/** 一次提交全部脏字段，避免逐字段请求和重复的 revision 恢复。 */
+export async function mutateCardFields(
+  writer: CardMutationWriter,
+  operations: readonly CardFieldOperation[],
+): Promise<boolean> {
+  return writer.mutate(operations);
+}
+
 /**
  * 卡片顶部引导行的两种形态。
  *

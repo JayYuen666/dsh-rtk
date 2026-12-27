@@ -187,7 +187,7 @@ function lineSeriesOf(
     type: "line",
     data: [...line.values],
     lineStyle: {
-      // 2px 的线本身很细，沿横轴做一段从浅到深的同色渐变；面积淡出负责让渐变更容易读。
+      // 折线使用同色渐变，面积填充向透明过渡，避免填充遮挡数据。
       color: gradientOf(spec.colors[1], 1, 0, 0.32),
       width: 2,
     },
@@ -200,21 +200,18 @@ function lineSeriesOf(
     // 写一个 `kind === "combo" ? 1 : 0` 的条件在那里永远为真，而且它会让读者以为
     // 折线也能画在左轴上——真要那样得先解决「token 与百分比同一根轴」的问题。
     yAxisIndex: 1,
-    // 轴上的 `%` 是 formatter 加的后缀，tooltip 不走那个 formatter —— 不单独写一次，
-    // 悬停时同一列会显示成 `63.96` 而轴上是 `64%`，看着像两个不同的量。
-    // 一位小数与表格里的 `61.3%` 对齐：图上轴值是整数刻度，悬停时给更多精度会让
-    // 同一数据在喉咙（图）与表格两处显示成两个数。
+    // tooltip 与表格使用相同的百分比精度；轴标签的整数刻度仅用于读数定位。
     tooltip: {
       valueFormatter: (value: number): string => `${String(Math.round(value * 10) / 10)}%`,
     },
   };
 }
 
-/** 左轴：token 量。分割线画在这里，右轴不再画。紧凑档只留三条刻线。 */
+/** 左轴：token 量。分割线只在左轴绘制；紧凑档省略轴名称。 */
 function tokenAxisOf(style: AxisStyle, compact: boolean, name: string): Record<string, unknown> {
   return {
     type: "value",
-    // 设计稿 D 的 renderMain 用 4 条刻线、左轴名「次数」；紧凑档不写轴名。
+    // 紧凑档省略轴名，减少小型卡片中的文字占用。
     ...(compact ? {} : { name }),
     splitNumber: 4,
     nameTextStyle: { color: style.textColor, fontSize: 10 },
@@ -262,8 +259,8 @@ function prefersReducedMotion(): boolean {
 /**
  * 拼 option。
  *
- * 只有**首次挂载**开 240ms 进场动画；后续更新一律关。这张图会被窗口/刷新反复替换，
- * 跨窗口时桶数会变，补间只会把折线拉成一条错线，而读它的人要的是「这一周哪天省得多」。
+ * 首次挂载播放进场动画，后续数据更新关闭补间。窗口切换或刷新会改变桶数量，补间可能把
+ * 折线连接到不存在的中间桶，影响日期与数值对应关系。
  */
 function optionOf(spec: ChartSpec, animate = false): Record<string, unknown> {
   const style: AxisStyle = { textColor: spec.textColor, gridColor: spec.gridColor };
@@ -274,8 +271,7 @@ function optionOf(spec: ChartSpec, animate = false): Record<string, unknown> {
     series.push(lineSeriesOf(spec, spec.line));
     yAxis.push(pctAxisOf(style, "%"));
   }
-  // 紧凑档：设置卡里那张 132px 高的两柱图。刻度降到三档、外框收紧——同一套 option 在
-  // 220px 的洞察页上正好（六条刻线各占一行），在 132px 里六条标签会叠成一团墨。
+  // 紧凑档缩小绘图边距并省略轴名；图表高度由卡片样式统一控制。
   const grid = compact
     ? { top: 24, right: 8, bottom: 26, left: 26 }
     : { top: 26, right: 46, bottom: 28, left: 46 };
@@ -294,8 +290,7 @@ function optionOf(spec: ChartSpec, animate = false): Record<string, unknown> {
       textStyle: { color: spec.tooltipText, fontSize: 12 },
       axisPointer: { type: "shadow", shadowStyle: { color: spec.gridColor } },
     },
-    // 图例由卡片头那一行承担（设计稿 `.chart-card .c-head .legend`）。ECharts 自己也画一份
-    // 时同一个「压缩次数/节省率」会出现两次，而且画布内那份会把 grid 顶部吃掉 28px。
+    // 图例由卡片头部承担，避免图表内重复绘制图例并占用绘图区。
     xAxis: {
       type: "category",
       data: [...spec.labels],
@@ -314,11 +309,8 @@ function optionOf(spec: ChartSpec, animate = false): Record<string, unknown> {
 }
 
 /**
- * 饼图 option：逐字对设计稿 `renderPie()`。
- *
- * 五个承重点：实心 `radius:'55%'`（不是环）、`center:['40%','50%']` 给右图例让位、
- * 所有片都显示外置标签、`labelLayout` 防叠、图例 `type:'scroll'` 竖排并带次数。
- * 扇区之间 1px 缝取卡片底色；强调阴影是设计稿写死的 10px。
+ * 饼图使用实心扇区、偏左布局和右侧滚动图例；所有扇区显示外置标签，重叠标签自动移位。
+ * 扇区之间的分隔线使用卡片底色。
  */
 function optionOfPie(spec: PieSpec): Record<string, unknown> {
   const reduceMotion = prefersReducedMotion();

@@ -19,6 +19,7 @@ import type { SpillStoreStub } from "./integration/host-stack.ts";
 
 /** 假 spill locator：有路径形状，好让「提示里必须出现它」这条断言有意义。 */
 const SPILL_LOCATOR = "/tmp/dsh-spill/session-probe/bash-7f2c.txt";
+const SPILL_HINT = "Use read with offset/limit, or grep this path to search within it.";
 
 /** 假 `rtk pipe` 的产出：远小于输入，且不宣称任何成功（否则会被「伪造成功」护栏拦下）。 */
 const PIPED = "cargo test: 1 passed";
@@ -39,14 +40,17 @@ const SPILL_SUMMARY_TEXT = "压缩前的完整输出已另存为文件";
 const SPILL_LOCATION_TEXT = "压缩前的完整输出已存为 {path}。{hint}";
 const SPILL_RELAXED_TEXT = "这一段删掉了 {omitted}；完整原文在 {path}。{hint}";
 const SPILL_UNAVAILABLE = "guard:spill-unavailable";
+const LOW_GAIN_REASON = "guard:low-gain";
+const CAP_OVERFLOW_REASON = "guard:cap-overflow";
 
 /** 一段像 cargo test 的原始输出：带结构标记、带 marker、尾巴有日志行可压。 */
 const RAW = `${RUNNING_ONE}\n${CARGO_OK}\n${LOG_LINE.repeat(40)}${EXIT_ZERO}`;
 // 放宽放行那两条用例共用的一组输入：一条 log 块 + 一段被 rtk 折掉的行。
 const LOG_TWO_HASHES = `abc1234 one\ndef5678 two\n${LOG_LINE.repeat(40)}[exit code: 0]`;
 const LOG_ONE_HASH = "abc1234 one";
-// 「省下不到 1 KiB」那一格用的小输入：两个 hash 但正文很短，压完只少十几个字节。
-const SMALL_TWO_HASHES = "abc1234 one\ndef5678 two\n[exit code: 0]";
+// 「省下不到 1 KiB」那一格用的小输入：保留两个 hash 和足够的重复日志，让放宽首行、
+// marker 与附加消息计入最终面后仍通过收益阈值；删除量仍在 1 KiB 以下。
+const SMALL_TWO_HASHES = `abc1234 one\ndef5678 two\n${LOG_LINE.repeat(80)}[exit code: 0]`;
 // 「省下超过 1 KiB」那一格：同一形状，但被折掉的日志足够多，单位要切到 KB。
 const BIG_TWO_HASHES = `abc1234 one\ndef5678 two\n${LOG_LINE.repeat(200)}[exit code: 0]`;
 
@@ -121,6 +125,18 @@ function stdoutText(decision: unknown): string {
   return text as string;
 }
 
+/** 取第一条 rtk 全文取回附加消息的正文。 */
+function noticeTextOf(decision: unknown): string {
+  const contexts = (
+    decision as {
+      readonly additionalContexts?: readonly {
+        readonly content?: readonly { readonly text?: string }[];
+      }[];
+    }
+  ).additionalContexts;
+  return contexts?.[0]?.content?.[0]?.text ?? "";
+}
+
 /** 全文提示那一块的最小形状（只断言本测试关心的三个位置）。 */
 interface SpillContext {
   readonly content?: readonly { readonly text?: string }[];
@@ -146,7 +162,7 @@ function spillStub(): SpillStoreStub & { readonly saved: string[] } {
       return Promise.resolve({
         locator: SPILL_LOCATOR,
         bytes: 1,
-        retrievalHint: "Use read with offset/limit, or grep this path to search within it.",
+        retrievalHint: SPILL_HINT,
       });
     },
   };
@@ -196,6 +212,15 @@ describe("b 形态监听器", () => {
     const host = startPipeHost({ pipe: { exitCode: 0, stdout: PIPED }, spillStore: spillStub() });
     const out = await host.run(RAW);
     const text = stdoutText(out.decision);
+    const context = (
+      out.decision as {
+        readonly additionalContexts?: readonly {
+          readonly content?: readonly { readonly text?: string }[];
+        }[];
+      }
+    ).additionalContexts?.[0];
+    const notice = context?.content?.[0]?.text ?? "";
+    assert.notEqual(notice, "");
     // 两条：分母（`pipe-bash-call`）在前，压成功那一笔在后——顺序本身也是口径的一部分。
     assert.deepEqual(
       host.pipeRecords.map((record) => record.kind),
@@ -207,20 +232,27 @@ describe("b 形态监听器", () => {
     // 后面的分支会被推成 never（本轮实测过），于是「字段读错」这件事在类型层就先红了。
     assert.ok(entry.kind === PIPE_SUCCESS, `第二笔应是 pipe-success，实际 ${entry.kind}`);
     assert.equal(entry.filter, "cargo-test");
-    // 原始字节取**可见面**：正文 +（有则）stderr 段 +（有则）marker —— 也就是模型压缩前
-    // 实际会读到的那些字节，`RAW` 本身就是这个形状。压缩侧取拼回 marker 之前的正文。
+    // 原始字节取模型可见面：stdout 正文、宿主截断提示、stderr 段和 marker；本夹具没有
+    // 截断提示与 stderr，因此 `RAW` 本身就是该形状。压缩侧取最终工具结果与独立附加消息之和。
     assert.equal(entry.originalBytes, Buffer.byteLength(RAW, "utf8"));
+    const finalBytes = Buffer.byteLength(text, "utf8") + Buffer.byteLength(notice, "utf8");
+    assert.equal(entry.compressedBytes, finalBytes);
+    // 本夹具没有 tokenMeter，回退按 UTF-8 字节估算；工具结果和独立附加消息分别计价后相加。
+    // 真实 tokenMeter 会对每条非 system 消息另计固定消息开销。
     assert.equal(
-      entry.compressedBytes,
-      Buffer.byteLength(text.replace(/\n\[exit code: 0\]$/u, ""), "utf8"),
+      entry.compressedTokens,
+      Math.ceil(Buffer.byteLength(text, "utf8") / 4) +
+        Math.ceil(Buffer.byteLength(notice, "utf8") / 4),
     );
+    assert.equal(entry.savedTokens, entry.originalTokens - entry.compressedTokens);
     assert.equal(out.piped, 1);
     host.dispose();
   });
 
   it("压在护栏上被拒时不记成功账（没压缩就没有节省可记）", async () => {
-    // 收益不足：pipe 回来的东西比原文还长，low-gain 会拒。
-    const host = startPipeHost({ pipe: { exitCode: 0, stdout: RAW + RAW } });
+    // 收益不足：pipe 回来的唯一长行比可见原文还长，且不会被重复行折叠误判成有损内容。
+    const longUncompressed = "x".repeat(2000);
+    const host = startPipeHost({ pipe: { exitCode: 0, stdout: longUncompressed } });
     const out = await host.run(RAW);
     assert.deepEqual(out.decision, { kind: "accept" });
     // 分母与「被护栏拒」各一条，但**没有**成功那一笔——这正是「没压缩就没有节省」的读法。
@@ -282,9 +314,8 @@ describe("b 形态监听器", () => {
   });
 
   it("被改写成 `rtk read <日志>` 时不跳过：那次改写逐字节透传，窗口还有机会", async () => {
-    // 这条用例钉的是 0.2.2 修掉的漏收益：前缀层把 `cat build.log` 改写成
-    // `rtk read build.log`，而 `rtk read` 的 `--level` 默认 `none`——实测 22,390 B 进、
-    // 22,390 B 出，一个字节都没压。早退在这里等于把本包窗口能砍掉的那段白丢。
+    // 前缀层把 `cat build.log` 改写成 `rtk read build.log` 时，默认级别不压缩正文；
+    // 早退会丢掉本包窗口处理日志的机会。
     //
     // 判据落在**结果**上而不是「有没有调用过 shouldSkipPipe」：账本要被消费掉，
     // 但决定必须继续走到窗口（400 行 → 头 50 + 尾 200，省略 150 行）。
@@ -338,6 +369,16 @@ describe("b 形态监听器", () => {
     host.dispose();
   });
 
+  it("rtk pipe 成功但输出为空时记 empty-output，不替换原文", async () => {
+    const host = startPipeHost({ pipe: { exitCode: 0, stdout: "" } });
+    const out = await host.run(RAW);
+    assert.deepEqual(out.decision, { kind: "accept" });
+    const record = host.pipeRecords.find((row) => row.kind === "pipe-skip");
+    assert.ok(record?.kind === "pipe-skip");
+    assert.equal(record.reason, "guard:empty-output");
+    host.dispose();
+  });
+
   it("截断回执走 spill 全文：喂给 pipe 的 stdin 是全文而不是那段尾巴", async () => {
     const root = tempDir();
     const full = `${RAW}${"tail line\n".repeat(20)}`;
@@ -348,6 +389,73 @@ describe("b 形态监听器", () => {
     assert.equal(out.stdin, full);
     assert.equal((out.decision as { kind?: unknown }).kind, "accept");
     host.dispose();
+  });
+
+  it("ptc 嵌套 bash 携带 root/parent 身份时仍走同一条 post-execute 压缩链", async () => {
+    const root = mkdtempSync(path.join(tmpdir(), "rtk-ptc-nested-"));
+    const spillFile = path.join(root, "full.txt");
+    const tail = `${RUNNING_ONE}\n${CARGO_OK}\n${LOG_LINE.repeat(80)}${EXIT_ZERO}`;
+    const full = `${"head log\n".repeat(120)}${tail}`;
+    writeFileSync(spillFile, full);
+    const parentToken = Symbol("ptc-parent-execution");
+    const host = startPipeHost({ pipe: { exitCode: 0, stdout: PIPED }, spillStore: spillStub() });
+
+    const out = await host.invokePostExecute(tail, {
+      callId: "inner-bash-call",
+      truncated: true,
+      spillPath: spillFile,
+      execOverrides: {
+        rootCallId: "outer-run-code-call",
+        parent: { token: parentToken, host: undefined },
+      },
+    });
+
+    assert.equal(out.piped, 1);
+    assert.equal(out.stdin, full);
+    assert.equal((out.decision as { readonly kind?: string }).kind, "accept");
+    assert.equal(stdoutText(out.decision).startsWith(PIPED), true);
+
+    const exec = out.exec as Record<string, unknown>;
+    assert.equal(exec["name"], "bash");
+    assert.equal(exec["callId"], "inner-bash-call");
+    assert.equal(exec["rootCallId"], "outer-run-code-call");
+    const parent = exec["parent"] as Record<string, unknown>;
+    assert.equal(parent["token"], parentToken);
+    assert.equal(parent["host"], undefined);
+
+    host.dispose();
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it("截断全文的压缩结果仍大于可见尾面时，按 low-gain 拒绝且不记成功账", async () => {
+    const root = mkdtempSync(path.join(tmpdir(), "rtk-truncated-tail-"));
+    const spillFile = path.join(root, "full.txt");
+    const tailLine = `${DETAIL_LINE}${"x".repeat(90)}\n`;
+    const tail = `${RUNNING_ONE}\n${CARGO_OK}\n${tailLine.repeat(600)}${EXIT_ZERO}`;
+    const full = `${tailLine.repeat(1400)}${tail}`;
+    const compressedFull = "z".repeat(100_000);
+    writeFileSync(spillFile, full);
+
+    const host = startPipeHost({
+      pipe: { exitCode: 0, stdout: compressedFull },
+      spillStore: spillStub(),
+    });
+    const out = await host.run(tail, { truncated: true, spillPath: spillFile });
+
+    assert.equal(out.piped, 1);
+    assert.equal(out.stdin, full);
+    assert.deepEqual(out.decision, { kind: "accept" });
+    assert.deepEqual(
+      host.pipeRecords.map((record) => record.kind),
+      [PIPE_CALL, "pipe-skip"],
+    );
+    const [, skip] = host.pipeRecords;
+    assert.ok(skip?.kind === "pipe-skip");
+    assert.equal(skip.reason, LOW_GAIN_REASON);
+    assert.equal(skip.originalBytes, Buffer.byteLength(tail, "utf8"));
+
+    host.dispose();
+    rmSync(root, { recursive: true, force: true });
   });
 
   it("spill 全文读不到 → 原样（宁可不压，也不按半截算收益）", async () => {
@@ -369,6 +477,210 @@ describe("b 形态监听器", () => {
     const text = stdoutText(out.decision);
     assert.ok(text.includes("[stderr]\nwarning: unused import"));
     assert.ok(text.endsWith("[exit code: 0]"));
+    host.dispose();
+  });
+
+  it("截断全文的不可压缩头部与重复尾部：最终帽体、宿主提示和取回消息都计入后接受", async () => {
+    const dir = tempDir();
+    const spillPath = path.join(dir, "full-output.log");
+    const head = "z".repeat(20_000);
+    const repeatedTail = Array.from(
+      { length: 300 },
+      (_unused, index) => `cargo warning ${String(index % 5)} stable padding xxxxxxxx`,
+    ).join("\n");
+    const rawBody = `${RUNNING_ONE}\n${CARGO_OK}\n${repeatedTail}`;
+    writeFileSync(spillPath, `${head}\n${rawBody}`);
+
+    const hostNotice = `[output truncated; full output: ${spillPath}]`;
+    const visibleTail = `${rawBody}\n${hostNotice}\n${EXIT_ZERO}`;
+    const cappedOutput = `${CARGO_OK}\n${"y".repeat(900)}`;
+    const store = spillStub();
+    const host = startPipeHost({
+      pipe: { exitCode: 0, stdout: cappedOutput },
+      spillStore: store,
+      stdoutCapBytes: () => 500,
+    });
+
+    const receipt = {
+      kind: "foreground",
+      exitCode: 0,
+      cwd: "/x",
+      stdout: {
+        text: visibleTail,
+        truncated: true,
+        spillPath,
+      },
+      stderr: { text: "" },
+    };
+    const out = await host.run(receipt, { truncated: true, spillPath });
+    const text = stdoutText(out.decision);
+    const notice = noticeTextOf(out.decision);
+
+    assert.ok(text.startsWith("[rtk]"), `帽体首行应为截断提示：${text}`);
+    assert.ok(text.includes(hostNotice), "宿主截断提示必须保留");
+    assert.ok(text.endsWith(EXIT_ZERO), "退出标记必须保留在末尾");
+    assert.ok(notice.includes(SPILL_LOCATOR), "附加消息应包含插件取回路径");
+    assert.ok(notice.includes(SPILL_HINT), "附加消息应包含宿主取回指引");
+    assert.ok(out.stdin.includes(head), "rtk 输入必须来自完整 spill，而不是可见尾部");
+    assert.equal(store.saved[0], `${head}\n${rawBody}`);
+
+    const success = host.pipeRecords.find((record) => record.kind === PIPE_SUCCESS);
+    assert.ok(success?.kind === PIPE_SUCCESS);
+    const finalBytes = Buffer.byteLength(text, "utf8") + Buffer.byteLength(notice, "utf8");
+    assert.equal(success.originalBytes, Buffer.byteLength(visibleTail, "utf8"));
+    assert.equal(success.compressedBytes, finalBytes);
+    assert.equal(
+      success.compressedTokens,
+      Math.ceil(Buffer.byteLength(text, "utf8") / 4) +
+        Math.ceil(Buffer.byteLength(notice, "utf8") / 4),
+    );
+    assert.ok(finalBytes < success.originalBytes * 0.95);
+    host.dispose();
+  });
+
+  it("正文帽体已变小，但退出标记、宿主提示和 spill 消息使最终面仍不达标时拒绝", async () => {
+    const dir = tempDir();
+    const spillPath = path.join(dir, "full-output.log");
+    const hostNotice = `[output truncated; full output: ${spillPath}]`;
+    const prefix = `${RUNNING_ONE}\n${CARGO_OK}\n`;
+    const hostBlock = `\n${hostNotice}`;
+    const markerBlock = `\n${EXIT_ZERO}`;
+    const paddingBytes =
+      1000 -
+      Buffer.byteLength(prefix, "utf8") -
+      Buffer.byteLength(hostBlock, "utf8") -
+      Buffer.byteLength(markerBlock, "utf8");
+    assert.ok(paddingBytes > 0);
+    const rawBody = `${prefix}${"x".repeat(paddingBytes)}`;
+    writeFileSync(spillPath, rawBody);
+
+    const outputBytes = 820;
+    const cargoOutput = `${CARGO_OK}\n${"y".repeat(
+      outputBytes - Buffer.byteLength(`${CARGO_OK}\n`, "utf8"),
+    )}`;
+    const store = spillStub();
+    const host = startPipeHost({
+      pipe: { exitCode: 0, stdout: cargoOutput },
+      spillStore: store,
+    });
+
+    const pluginNotice = MESSAGES.zh.spillLocation
+      .replace("{path}", SPILL_LOCATOR)
+      .replace("{hint}", SPILL_HINT);
+    const toolOnlyBytes =
+      outputBytes + Buffer.byteLength(hostBlock, "utf8") + Buffer.byteLength(markerBlock, "utf8");
+    assert.ok(toolOnlyBytes < 950, "不含插件附加消息时应已达到收益阈值");
+    assert.ok(
+      toolOnlyBytes + Buffer.byteLength(pluginNotice, "utf8") >= 950,
+      "计入 spill 附加消息后应重新落入低收益区间",
+    );
+
+    const visibleTail = `${rawBody}${hostBlock}${markerBlock}`;
+    const receipt = {
+      kind: "foreground",
+      exitCode: 0,
+      cwd: "/x",
+      stdout: { text: visibleTail, truncated: true, spillPath },
+      stderr: { text: "" },
+    };
+    const out = await host.run(receipt, { truncated: true, spillPath });
+
+    assert.deepEqual(out.decision, { kind: "accept" });
+    assert.deepEqual(
+      host.pipeRecords.map((record) => record.kind),
+      [PIPE_CALL, "pipe-skip"],
+    );
+    const skip = host.pipeRecords.find((record) => record.kind === "pipe-skip");
+    assert.ok(skip?.kind === "pipe-skip");
+    assert.equal(skip.reason, LOW_GAIN_REASON);
+    assert.equal(store.saved.length, 1);
+    host.dispose();
+  });
+
+  it("stderr、宿主截断提示和退出标记逐字节保留，并计入成功记账", async () => {
+    const dir = tempDir();
+    const spillPath = path.join(dir, "stderr-full.log");
+    const stderr = "warning: unused import\nsecond stderr line";
+    const hostNotice = `[output truncated; full output: ${spillPath}]`;
+    const rawStdout = `${RUNNING_ONE}\n${CARGO_OK}\n${LOG_LINE.repeat(20)}`;
+    writeFileSync(spillPath, rawStdout);
+    const original = `${rawStdout}${hostNotice}\n[stderr]\n${stderr}\n${EXIT_ZERO}`;
+    const store = spillStub();
+    const host = startPipeHost({
+      pipe: { exitCode: 0, stdout: PIPED },
+      spillStore: store,
+    });
+
+    const out = await host.run(
+      {
+        kind: "foreground",
+        exitCode: 0,
+        cwd: "/x",
+        stdout: {
+          text: original,
+          truncated: true,
+          spillPath,
+        },
+        stderr: { text: stderr },
+      },
+      { truncated: true, spillPath },
+    );
+    const text = stdoutText(out.decision);
+    const notice = noticeTextOf(out.decision);
+    const expectedText = `${PIPED}\n${hostNotice}\n[stderr]\n${stderr}\n${EXIT_ZERO}`;
+    assert.equal(text, expectedText);
+
+    const success = host.pipeRecords.find((record) => record.kind === PIPE_SUCCESS);
+    assert.ok(success?.kind === PIPE_SUCCESS);
+    assert.equal(success.originalBytes, Buffer.byteLength(original, "utf8"));
+    assert.equal(
+      success.compressedBytes,
+      Buffer.byteLength(expectedText, "utf8") + Buffer.byteLength(notice, "utf8"),
+    );
+    assert.equal(
+      success.compressedTokens,
+      Math.ceil(Buffer.byteLength(expectedText, "utf8") / 4) +
+        Math.ceil(Buffer.byteLength(notice, "utf8") / 4),
+    );
+    host.dispose();
+  });
+
+  it("spill 落盘失败时不放宽最终收益或取回通道要求", async () => {
+    const failingStore: SpillStoreStub = {
+      saved: [],
+      saveText: async () => {
+        throw new Error("disk full");
+      },
+    };
+    const host = startPipeHost({
+      pipe: { exitCode: 0, stdout: PIPED },
+      spillStore: failingStore,
+    });
+
+    const out = await host.run(RAW);
+    assert.deepEqual(out.decision, { kind: "accept" });
+    const skip = host.pipeRecords.find((record) => record.kind === "pipe-skip");
+    assert.ok(skip?.kind === "pipe-skip");
+    assert.equal(skip.reason, "guard:spill-unavailable");
+    assert.ok(failingStore.saved !== undefined);
+    assert.equal(failingStore.saved.length, 0);
+    host.dispose();
+  });
+
+  it("stderr 与退出标记超过最终帽时不截断固定尾部，按 cap-overflow 放弃", async () => {
+    const stderr = "w".repeat(100);
+    const original = `${RUNNING_ONE}\n${CARGO_OK}\n${LOG_LINE.repeat(2000)}[stderr]\n${stderr}\n${EXIT_ZERO}`;
+    const host = startPipeHost({
+      pipe: { exitCode: 0, stdout: PIPED },
+      spillStore: spillStub(),
+      stdoutCapBytes: () => 50,
+    });
+
+    const out = await host.run(original);
+    assert.deepEqual(out.decision, { kind: "accept" });
+    const skip = host.pipeRecords.find((record) => record.kind === "pipe-skip");
+    assert.ok(skip?.kind === "pipe-skip");
+    assert.equal(skip.reason, CAP_OVERFLOW_REASON);
     host.dispose();
   });
 
@@ -406,9 +718,8 @@ describe("b 形态监听器", () => {
   });
 
   it("监听器内部抛异常不毁调用：退回下游决定", async () => {
-    // 抛出点在桩的 `stdoutCapBytes()` 上：它在 `finishCompressed` 里紧接「压成功」那行诊断
-    // 之后被读，于是用例能同时看到「压成了」与「随后抛了」。埋点自己抛错走的是另一条路
-    // （`safeRecordPipe` 就地吃掉只 warn），到不了这里。
+    // 抛出点在桩的 `stdoutCapBytes()` 上。帽体与附加消息是最终记账前的必要输入，因此
+    // 异常发生在成功日志和成功记账之前；外层仍必须吃掉异常并留下错误诊断。
     const lines: string[] = [];
     const host = startPipeHost({
       pipe: { exitCode: 0, stdout: PIPED },
@@ -419,11 +730,8 @@ describe("b 形态监听器", () => {
     });
     const out = await host.run(RAW);
     assert.deepEqual(out.decision, { kind: "accept" });
-    // 吃掉异常是对的（帮忙不该毁掉这次调用），但**完全无声**会让「为什么没压」只能靠猜。
-    // 两条：先记这次压成了（acceptCompressed 的那行），再记它随后抛了。
-    assert.equal(lines.length, 2);
-    assert.equal(lines[0]?.includes("pipe cargo-test"), true, `诊断行不对：${String(lines[0])}`);
-    assert.equal(lines[1]?.includes("internal error"), true, `诊断行不对：${String(lines[1])}`);
+    assert.equal(lines.length, 1);
+    assert.ok(String(lines[0]).includes("internal error"), `诊断行不对：${String(lines[0])}`);
     host.dispose();
   });
 
@@ -548,7 +856,7 @@ describe("b 形态监听器", () => {
     assert.deepEqual(after.decision, { kind: "accept" });
     const record = host.pipeRecords.find((row) => row.kind === "pipe-skip");
     assert.ok(record?.kind === "pipe-skip");
-    assert.equal(record.reason, "guard:cap-overflow");
+    assert.equal(record.reason, CAP_OVERFLOW_REASON);
     host.dispose();
   });
 
@@ -773,6 +1081,29 @@ describe("b 形态监听器", () => {
     host.dispose();
   });
 
+  it("可恢复违规在 spill 前仍不满足最终收益时记 low-gain，不写取回文件", async () => {
+    const repeatedLines = Array.from(
+      { length: 140 },
+      (_line, index) => `log line ${String(index).padStart(3, "0")}`,
+    ).join("\n");
+    const input = `abc1234\n${repeatedLines}\n[exit code: 0]`;
+    const compressed = `${repeatedLines}\n[exit code: 0]`;
+    const store = spillStub();
+    const host = startPipeHost({
+      pipe: { exitCode: 0, stdout: compressed },
+      spillStore: store,
+      filters: ["git-log"],
+    });
+    const out = await host.run(input, { command: "git log" });
+    assert.deepEqual(out.decision, { kind: "accept" });
+    const record = host.pipeRecords.find((row) => row.kind === "pipe-skip");
+    assert.ok(record?.kind === "pipe-skip");
+    assert.equal(record.reason, LOW_GAIN_REASON);
+    assert.equal(store.saved.length, 0);
+    assert.equal(Object.hasOwn(out.decision as object, "additionalContexts"), false);
+    host.dispose();
+  });
+
   it("压缩体超过 stdoutCapBytes 时：正文带截断提示、切在行首、总字节不超帽", async () => {
     const store = spillStub();
     const host = startPipeHost({
@@ -822,6 +1153,36 @@ describe("b 形态监听器", () => {
     host.dispose();
   });
 
+  it("取回文案为空时，附加消息按零字节、零 token 记账", async () => {
+    const store = spillStub();
+    const host = startPipeHost({
+      pipe: { exitCode: 0, stdout: CAP_PIPED },
+      spillStore: store,
+      stdoutCapBytes: () => 320,
+      messages: () => ({
+        ...MESSAGES.zh,
+        spillLocation: "",
+      }),
+    });
+    const out = await host.run(CAP_INPUT, { command: CARGO_TEST });
+    const toolText = stdoutText(out.decision);
+    const record = host.pipeRecords.find((row) => row.kind === PIPE_SUCCESS);
+    assert.ok(record?.kind === PIPE_SUCCESS);
+    assert.equal(record.compressedBytes, Buffer.byteLength(toolText, "utf8"));
+    assert.equal(record.compressedTokens, Math.ceil(Buffer.byteLength(toolText, "utf8") / 4));
+    const contexts = (
+      out.decision as {
+        readonly additionalContexts?: readonly {
+          readonly content?: readonly { readonly text?: string }[];
+        }[];
+      }
+    ).additionalContexts;
+    assert.ok(contexts);
+    assert.equal(contexts.length, 1);
+    assert.equal(noticeTextOf(out.decision), "");
+    host.dispose();
+  });
+
   it("帽小到连提示行都装不下时：整条放弃，不交一件超帽残品", async () => {
     const store = spillStub();
     const host = startPipeHost({
@@ -833,7 +1194,7 @@ describe("b 形态监听器", () => {
     assert.deepEqual(out.decision, { kind: "accept" });
     const record = host.pipeRecords.find((row) => row.kind === "pipe-skip");
     assert.ok(record?.kind === "pipe-skip");
-    assert.equal(record.reason, "guard:cap-overflow");
+    assert.equal(record.reason, CAP_OVERFLOW_REASON);
     host.dispose();
   });
 
@@ -848,6 +1209,24 @@ describe("b 形态监听器", () => {
     const record = host.pipeRecords.find((row) => row.kind === "pipe-skip");
     assert.ok(record?.kind === "pipe-skip");
     assert.equal(record.reason, SPILL_UNAVAILABLE);
+    host.dispose();
+  });
+
+  it("无固定尾部且无损输出超过帽、又没有取回通道时记 cap-no-spill", async () => {
+    const unchangedLines = Array.from(
+      { length: 40 },
+      (_line, index) => `log line ${String(index).padStart(2, "0")}`,
+    ).join("\n");
+    const unchanged = `${RUNNING_ONE}\n${CARGO_OK}\n${unchangedLines}`;
+    const host = startPipeHost({
+      pipe: { exitCode: 0, stdout: unchanged },
+      stdoutCapBytes: () => 100,
+    });
+    const out = await host.run(unchanged);
+    assert.deepEqual(out.decision, { kind: "accept" });
+    const record = host.pipeRecords.find((row) => row.kind === "pipe-skip");
+    assert.ok(record?.kind === "pipe-skip");
+    assert.equal(record.reason, "guard:cap-no-spill");
     host.dispose();
   });
 
@@ -946,9 +1325,10 @@ describe("b 形态监听器", () => {
 
   it("诊断日志：护栏拒时写出拒因（用户开这个开关通常就是为了问「为什么没压」）", async () => {
     const lines: string[] = [];
-    // pipe 的产出比输入还长 → low-gain 判拒：收益不到 minGainRatio，压缩没有意义。
+    // pipe 的唯一长行比可见原文还长，且不会被 summary 折叠成更短的重复块。
+    const longUncompressed = "x".repeat(2000);
     const host = startPipeHost({
-      pipe: { exitCode: 0, stdout: RAW + RAW },
+      pipe: { exitCode: 0, stdout: longUncompressed },
       log: (line) => {
         lines.push(line);
       },
@@ -1151,7 +1531,7 @@ describe("b 形态监听器", () => {
     const reasons = host.pipeRecords.flatMap((record) =>
       record.kind === "pipe-skip" ? [record.reason] : [],
     );
-    assert.ok(reasons.includes("guard:low-gain"), `记成了 ${JSON.stringify(reasons)}`);
+    assert.ok(reasons.includes(LOW_GAIN_REASON), `记成了 ${JSON.stringify(reasons)}`);
     assert.equal(reasons.includes("pipe-failed"), false);
     host.dispose();
   });
@@ -1372,7 +1752,7 @@ describe("hook 清理链", () => {
     const reasons = host.pipeRecords.flatMap((record) =>
       record.kind === "pipe-skip" ? [record.reason] : [],
     );
-    assert.ok(reasons.includes("guard:low-gain"), `记成了 ${JSON.stringify(reasons)}`);
+    assert.ok(reasons.includes(LOW_GAIN_REASON), `记成了 ${JSON.stringify(reasons)}`);
     assert.equal(reasons.includes("pipe-failed"), false);
     host.dispose();
   });

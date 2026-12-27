@@ -4,9 +4,9 @@
  *
  * 返回 `undefined` 表示通过；返回原因串表示拒绝（调用方原样执行原命令）。
  *
- * 为什么不能只信 rtk 的退出码：rc=3 只说明「有等价改写」，不说明改写对插件无损。实测两类反例——
- * 把 rtk 插进 wrapper 内部（`uv run cargo test` → `uv run rtk cargo test`），以及把
- * `npm run lint` 塌缩成 `rtk lint`（用户脚本完全不跑，无 eslint 时仍 rc=0 伪造成功）。
+ * 不能只依据 rtk 退出码判断改写是否安全：rc=3 只表示存在等价改写，不保证 wrapper、脚本运行词
+ * 和命令分隔结构保持不变。校验需要拒绝把 `rtk` 插入不透明 wrapper，或把 `npm run lint` 等用户
+ * 脚本入口替换成同名过滤器的改写结果。
  *
  * 复合命令按段校验：`lib/prefix-safety.ts` 的 `splitCommand` 先把原命令与改写结果各拆成若干段，
  * 分隔符序列必须逐一相同，然后**每一段各自**走下面这套 P1~P4——没被动过的段要求逐字符相同，
@@ -22,9 +22,7 @@ import { splitCommand } from "./command-segments.ts";
 // npm / pnpm 的脚本运行词。被剥掉的前缀里出现它们，就意味着「用户脚本可能被换成了同名工具」。
 const SCRIPT_RUNNER = /\b(?:run-script|run|rum|urn)\b/u;
 
-// 被剥掉的部分必须是「空白或路径分隔符」结尾：这就是 P3 的词边界。
-// `/` 也算边界——`bin/rspec spec` → `rtk rspec spec` 剥掉的是 `bin/`（实测产物），
-// 是合法的路径前缀剥离；只认空白会让 bin/ 家族整片被拒。
+// 被剥离前缀必须以空白或路径分隔符结束；路径形式的 `bin/` 前缀也需要作为合法边界。
 const PREFIX_BOUNDARY = /[\s/]$/u;
 
 // 允许被剥掉的 wrapper 白名单。`uv run` 含 run 词，只能靠这张表放行；其余都是「明确只是转发」
@@ -53,12 +51,7 @@ function stripsScriptRunner(stripped: string): boolean {
   return stripped !== "" && SCRIPT_RUNNER.test(stripped) && !isAllowedWrapper(stripped);
 }
 
-/**
- * P2：`rtk ` 之后必须有东西。
- *
- * `trimEnd` 是必须的——实测 stdout 不带尾换行，但 downstream 拼接与夹具可能带尾随空白，
- * 不 trim 会让 P3 的 `endsWith` 永远不成立。
- */
+/** P2：`rtk` 之后必须存在命令正文。校验前去除尾部空白，避免尾随换行影响后缀匹配。 */
 function checkRest(rest: string): string | undefined {
   return rest.trim() === "" ? "empty-rest" : undefined;
 }

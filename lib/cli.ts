@@ -46,10 +46,9 @@ export const RTK_PIPE_ENV = {
 } as const;
 
 /**
- * rewrite 的三枚。**刻意没有 `RTK_NO_TOML`**：那条开关会让「只有 TOML filter 覆盖」的
- * 一整类命令失去改写（实测 15/44 条从 rc=3 掉到 rc=1：jq / just / task / turbo / nx /
- * mise / ssh / stat / gcc / oxlint / ty / jj / skopeo / jira / xcodebuild）。它当初进 pipe 层
- * 的动机（少读配置、少副作用）在 rewrite 层不成立——rewrite 本身不写任何库。
+ * rewrite 的三枚。**刻意没有 `RTK_NO_TOML`**：关闭 TOML 读取会使依赖 TOML 过滤器覆盖的
+ * 命令失去改写。pipe 层设置该变量是为了少读用户配置；rewrite 层没有对应的副作用顾虑，
+ * 因此保留 rtk 自己的过滤器配置解析。
  */
 export const RTK_REWRITE_ENV = {
   RTK_RECALL: "0",
@@ -63,10 +62,7 @@ export const RTK_REWRITE_ENV = {
 const MAX_STDOUT_BYTES = 65_536;
 /** stderr 只在排障时看，给 64KiB 足够。 */
 const MAX_STDERR_BYTES = 65_536;
-/** rewrite 的宽限期不再写死：调用方把自己的预算一起交进来（见 `RtkRewriteExec.timeoutMs`）。
- * 早先这里是常量 1000，而期限（`AbortSignal.timeout(rewriteTimeoutMs)`，默认 2000）在
- * `host.ts` 一边 —— 两个数字各说一套，调大 `rewriteTimeoutMs` 只延长了「放弃等待」的
- * 时刻，进程管理器还按 1 秒的余量收尾。 */
+/** rewrite 的宽限期由调用方把超时预算一并传入（见 `RtkRewriteExec.timeoutMs`），避免进程收尾期限与外层超时配置脱节。 */
 
 /** 一次 pipe 的调用参数。 */
 export interface RtkPipeOptions {
@@ -241,7 +237,7 @@ export interface RtkValidateResult {
  * 失败时由调用方留一行 warn。
  *
  * 判据只看退出码：rtk 的诊断（`E000 not valid TOML` / `W025 … has errors and is not loaded`）
- * 写在 stdout 而不是 stderr（实测），所以退出码非零时把 stdout 原样带回去。spawn 抛错与超时
+ * 写在 stdout，所以退出码非零时把 stdout 原样带回去。spawn 抛错与超时
  * 都折成失败，但诊断串为空——那种情况下连「文件有没有被读」都无从判断，不该伪造成 TOML 错误。
  */
 export async function runRtkPipelineValidate(
@@ -283,9 +279,9 @@ export async function runRtkPipelineValidate(
 
 /**
  * `rtk rewrite <command>`：求一条命令的等价改写。
- * 这一层不判退出码含义，只做两件归一：被信号杀掉时 exitCode 归 null；stdout 一律 trimEnd
- * （实测 rc=3 的改写无尾换行、rc=0 分支曾带换行，统一之后空串才可靠地等于「没有改写」）。
- * 期限归调用方：装配层用 `AbortSignal.any([exec.signal, AbortSignal.timeout(ms)])`。
+ * 这一层不判退出码含义，只做两件归一：被信号杀掉时 exitCode 归 null；stdout 一律 trimEnd，
+ * 使空串稳定表示没有可用改写。期限归调用方：装配层用
+ * `AbortSignal.any([exec.signal, AbortSignal.timeout(ms)])`。
  */
 export async function runRtkRewrite(exec: RtkRewriteExec): Promise<RtkRewriteResult | undefined> {
   const { subprocess } = exec;

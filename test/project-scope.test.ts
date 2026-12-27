@@ -1,7 +1,7 @@
 // test/project-scope.test.ts —— 项目范围解析、路径收敛、命令脱敏与 SQLite 谓词。
 //
-// 这里只测纯函数；真实 SQLite 的项目过滤在 `rtk-ledger.test.ts` 用临时库覆盖。
-// 脱敏断言不依赖被测实现输出的具体用户名，而是同时钉死“不出现真实主目录/绝对前缀”。
+// 这里覆盖纯函数；SQLite 谓词的实际执行由 rtk-ledger 测试中的临时数据库验证。
+// 脱敏断言同时检查真实主目录、项目绝对前缀和外部绝对路径均不出现在结果中。
 import { homedir } from "node:os";
 import path from "node:path";
 
@@ -409,7 +409,7 @@ describe("覆盖 Windows 反斜杠、盘符大小写、长路径与 UNC 归一�
   it("生成 GLOB 谓词时剥离长路径前缀，并为盘符大小写各生成精确与前缀模式", () => {
     const filter = projectPathFilter("project_path", String.raw`\\?\C:\Users\alice\repo`);
     assert.ok(filter);
-    // 两种盘符大小写 ×（POSIX/反斜杠精确值 2 枚 + 两种分隔符 GLOB 4 枚）。
+    // 盘符大小写分别生成精确值和不同分隔符的 GLOB 前缀。
     assert.equal(filter.params.length, 12);
     assert.ok(filter.params.includes(String.raw`C:\Users\alice\repo`));
     assert.ok(filter.params.includes(String.raw`c:\Users\alice\repo`));
@@ -437,7 +437,7 @@ describe("覆盖 Windows 反斜杠、盘符大小写、长路径与 UNC 归一�
     assert.ok(filter.params.some((value) => value.endsWith("//server/share/repo/*")));
   });
 
-  it("验证 POSIX 根保持六枚谓词，不做 Windows 盘符大小写枚举", () => {
+  it("posix 根不额外生成 Windows 盘符大小写枚举", () => {
     const filter = projectPathFilter("project_path", "/Users/alice/repo");
     assert.ok(filter);
     assert.equal(filter.params.length, 6);

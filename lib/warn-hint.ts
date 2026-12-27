@@ -1,11 +1,9 @@
 /**
  * `cargo test` 的编译警告补偿提示。
  *
- * 为什么需要这一层：`rtk cargo test` **仍会丢编译警告**（rtk 的 `run_test` 用
- * `CargoTestHandler`，warning 走 stderr、从不进 summary_lines；实测 `warning:` 行 0 条）。
- * 三条补偿里，`cargo build` / `cargo check` 已由拒绝层显式放行、`cargo clippy` 进拒绝表，
- * 剩下的第三条就是这里：cargo test 的输出里**既没有 warning 也没有 error** 时，在末尾
- * marker 之前追加一行常量提示，告诉模型「要看警告请跑 cargo build / cargo check」。
+ * 为什么需要这一层：cargo test 的压缩结果可能不保留编译警告，而模型需要知道如何取得完整
+ * 编译诊断。当输出中没有 warning 或 error 标记时，在退出状态 marker 之前追加提示，引导模型
+ * 改用 `cargo build` 或 `cargo check` 查看警告。
  *
  * 这不是修复 rtk（插件改不了它），是**如实告知信息损失**。所以提示只在「确实没有警告」时加
  * ——有警告还加就是噪音，模型会以为提示本身是内容。

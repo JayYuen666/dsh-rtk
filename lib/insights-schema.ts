@@ -55,7 +55,7 @@ CREATE TABLE IF NOT EXISTS dsh_last_events (
 );
 `;
 
-/** 旧库的 `dsh_last_events` 只有八列，这三列是后加的（建表语句已含，旧库由迁移补）。 */
+/** 这三列由显式迁移补到旧库；新建库的建表语句已包含它们。 */
 const LAST_EVENT_ADDED_COLUMNS: readonly (readonly [string, string])[] = [
   ["saved_tokens", "INTEGER"],
   ["savings_pct", "REAL"],

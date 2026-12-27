@@ -1,29 +1,10 @@
-// test/host-freshness.ts —— host 侧产物一致性指纹门禁（13 包共用，复制式分发，同 client-freshness.ts）。
-// 本包副本形态：只提供**证据**（磁盘 host 产物 vs 当期内存构建产物 + 包名与包根），用例注册留在
-// test/build-host.test.ts 的 describe 里。共享夹具一旦自行 it()，它就变成用例文件，
-// vitest 的结构类规则（require-hook / consistent-test-it / valid-title）全部落到夹具上。
+// host 产物新鲜度夹具：比较磁盘产物与当前构建函数的内存输出，并提供包名和包根。
+// 用例注册保留在 build-host.test.ts；共享夹具不自行注册 it，避免测试结构规则作用于夹具文件。
 //
-// 背景：host.ts / lib/*.ts 改后忘跑 node build-host.mjs，dsh 载入的仍是旧 host.js。client 侧
-// 早就有这道门（test/client-freshness.ts），host 侧缺这道门时真实漏过一次：
-// danger-guard/host.js 的生成时间早于 host.ts 的下一次改动——产物已过期，而没有任何门会报出来。
-// settings.js 由同一份 builder 的另一条导出产出，同样没人看管，所以它进的是同一道门。
-// mtime 断言在 git clone / touch 下不稳定，故用**内容指纹**：内存构建（build-host.mjs 的纯函数
-// 导出，不写到磁盘）vs 磁盘产物逐字节比对。源任何变更未重建 → 字节必差 → 红。
-//
-// 用法（各包 test/build-host.test.ts 的指纹用例里）：
-//   const evidence = await hostFreshnessEvidence(import.meta.url)
-//   —— 自动定位 ../host.js 与 ../build-host.mjs 的 buildHost()。第二个参数指名「另一条导出 +
-//   另一个产物文件」：danger-guard 的设置半走 builder: buildSettings、artifact: settings.js，
-//   两个产物各自比字节。导出名不在门禁这侧统一，因为改 builder 的导出名字比写清选项代价大。
-//
-// 形态自适应：构建函数返回字符串 → 单文件逐字节；返回「写到磁盘路径 → 正文」的 Map（shared 的多
-// 入口 dist 产物，它压根不产 host.js，门禁不替它硬造一个）→ 两侧都折成按路径排序的
-// 「相对路径 + 正文摘要」清单再比。摘要只当字节身份（同摘要即同字节），换来红时是十来行、
-// 每行点名一个产物的 diff，而不是几十 KB 正文并排。
-//
-// 注意：构建函数必须是确定性构建（同输入同输出）。13 包的 build-host.mjs 实测同一进程内双跑
-// 逐字节一致（rolldown 的 [hash] 是内容哈希，不含时间戳/随机数），逐字节相等成立；若未来构建
-// 引入非确定性，改为规范哈希比较并在 build-host.mjs 里输出 canonical 形态。
+// mtime 会受克隆、touch 等操作影响，因此使用内容指纹。构建函数返回单文件正文时直接比较；
+// 返回“绝对路径到正文”的 Map 时，将文件按相对路径排序后比较摘要。
+// 多产物入口可通过 builder 和 artifact 指定不同导出与产物路径。
+// 构建需要保持确定性；若构建输出包含时间戳、随机数等非确定内容，应先提供稳定的规范化输出。
 
 import { createHash } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
@@ -77,11 +58,10 @@ function digestOf(text: string): string {
 }
 
 /**
- * 取包名：JSON.parse 后读顶层 `name`（与 client 侧夹具同一读法）。
- * 正则抠第一处 `"name":` 会命中嵌套对象里的同名键（`bin` / `contributes` 排在顶层之前时就取错），
- * 而静默回退 `unknown` 会让用例名变成 `unknown: …` 却照样绿 —— manifest 坏了没人知道。
+ * 读取 package.json 顶层 name；缺失或不是非空字符串时抛出包含包目录的错误。
+ * 不使用文本正则提取，避免命中嵌套对象中的同名键。
  * @param pkgDir - 包根绝对路径
- * @returns package.json 的 name；缺失或不是非空字符串时抛错点名目录
+ * @returns package.json 的 name
  */
 function packageNameOf(pkgDir: string): string {
   const manifest = JSON.parse(readText(path.resolve(pkgDir, "package.json"))) as { name?: unknown };
@@ -93,20 +73,16 @@ function packageNameOf(pkgDir: string): string {
 }
 
 /**
- * 多产物形态：把清单折成按路径排序的「相对路径 + 正文摘要」文本，两侧共用同一排序。
+ * 将多产物清单转换为按路径排序的“相对路径 + 正文摘要”文本。
  *
- * ⚠ 键必须是**写到磁盘绝对路径**：相对键会按 runner 的 cwd 解析，`path.relative` 于是产出
- * `../xx` 这种越出包根的路径、`readText` 则多半读不到东西，两侧差异看着像"产物过期"，
- * 实际是清单规则错了 —— 误报红且 diff 里看不出病因，所以这里先判形状再折。
- * ⚠ 只比对本轮声明的产物：磁盘上多出来的陈旧产物（构建已不再产出、旧文件还躺着）不进这张表，
- * 因此这一道门不检测残留。要覆盖残留得从产物根目录枚举实际文件再对照，本仓没有那个需求。
- * ⚠ 清单文本按 POSIX 分隔符写：`path.relative` 在 win32 上交回 `dist\a.js`，而两侧都走同一
- * 归一化才不会把「平台分隔符」误报成「产物过期」；排序也落在归一化后的行上，跨平台同字。
- * @param pkgDir - 包根绝对路径（相对化是为了清单不绑定装机位置）
- * @param pkgName - 包名，只用于报错时标身份
- * @param files - 构建函数交回的「写到磁盘绝对路径 → 正文」
- * @param fromDisk - true 时逐个读盘算摘要（缺文件即摘要不同，行里已点名是哪个产物）
- * @returns 可直接与另一侧逐字节相等的清单文本
+ * 清单键必须是绝对路径；相对路径会受运行进程 cwd 影响，导致读取位置和相对化结果不稳定。
+ * 当前只比较构建函数声明的产物，不枚举磁盘上的残留文件。
+ * 路径分隔符统一为 POSIX 形式，排序也基于归一化路径，避免平台差异造成误报。
+ * @param pkgDir - 包根绝对路径
+ * @param pkgName - 包名，用于错误信息
+ * @param files - 构建函数返回的绝对路径到正文映射
+ * @param fromDisk - 是否从磁盘读取正文
+ * @returns 两侧可逐字节比较的清单文本
  */
 function manifestOf(
   pkgDir: string,
@@ -141,9 +117,8 @@ export async function hostFreshnessEvidence(
   const builder = options.builder ?? DEFAULT_BUILDER;
   const artifact = options.artifact ?? DEFAULT_ARTIFACT;
   const pkgName = packageNameOf(pkgDir);
-  // 动态导入 .mjs 对 TS 为 any，先收窄到调用处再 await（避免 no-unsafe-*）。
-  // 载入与构建失败带上下文重抛：这条门禁的语义是「产物过期」，连构建都跑不起来
-  // 属于另一类病因，ERR_MODULE_NOT_FOUND 原文 / rolldown 栈看不出是哪个包。
+  // 动态导入的 .mjs 模块类型不明确；先在调用处收窄，再等待导入结果。
+  // 模块加载和构建失败分别包装上下文，便于区分产物过期与构建本身失败。
   let mod: Record<string, (() => Promise<BuiltArtifacts>) | undefined>;
   try {
     mod = (await import(pathToFileURL(path.resolve(pkgDir, "build-host.mjs")).href)) as Record<
@@ -174,10 +149,7 @@ export async function hostFreshnessEvidence(
   if (typeof built === "string") {
     return { pkgName, pkgDir, onDisk: readText(path.resolve(pkgDir, artifact)), built };
   }
-  // 类型上 `BuiltArtifacts` 是断言出来的（.mjs 对 TS 就是无类型），运行期真拿到别的东西
-  // （undefined、`{ code }` 这一类）时不该在 `files.entries()` 上炸一句与包名无关的栈：
-  // 先验形状，报错点名是哪个包的哪个 builder。经 unknown 判，而不是对已收窄成 Map 的值
-  // 再问一次 instanceof（那在类型上是永远成立，会被 lint 判成多余条件）。
+  // .mjs 导入结果缺少静态类型，运行期返回非预期形状时先校验并给出包含包名、builder 的错误。
   const shape: unknown = built;
   if (!(shape instanceof Map)) {
     throw new TypeError(

@@ -46,7 +46,7 @@ interface Recorded {
   readonly disposers: (() => void)[];
   readonly registered: Map<string, unknown>;
   readonly warns: (readonly unknown[])[];
-  /** systemPrompt 段注册与 skill 注册的轨迹（0.2.2 起两件事都在 `apply` 里发生）。 */
+  /** systemPrompt 段注册与 skill 注册的轨迹；两者均由 `apply` 装配。 */
   readonly sections: { readonly name: string; readonly order: number; readonly text: string }[];
   readonly skills: {
     readonly name: string;
@@ -137,10 +137,8 @@ async function poll(ready: () => boolean, deadline: number): Promise<void> {
 /**
  * 轮询到条件成立为止（默认两秒预算）。
  *
- * 为什么不是 `await sleep(10)`：装配里的「读旧账本 → 开统计库 → 探 rtk 版本」都是 fire-and-forget
- * 的异步链，固定等一小段等于赌它跑得完。门禁并行 52 个 worker 且开覆盖率时，一次开库超过 10ms
- * 是常态，于是同一条用例在本机绿、在 CI 红（本轮门禁就是这么红的）。
- * 超时**不抛**：条件不成立时那把差异留给调用点的断言去讲，报错信息才有内容。
+ * 装配中的旧账本读取、统计库打开和版本探测均为异步链；固定延时不能保证异步步骤完成。
+ * 超时不抛异常，未满足的条件由调用点的业务断言报告，避免轮询超时掩盖具体差异。
  * @param ready - 条件
  * @param budgetMs - 预算，默认两秒
  */
@@ -208,11 +206,8 @@ function makeHost(
   // `settings.describe()` 交回的是**命名空间的设置对象**，语言偏好在它的 `preference` 字段里
   // （shared 的 `resolveLocalePreference` 就按这个字段读）——不是裸字符串。
   let preference: unknown = overrides.locale;
-  // 账本位置：插件按 **`$DSH_HOME/rtk/history.db`** 算（家目录走官方 `resolveDshHome`），
-  // 所以替身用 `DSH_HOME` 把它钉到沙箱里。
-  //
-  // **必须钉**，而且必须指到临时目录：不钉的话每次跑门禁都会落到用户真实的
-  // `~/.dsh/rtk/history.db` 上，把 `dsh_*` 表建进用户自己的账本（早期版本踩过一次真实污染）。
+  // 账本位置按 `$DSH_HOME/rtk/history.db` 解析；测试必须把 DSH_HOME 指到临时目录，
+  // 避免迁移和写入操作触及用户真实账本。
   // 预建 `rtk/` 子目录是为了让「库打得开」成为默认——开不出来那条路径由显式传死路径的用例走。
   const homeRoot = overrides.homeDir ?? mkdtempSync(path.join(tmpdir(), "rtk-home-"));
   if (overrides.homeDir === undefined) {
@@ -225,15 +220,10 @@ function makeHost(
     } finally {
       ledger.close();
     }
-    // 收摊顺序要**先关库再删目录**：装配会异步开一个 store，它建出 `history.db-wal`
-    // 与 `-shm`；直接 `rmSync` 与那条连接的写入撞上，实测会抛 `ENOTEMPTY`（目录里
-    // 恰好又冒出一个文件）。所以先按注册逆序跑一遍 disposer（`openInsightsStore` 挂的
-    // 那个会 close），再删；`maxRetries` 兜住「关掉这一瞬间还有一次 WAL checkpoint」。
+    // 清理前先关闭异步打开的存储连接；WAL 与 SHM 侧车文件可能仍存在，直接删除目录可能失败。
+    // 按注册逆序执行 disposer，再用有限重试删除临时目录。
     onTestFinished(async () => {
-      // 先等异步开库那一趟落定再删。`apply` 里是 `void insights.load()`，测试收尾时它可能
-      // 还在飞；先删目录、它随后醒来，`ensureParentDir` 与 SQLite 会把 `rtk/history.db`
-      // 重新建出来——临时目录就这么漏了（实测全量并行 + 覆盖率时一次漏 5~8 个，
-      // 单文件跑永远漏不出来）。
+      // 先等待异步开库完成，再执行关闭和删除；否则延迟的初始化可能重建数据库文件。
       await eventually(
         () =>
           seen.effects.includes(INSIGHTS_STORE_EFFECT) ||
@@ -243,9 +233,8 @@ function makeHost(
       rmSync(homeRoot, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 });
     });
   }
-  // 真 profile 里 spillStore 是常驻服务：压缩前原文落库、模型按 locator 取回。没有它时
-  // 新策略会把有损压缩整条放弃，`apply` 那条「走真监听器」的用例就永远到不了换值那一步。
-  // 这里按官方 SaveTextSpill → SpillRef 的形状给一份替身（locator 固定、字节按原文算）。
+  // 生产 profile 中的 spillStore 负责保存压缩前原文并返回取回定位符；缺少该服务时，
+  // 依赖 spill 的压缩路径不会替换输出。此处按 SaveTextSpill 与 SpillRef 的形状提供替身。
   seen.registered.set("spillStore", {
     saveText: (input: unknown) => {
       const { content } = input as { content?: unknown };
@@ -275,15 +264,15 @@ function makeHost(
       return noop;
     },
   };
-  // 旧累计账本的存储设施。它**不再是 `HostServices` 的必需位**（Insights 之后统计落在两本
-  // 自有账本上），只在迁移那一步经 `get("storageDomain")` 取一次。默认给一份空表：
+  // 旧累计账本仅用于迁移读取，不是当前统计写入链路的必需服务；迁移时通过 storageDomain 获取。
+  // 默认提供空表：
   // 默认失败会让**每条**用例都往 stderr 打一行 warn，跑测输出里全是噪音。
   const storageDomain = { open: overrides.open ?? silentDomain };
   const host = {
     settings,
     storageDomain,
     tools: { get: (): undefined => undefined },
-    // 版本探测走这里：默认 ENOENT 直接抛，等同「PATH 上没有 rtk」。
+    // 默认模拟 PATH 上找不到 rtk；版本探测失败时装配仍可继续。
     subprocess: {
       spawn:
         overrides.spawn ??
@@ -303,8 +292,7 @@ function makeHost(
         return noop;
       },
     },
-    // 具名 logger：默认把 warn 收进 `seen.warns`（这是 spec §7.1「探测失败要留一条痕迹」
-    // 唯一可断言的面）。`omitLogger` 时整位缺失，走 console 回退那条兼容路径。
+    // 具名 logger 默认收集装配警告；省略 logger 服务时验证 console 回退路径。
     ...(overrides.omitLogger === true
       ? {}
       : {
@@ -380,10 +368,8 @@ function applyTo(host: HostServices, config: Parameters<typeof plugin.apply>[1])
 /**
  * 让 `findOnPath("rtk")` 在本条用例里命中。
  *
- * C 形态的装配期门禁只剩一条：「PATH 上找得到 rtk」。断言「装配动作发生了」的用例若不自己
- * 把 rtk 造出来，判据就变成「跑测那台机器装没装 rtk」：同一份代码在两处可能给出两个结论。
- * 本仓真实踩过这一格（CI 三平台全红、本地全绿）——CI 现在会装 rtk，但夹具仍必须自足，
- * 不能反过来依赖它。
+ * C 形态的装配期门禁包含 PATH 上能否找到 rtk。需要验证装配行为的用例应自行提供可执行夹具，
+ * 避免测试结果依赖运行机器是否安装 rtk。
  *
  * 造的是真可执行文件（`findOnPath` 的 `X_OK` 与 `isFile` 两判都要过），但它不会被 spawn：
  * `makeHost` 的子进程替身恒抛 ENOENT，版本探测自然探不到，与「装了但探不到版本」同形。
@@ -517,9 +503,8 @@ describe("诊断日志与按形态分账的接线", () => {
 });
 
 describe("apply 的装配动作", () => {
-  // PATH 上先放一枚 rtk：这一组断的是版本探测与 pipeline 校验的痕迹条数，而 prefix 层
-  // 还有一道自己的 PATH 门禁——机器上没装 rtk 时（publish 工作流的 check 就是这一态）
-  // 它会额外播一条，条数断言就随环境变了。要验「没装」那一态的那条用例自己清 PATH。
+  // 这一组先提供 rtk 夹具，使版本探测和 pipeline 校验的警告数量不随运行环境变化；
+  // 专门验证 PATH 缺失的用例自行清空 PATH。
   beforeEach(() => {
     withRtkOnPath();
   });
@@ -543,8 +528,7 @@ describe("apply 的装配动作", () => {
     const [section] = seen.sections;
     assert.ok(section !== undefined, "摘要段没注册上");
     assert.equal(section.name, "rtk-usage");
-    // order 1565 写死在这里：它落在 zg 1550 / ocr 1555 / lesson-loop 1560 之后、jobs 1600 之前，
-    // 改它要有人显式说一声（撞车不会报错，只会让段落次序变）。
+    // 段落顺序由断言固定；调整顺序时需同步更新测试，并确认与宿主已有 systemPrompt 段落不冲突。
     assert.equal(section.order, 1565);
     assert.ok(section.text.includes("rtk bypass"), "摘要正文少了唯一那条逃生写法");
   });
@@ -686,8 +670,7 @@ describe("apply 的装配动作", () => {
     });
     applyTo(host, configSchema({}));
     await eventually(() => closed === 1);
-    // 与旧那版不同：迁移**不挂 disposer**——它在开库那一步读完就关，避免同名域一直占着名字
-    // 到进程结束（第二次装配会撞 `already-open`）。
+    // 迁移读取完成后立即关闭存储域，不注册长期 disposer，避免同名域在后续装配时仍被占用。
     assert.equal(seen.effects.includes("rtk: stats domain"), false);
     assert.equal(closed, 1);
   });
@@ -778,8 +761,7 @@ describe("apply 的装配动作", () => {
   });
 
   it("探不到 rtk 时记一条 warn（否则「开了开关没效果」是零线索）", async () => {
-    // 判据是 warn 的**正文**，不是「有几条」：条数会随装配步数变，而这句话是 spec §7.1
-    // 要求用户能在日志里看到的那一句。
+    // 断言警告正文，而不是只断言数量；装配步骤增减不应影响该错误信息的可见性。
     const { host, seen } = makeHost();
     applyTo(host, configSchema({}));
     await eventually(() => seen.warns.length > 0);
@@ -921,9 +903,8 @@ describe("apply 的装配动作", () => {
     // 而 vitest 的 spy 在这里用不上（本仓只从 vitest 取 describe/it/onTestFinished，
     // 引 `vi` 会顺带把整个 mock 命名空间拖进这条门禁的依赖面）。
     //
-    // PATH 显式清空：这条要证的是「没装 rtk 时两条痕迹都走 console」——prefix 的
-    // 「不在 PATH」与 pipe 的「版本探测不到」。不清空时结果取决于机器装没装 rtk：
-    // ci 矩阵装了 rtk（1 条），publish 工作流没装（2 条），同一个判据两处不同。
+    // 清空 PATH 后，prefix 与 pipe 两条不可用提示都应回退到 console.warn；
+    // 不依赖测试机器是否安装 rtk。
     const dir = mkdtempSync(path.join(tmpdir(), "rtk-empty-path-"));
     const savedPath = process.env["PATH"];
     process.env["PATH"] = dir;
@@ -1243,11 +1224,10 @@ describe("形态常驻与运行期门禁", () => {
 });
 
 /**
- * 十一个 volatile 全返空引用的配置。
+ * 全部 volatile 配置都返回空引用的退化配置。
  *
- * 官方 `Volatile.get()` 的 d.ts 原文是「including undefined for an absent value」——
- * 条目没被 volatile 投影、或宿主退化时，交回来的就是空引用。那些 `.get()` 后面的 `?? 默认`
- * 因此是**必要分支**，不是防御性代码。
+ * 宿主未投影某个 volatile 条目时，读取结果可能为 undefined；配置读取层的默认值分支用于处理
+ * 该运行期形态，而不是普通的输入校验。
  */
 function emptyVolatileConfig(): Parameters<typeof plugin.apply>[1] {
   const absent = { get: (): undefined => undefined };
@@ -1313,7 +1293,7 @@ function liveConfig(): {
 }
 
 describe("volatile 读到空引用时不崩（宿主的退化态）", () => {
-  it("十一个 volatile 全空时装配照常完成：形态退到默认 ['prefix']，两层都常驻", () => {
+  it("volatile 配置全空时装配照常完成：形态退到默认 ['prefix']，两层都常驻", () => {
     // 装配期门禁只剩 PATH 上有 rtk（不造出来这条判据就跟着跑测机器走）。
     withRtkOnPath();
     const { host: base } = makeHost();

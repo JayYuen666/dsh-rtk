@@ -14,10 +14,9 @@
 export type FilterClass = "summary" | "compile" | "lint" | "vcs" | "listing";
 
 /**
- * 键是 rtk 1.2.1 的 `rtk pipe -f` 名单（23 个 filter 名），外加本包的 `window` / `hook`。
- * `rg` / `fd` 曾在这里各占一行，
- * 但 `filterOf` 只会回 `grep` / `find`（rtk 不接受 `rg` / `fd` 作 filter），那两行永远匹配不到——
- * 死映射不只是冗余，它会让「同一件事有两套名字」这个错觉留下来，下一个读表的人按它加 filter 就会错。
+ * 键是受支持 rtk 版本的规范 filter 名，外加本包的 `window` / `hook`。
+ * `rg`、`fd` 等别名在 `filterOf` 中先归并为 `grep`、`find`，因此这里只维护规范名；
+ * 保留别名映射会让同一过滤器出现两套身份，增加配置和统计口径分叉的可能。
  *
  * 用 Map 而不是对象字面量：`CLASSES["constructor"]` 之类的原型键会返回 Object 的成员，
  * 让「未登记」变成「登记成了一个不是类别的值」——那正是这条判据最该挡住的一类输入。
@@ -55,9 +54,8 @@ const CLASSES: ReadonlyMap<string, FilterClass> = new Map<string, FilterClass>([
   // 那条路。这不是借用：窗口与 listing 折叠在语义上就是同一件事。
   ["window", "listing"],
   // `hook` 也不是 rtk 的 filter 名：那是 `rtk hook claude` 的 pipeline 链（ansi / progress /
-  // dedup）。同样归 `listing`——`dedup` 会把 200 行相同告警折成一行 + `[x200]`，行数塌缩的
-  // 规模与 listing 折叠一样大，所以它必须落在同一条可回收判据下（见 `lib/guard.ts` 的
-  // `LINE_COLLAPSE_FILTERS`）。
+  // dedup）。相同告警被折叠成带计数标记的单行时，行数塌缩规模与 listing 折叠相同，
+  // 因此它落在同一条可回收判据下（见 `lib/guard.ts` 的 `LINE_COLLAPSE_FILTERS`）。
   ["hook", "listing"],
 ]);
 

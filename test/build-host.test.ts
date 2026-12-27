@@ -55,7 +55,7 @@ describe("buildHost()", () => {
         `${specifier} 必须以裸说明符形式留在产物里（成 peer 才外部化，见 build-host.mjs）`,
       );
     }
-    // 反向锁：不得退回公共 schemastery（0.1.7 起用的是宿主 fork，`.volatile()` 只在它里面）。
+    // 宿主使用提供 `.volatile()` 的 schemastery 分支，不得改回不具备该接口的公共包。
     assert.ok(
       !/from\s+["']schemastery["']/u.test(out),
       "host.js 不得再值导入公共 schemastery（.volatile() 解析只在宿主 fork 里）",

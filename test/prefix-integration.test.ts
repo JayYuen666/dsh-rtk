@@ -646,10 +646,10 @@ describe("c 形态", () => {
     });
 
     it("复合命令里有一段过不了闸门时：只还原那一段，其余段照样改写", async () => {
-      // 用户裁定（2026-11）：默认形态是「rtk 支持什么就改写什么」，所以 `git diff` 这类
+      // 默认形态是「rtk 支持什么就改写什么」，所以 `git diff` 这类
       // 被放进改写范围；但 `aws` 仍要拦（命令不存在时退出码 127 变 1，结论会变错）。
       //
-      // `rtk rewrite` 自己是逐段改写的，它会把 `aws s3 ls` 也加上前缀（实测两段都加），
+      // `rtk rewrite` 按段处理复合命令，可能给多个可改写段同时加前缀，
       // 所以「整条交出去」之后必须由 `restoreGatedSegments` 把那一段收回原文——这一格钉的
       // 就是那个还原：转调出去的命令是 `aws s3 ls && rtk cargo test`，不是 rtk 的原文。
       const compound = "aws s3 ls && cargo test";

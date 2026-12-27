@@ -1,10 +1,9 @@
-// test/insights-service.test.ts —— 聚合层。这一层是「原始行 → 页面回执」的唯一翻译处，
-// 所以本文件按**回执字段**验，而不是按内部 helper 验：换一种聚合写法不该让测试红，
-// 但漏一个字段、算错一个分母必须红。
+// insights-service 测试按页面回执字段验证聚合结果，不依赖内部 helper 的实现细节。
+// 聚合方式变化不应改变回执；遗漏字段或算错分母必须使测试失败。
 //
-// 两个贯穿的口径在每条用例里都显式断言：
-// 1. 两种形态不合并（prefix 与 pipe 的 totals 各自算各自的）。
-// 2. 缺失不冒充 0（availability 标 unavailable/readonly，而不是给一份全是 0 的回执当结论）。
+// 两类口径贯穿各用例：
+// 1. prefix 与 pipe 的 totals 分别计算，不合并。
+// 2. 数据缺失通过 unavailable、readonly 等可用性状态表达，不用全零回执冒充有效统计。
 import assert from "node:assert/strict";
 
 import { describe, it } from "vitest";
@@ -246,7 +245,7 @@ const storeOf = (seed: Seed = {}): FakeStore => {
 /** 一份 pipe 库：两天、四条事件（两条压缩成功 + 两条跳过）。 */
 const pipeStore = (): FakeStore =>
   storeOf({
-    // 天表的 compressed 必须等于当天「status=compressed」的事件数：它本来就是这么累加出来的。
+    // 天表的 compressed 必须等于当天「status=compressed」的事件数：该统计值由对应压缩事件聚合得到。
     pipeDays: [
       pipeDay(YESTERDAY, { bash_calls: 10, compressed: 1 }),
       pipeDay(TODAY, { bash_calls: 10, compressed: 1 }),
@@ -274,8 +273,7 @@ const pipeStore = (): FakeStore =>
         saved_tokens: 0,
         latency_ms: 0,
       }),
-      // 第四条只补齐「昨天也有一条 skipped」的形状，不带任何计量：带了的话它会混进
-      // cargo-test 那一组的节省量里，把「按节省量排序」这条判据变成看假数据。
+      // 第四条只构造昨日 skipped 事件，不携带计量值，避免影响按节省量排序的断言。
       pipeEvent({
         id: 4,
         day: YESTERDAY,
@@ -404,8 +402,7 @@ describe("overview：今日两形态分开算", () => {
     const store = storeOf({
       prefixDays: [prefixDay(TODAY, { bash_calls: 8, attempts: 6, rewritten: 5 })],
       pipeDays: [pipeDay(TODAY, { bash_calls: 10, compressed: 4 })],
-      // 四条事件、四条都是 compressed：与天表的 compressed=4 对齐。两者不一致的形状在真实
-      // 数据里不会出现（天表就是事件行累加出来的），写成不一致只会把覆盖率算到 133%。
+      // 四条压缩事件与天表 compressed=4 使用同一聚合口径；不一致的输入会产生超过 100% 的覆盖率。
       pipeEvents: [
         pipeEvent({ id: 1 }),
         pipeEvent({ id: 2 }),
@@ -791,8 +788,7 @@ describe("insights：pipe 回声", () => {
     );
     for (const item of response.suggestions) {
       assert.equal(item.severity, "info");
-      // 只给参数、不给句子：界面按 `kind` 查自己的语言包拼（「要改 enabledFilters 那个键」
-      // 那句现在是客户端的事，service 里不该再出现一个中文字）。
+      // 服务只返回建议参数；文案由客户端按 kind 从语言包生成，避免服务层重复维护界面文本。
       assert.ok(item.params.filter !== undefined || item.params.family !== undefined);
     }
   });
@@ -809,7 +805,7 @@ describe("insights：pipe 回声", () => {
   });
 
   it("低收益跌到 10% 以下升为 warn，建议区因此有第二种状态色", async () => {
-    // original 2000 / compressed 1900 / saved 100 => 节省率 5%，既过 LOW_YIELD 也过 WARN 线。
+    // original 为 2000、compressed 为 1900、saved 为 100，节省率为 5%，用于触发 warn 级建议。
     const lowYield = Array.from({ length: 5 }, (_unused, index) =>
       pipeEvent({
         id: index + 1,
@@ -1217,7 +1213,7 @@ describe("库读得出来但读的时候抛", () => {
   it("读面把异常折成空窗口，并留一行说明为什么空", async () => {
     const warns: string[] = [];
     const store = storeOf({ pipeDays: [pipeDay(TODAY)], pipeEvents: [pipeEvent()] });
-    // 库被别人锁住或文件坏了：`prepare` 这一步就会抛，而它发生在每个读方法的第一行。
+    // 模拟存储锁定、文件损坏或读取阶段失败，使各读取方法抛出异常。
     const broken: typeof store = {
       ...store,
       readPipeDays: throwingRead,
@@ -1233,8 +1229,7 @@ describe("库读得出来但读的时候抛", () => {
     assert.deepEqual(response.series, [], "读不出来时给空窗口，不把异常抛给 Remote 调用方");
     assert.deepEqual(response.filters, []);
     assert.equal(response.lastEvent, null);
-    // 同一次请求里同一张表会被读两遍（今日那格 + 整个窗口），所以按「说出了哪几种失败」判，
-    // 不按行数判——行数取决于调用路径，钉住它等于把实现细节写进断言。
+    // 同一请求可能多次读取相同表，因此按失败类型去重断言，不锁定内部调用次数。
     const said = [
       ...new Set(
         warns.map((line) => /cannot read (?<what>.+?) \(/u.exec(line)?.groups?.["what"] ?? line),

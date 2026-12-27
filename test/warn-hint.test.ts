@@ -46,7 +46,7 @@ describe("appendWarnHint", () => {
     assert.ok(out.stdout.text.endsWith(`\n${HINT}`));
   });
 
-  it("已有 warning 时不加（否则是噪音）", () => {
+  it("已有 warning 时不追加重复提示", () => {
     const value = fg(`warning: unused import\n${EXIT_ZERO}`);
     assert.deepEqual(appendWarnHint(value, HINT), value);
   });

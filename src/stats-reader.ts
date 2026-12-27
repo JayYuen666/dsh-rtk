@@ -33,8 +33,7 @@ import {
 import type { InsightsRequest, InsightsResponse, StatsOverview } from "../lib/insights-shape.ts";
 import { statsStatusSchema } from "../lib/stats-shape.ts";
 import type { StatsStatus } from "../lib/stats-shape.ts";
-/** 客户端上下文里本模块用到的那一位：显式读取一个可选服务（shared 收编的正主，
- *  isRemoteMounter 一并来自同一模块——本仓此前与它逐字同构，参数名 α-等价）。 */
+/** 客户端上下文里本模块用到的可选远程服务读取方式；远程挂载和类型收窄工具由 shared 提供。 */
 
 /** 卡片所在 bundle 的包名：`$mount` 的 `package` 位与插槽键同源（见 src/client-entry.ts）。 */
 export const PACKAGE_NAME = "@jayyuen66/dsh-rtk";
@@ -180,11 +179,7 @@ async function callOf(
   return outcome;
 }
 
-/**
- * 线上拒绝（`result.ok=false`）翻成异常：code 与 message 都来自网关的错误对象。
- * 两个分支都写成真实语句（if-return / throw）：只写 if-throw 时隐式空 else 在 v8 的块覆盖里
- * 会记成一个无处落位的空块，整包 100% 门禁被这条伪块随机打红。
- */
+/** 将线上拒绝结果转换为异常；错误码和消息来自网关返回的错误对象。 */
 async function unwrapWire<Value>(call: Promise<RemoteResult<Value>>): Promise<Value> {
   const result = await call;
   if (result.ok) {

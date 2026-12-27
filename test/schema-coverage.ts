@@ -1,31 +1,19 @@
-// test/schema-coverage.ts —— 卡片字段覆盖门禁（多包共用，复制式分发，同 client-freshness.ts）。
+// test/schema-coverage.ts 是卡片字段覆盖门禁：volatile 设置字段应在客户端有绑定，
+// 未绑定字段必须列入 allowUnbound 并提供理由。豁免项还需满足字段存在、当前未绑定、
+// 不重复且理由非空。
 //
-// 背景：host.ts 导出的 Config 里标了 `.volatile()` 的字段会被宿主投影成设置表单
-// （0.1.7 起隐式注册：命名空间 = profile 条目 id，旧的 `settings.register(ns, schema, base)`
-// 三处已删），于是可能出现 N 个可配字段里 client 卡片只渲染 M 个（M < N）——那 N-M 个
-// 字段用户无法从 UI 触及，只能改 settings 底层或读源码。曾踩过的坑：quality-gate 的
-// `memoryFeedback`（功能性开关）在卡片漏项，反复审查后才被发现。
-//
-// 做法：解析 host.ts 的 Schema.object 字段名 + client 源码树（src/** + lib/**）实际绑定的
-// 字段名，断言后者 ⊇ 前者。漏项必须显式列入 allowUnbound 并给理由——测试同时校验
-// allowUnbound 里的每一项确实未被绑定、确实存在于 host schema（防止"挂名豁免"与拼错字段）。
-//
-// 用法（test/build-client.test.ts 顶层 await 一次；vitest/require-hook 把裸调用判成 setup，
-// describe/beforeAll 都不行——helper 里的 it() 必须落在收集期）：
+// 用法在测试收集期调用：
 //   await declareSchemaCoverage(import.meta.url)
 //   await declareSchemaCoverage(import.meta.url, {
 //     allowUnbound: [{ field: 'x', reason: '仅 CLI 侧使用，UI 无入口' }],
 //   })
 //
-// 解析规则：收**全部** `Schema.object(` 块的并集；实参是字面量就取顶层键，是标识符就回溯到
-// 同名 `const` 字面量；字符串、模板串与注释里的括号不参与配对；解析不了的块报成问题项
-// 而不是静默跳过——否则"解析器少认一种写法"和"这个包没有设置 schema"在结果上无法区分。
+// 解析范围为全部 Schema.object 块的字段并集；字面量参数直接读取顶层键，标识符参数回溯到
+// 最近的同名常量声明。字符串、模板串和注释不参与括号配对；无法解析的块作为问题报告。
 //
-// 注意：绑定识别是"出现即算绑定"的宽松启发式（见 boundFieldsIn）。它会**漏拦**也会**误判通过**：
-//   · 多认（注释里的 set('x')、别的对象上的同名键）→ 门禁更宽松，那是已知代价；
-//   · 少认（组件是 .tsx、字段名拼在模板串里）→ 功能性缺失被放过，那是真漏拦。
-// 所以注释先剥一遍（字符串保留——字段名本身就写在字符串里）；扩展名白名单收 .tsx；
-// 测试文件与 __tests__ 目录不进绑定检查的范围（那里大量出现 set('x')，会把未绑定判成已绑定）。
+// 绑定识别是宽松的文本启发式：注释、字符串和其他对象中的同名调用可能造成误判，
+// 非标准组件写法也可能造成漏判。解析前移除注释但保留字符串；支持常见前端扩展名，
+// 并排除测试文件和测试目录，避免断言调用被当作 UI 绑定。
 
 import { it } from "vitest";
 import assert from "node:assert/strict";
@@ -62,9 +50,7 @@ const isQuoteChar = (char: string): boolean => char === '"' || char === "'" || c
  *  行首（前面没有非空白字符）也算——那是语句起点。 */
 const REGEX_BEFORE = "([{,;:=!&|?+-*%~^<>";
 
-/** 正则正文里收尾那枚 `/` 的下标：字符类内的 `/` 不算闭合（`/[/*]/` 正是被旧写法读成
- *  块注释的那一类写法），反斜杠连后面一枚一起跳过；跨行即判不是正则（本仓源码里没有多行
- *  正则字面量），交回 -1。 */
+/** 计算正则字面量结束位置；字符类中的斜杠不作为闭合符，转义字符整体跳过。跨行正则不在支持范围内。 */
 function regexCloseAt(text: string, start: number): number {
   let inClass = false;
   let cursor = start;
@@ -117,10 +103,8 @@ function startsRegexAt(text: string, index: number): boolean {
  * 三处文本扫描（取字段名、配括号、剥注释）都要认同一套字面量边界，抄三份就会三处不同步，
  * 所以只在这里定义一次。转义只认反斜杠。
  *
- * ⚠ 模板串按**整段**跳过：`${}` 里的括号与嵌套反引号都不参与配对，也不另作处理。
- * 于是 `` `a${`x`}z` `` 这类写法会把内层反引号当成外层串的闭合，后续扫描的引号状态随之错位。
- * 这里不补插值跟踪：客户端源码里没有这种嵌套写法，而补了就没人再测它——真出现时表现是
- * 字段解析不出、由 `unresolved` 报成问题项，不是静默少认。
+ * ⚠ 模板字符串按整段跳过，不跟踪插值表达式和嵌套模板。当前源码不使用嵌套模板；
+ * 若出现不受支持的语法，字段解析失败会进入 unresolved，而不是静默跳过。
  */
 function literalAt(text: string, index: number, quote: string): LiteralSpan | null {
   const char = text.charAt(index);
@@ -133,8 +117,7 @@ function literalAt(text: string, index: number, quote: string): LiteralSpan | nu
     span = { end: commentEndAfter(text, index), quote: "", kind: "comment" };
   } else if (char === "/" && startsRegexAt(text, index)) {
     const end = regexEndAfter(text, index);
-    // 判不成正则（未闭合、跨行）时交回 null 而不是硬算一段：让调用方把这枚 `/` 当普通字符，
-    // 与改动前的行为一致，不会凭空吞掉一段代码。
+    // 无法确定为正则时按普通字符处理，避免吞掉后续代码。
     span = end === -1 ? null : { end, quote: "", kind: "string" };
   } else if (isQuoteChar(char)) {
     span = { end: index + 1, quote: char, kind: "string" };
@@ -158,12 +141,8 @@ function keyAt(block: string, index: number): { name: string; end: number } | nu
 }
 
 /**
- * 对象字面量的**顶层**键（逐字符扫描，不用行首缩进猜层级）。
- *
- * 按行首两个空格取键的旧写法有两个洞：① 单行写法一个键都取不到；② 缩进一旦不是两格
- * （一层嵌套对象恰好也缩两格、或被格式化到四格）就会把嵌套键当顶层键。改成按花括号/
- * 圆括号/方括号的深度扫：深度 0 处的 `标识符:` 才是这个对象的顶层键。键的**值**不看——
- * `rules: RulesFieldSchema` 这类标识符引用与 `Schema.string()` 同样算一个字段。
+ * 按括号深度扫描对象字面量的顶层键；单行对象和不同缩进格式都能处理。
+ * 字段值是标识符引用还是方法调用不影响字段名收集。
  */
 function literalTopLevelKeys(block: string): string[] {
   const out: string[] = [];
@@ -227,8 +206,8 @@ function bracketStep(
 /**
  * 从 `open` 处的括号起取配对括号内的文本；没配对上时返回空串。
  *
- * 字符串、模板串与注释里的括号不参与配对——按字符数深度的旧写法，块里只要出现 `")"`
- * 或一行 `// )` 就会提前收尾，块后半段的字段全被截掉，而部分截断不会报错。
+ * 字符串、模板串和注释中的括号不参与配对，避免文本中的括号提前结束字段块。
+，而部分截断不会报错。
  */
 function sliceInside(text: string, open: number, openChar: string, closeChar: string): string {
   const state: BracketWalk = { started: false, depth: 0, out: "" };
@@ -275,9 +254,7 @@ function assignedBraceAt(text: string, from: number): number {
 function fieldsOfSchemaArgument(hostTs: string, argument: string, markerStart: number): string[] {
   const trimmed = argument.trim();
   if (trimmed.startsWith("{")) {
-    // 按配对花括号取正文，不按「首字符是 { 就砍掉最后一字符」处理：尾巴不是 `}` 时
-    // （`as const`、`satisfies Foo`、`as { tailOnly: number }`）砍掉的是尾巴自己的末字符，
-    // 块内那个 `}` 留在正文里把深度压成负数，随后类型标注里的键就落在 depth 0 上被当成设置字段。
+    // 使用配对括号提取实参；类型断言或 satisfies 等尾部语法不能被当作对象结束符。
     return literalTopLevelKeys(bracesAt(trimmed, 0));
   }
   const identifier = /^(?<name>[A-Za-z_$][\w$]*)$/u.exec(trimmed)?.groups?.["name"] ?? "";
@@ -289,8 +266,7 @@ function fieldsOfSchemaArgument(hostTs: string, argument: string, markerStart: n
     "gu",
   );
   let open = -1;
-  // 正序遍历全文所有同名声明，留下位置在 marker 之前、且能走到对象字面量的最后一条：
-  // 同名出现两次时这才是本处实参看到的那个绑定（倒着取要复制一份再翻，正序覆盖同样结果）。
+  // 按源码顺序选择 marker 之前最后一个可解析的同名声明，以匹配词法绑定。
   for (const found of hostTs.matchAll(declaration)) {
     if (found.index >= markerStart) {
       break;
@@ -309,9 +285,8 @@ function fieldsOfSchemaArgument(hostTs: string, argument: string, markerStart: n
 /**
  * 去掉注释（块注释整段抹掉、行注释抹到行尾），保留字符串原样。
  *
- * 块起点判定与绑定识别都要扫**这条之后**的文本：注释里写着的 `Schema.object({ legacy: 1 })`
- * 会被当成块起点、被注释掉的旧代码里的 `field: 'x'` 会算成"已绑定"，一个虚构漏项、一个误判通过。
- * 字符串不剥：字段名本身就写在字符串里（`set("importAllowRoots")`），抹了等于一个都认不出。
+ * 注释中的 Schema 调用和字段赋值不能作为解析或绑定结果；字符串需要保留，
+ * 因为字段名和写入调用参数本身可能位于字符串字面量中。
  */
 export function stripComments(src: string): string {
   let out = "";
@@ -348,8 +323,7 @@ export function stringSpans(text: string): (readonly [number, number])[] {
     }
   }
   if (start !== -1) {
-    // 串没闭合（剥注释后理论上不该出现）：把剩余一段也算进去，宁可少认一处 marker，
-    // 也不把串内容当成代码去解析。
+    // 未闭合字符串的剩余内容仍按字符串区间处理，避免把其中的代码当作语法扫描。
     spans.push([start, text.length]);
   }
   return spans;
@@ -359,10 +333,7 @@ export function stringSpans(text: string): (readonly [number, number])[] {
  * 从 host.ts 抽取**全部** `Schema.object(...)` 块内的字段名（并集）。
  * 解析不了的块不会静默跳过，由调用方把块首原文报成问题项。
  *
- * ⚠ marker 只在**字符串之外**算数：这里扫的是剥注释、保留字符串的文本，所以
- * `文案: "对 Schema.object( 的说明"` 里那一处会被当成块起点，随后取到的实参是一段无关文本，
- * 结果是一条指向 host.ts 的误报（合法代码硬失败）。反向一侧同样坏：把无关对象里的键当成
- * host 字段，门禁就要求一张并不存在的控件。
+ * ⚠ Schema.object marker 只在字符串之外识别；字符串中的方法名说明不能作为真实块起点。
  */
 export function hostSchemaFields(source: string): { fields: string[]; unresolved: string[] } {
   const hostTs = stripComments(source);
@@ -418,9 +389,7 @@ export function boundFieldsIn(source: string): Set<string> {
   for (const match of src.matchAll(/\bfield\s*:\s*["'](?<name>[A-Za-z_$][\w$]*)["']/gu)) {
     out.add(group(match, 1));
   }
-  // 各种写入惯用法：props.set('x' / set('x' / unset('x' / fireAndForget('x' / writeSet('x'
-  //   刻意不要求限定 receiver——各包惯用法不同（props.set / fireAndForget / writer.set），
-  //   收得太紧会假阴性。字段名是否算"绑定"由 declareSchemaCoverage 与 host 字段名交集判定。
+  // 写入方法不限制 receiver 名称，以兼容不同客户端封装；误认的同名调用由字段交集和豁免规则约束。
   for (const match of src.matchAll(
     /\b(?:set|unset|fireAndForget|writeSet|commit)\s*\(\s*["'](?<name>[A-Za-z_$][\w$]*)["']/gu,
   )) {
@@ -432,22 +401,18 @@ export function boundFieldsIn(source: string): Set<string> {
 /** 卡片源码的扩展名白名单：组件可能是 .tsx，别只看 .ts。 */
 const CLIENT_SOURCE_EXTENSIONS = [".ts", ".tsx", ".js", ".jsx", ".mjs"] as const;
 
-/** 测试文件的形状：里面的 set('x') / field: 'x' 是断言不是绑定。 */
+/** 测试文件中的字段调用属于断言，不进入 UI 绑定集合。 */
 const TEST_FILE_SHAPE = /(?:^|[/.])(?:test|spec)\.[jt]sx?$|__tests__/u;
 
-/** 测试面的目录名：那里的 `set('x')` 是断言而不是绑定，算进来等于给这些字段一张免检证。
- *  只按**目录名**排除文件名盖不住的那一批 —— 目录叫 `test` 时 `TEST_FILE_SHAPE` 匹配不上
- *  （那条正则认的是 `test.ts` / `__tests__/` 这类文件形状），整棵子树照旧被递归。 */
+/** 测试目录整棵排除；文件名规则无法覆盖名为 test、tests 或 spec 的目录。 */
 const SKIP_DIR_NAMES = new Set(["node_modules", "test", "tests", "spec", "specs", "__tests__"]);
 
 /**
  * 递归收集目录下所有卡片源文件文本。跳过 {@link SKIP_DIR_NAMES} 与软链（不跟随——
  * 目录自指的软链会让递归不收敛）；readdir 带 withFileTypes 一次拿到类型，不做会跟链的 stat。
  *
- * 两处读失败的待遇不同，各自有理由：文件读不动跳过（枚举出来的文件偶发不可读不该让整个
- * 门禁炸掉，交回「交回绑定集」这个契约）；**目录列不出**只有 ENOENT（该树不存在）安静返回空，
- * 其它错误（权限、EMFILE）一律上抛 —— 静默缩小扫描范围会把未绑定判成已绑定，正是本门禁
- * 最忌讳的失效方向，宁可红在收集期。
+ * 文件读取失败时跳过该文件；目录不存在时返回空集合，其他目录枚举错误继续抛出，
+ * 避免权限或资源错误导致扫描范围静默缩小。
  */
 export async function walk(dir: string): Promise<string[]> {
   let entries: Dirent[];
@@ -534,8 +499,7 @@ export async function declareSchemaCoverage(
   const exemptions = new Map(declared.map((item) => [item.field, item.reason]));
   const problems: string[] = [];
 
-  // 解析不了的 Schema.object 块单独报：否则"本包换了写法"与"本包没有设置 schema"结果相同，
-  // 门禁会静默缩小到一个子集上照绿。
+  // 无法解析的 Schema.object 块单独报告，避免解析器变化被误认为没有配置字段。
   if (unresolved.length > 0) {
     problems.push(
       [
@@ -559,7 +523,7 @@ export async function declareSchemaCoverage(
         `  显式声明 { field, reason }（测试会校验被豁免项确实未绑定，防止挂名豁免）。`,
     );
   }
-  // 重复声明：Map 会让后者静默覆盖前者（两份理由只剩一份），这本身就是该报的账。
+  // 重复豁免声明需要显式报告，避免后一条配置覆盖前一条理由。
   const duplicated = [
     ...new Set(
       declared
@@ -572,21 +536,21 @@ export async function declareSchemaCoverage(
       `[${pkgName}] allowUnbound 有重复条目（后一条会覆盖前一条的理由）：${duplicated.join(", ")}`,
     );
   }
-  // 反向校验：豁免项若其实已绑定，说明豁免过时——删除即可，留着会让门禁失效。
+  // 已绑定字段的豁免属于过时配置，需要移除。
   const stale = [...exemptions].filter(([field]) => bound.has(field));
   if (stale.length > 0) {
     problems.push(
       `[${pkgName}] allowUnbound 已过时——这些字段其实已绑定，请删除豁免声明：${stale.map(([field, reason]) => `${field}（${reason}）`).join(", ")}`,
     );
   }
-  // 豁免项必须在 host 字段里真的存在：拼错字段名或 host 侧改名之后，这条豁免会静默失效。
+  // 豁免字段必须存在于 host schema，防止拼写错误或重命名后留下无效豁免。
   const unknownExemptions = [...exemptions.keys()].filter((field) => !hostFields.includes(field));
   if (unknownExemptions.length > 0) {
     problems.push(
       `[${pkgName}] allowUnbound 指向了 host schema 里不存在的字段（拼错或 host 侧已改名）：${unknownExemptions.join(", ")}`,
     );
   }
-  // 豁免必须有理由，否则等于无门禁。
+  // 豁免必须提供非空理由。
   const noReason = [...exemptions].filter(
     ([, reason]) => typeof reason !== "string" || reason.trim().length === 0,
   );

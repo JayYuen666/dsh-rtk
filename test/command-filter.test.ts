@@ -66,7 +66,7 @@ describe("all filters", () => {
     // 两个不在表里的那一档也必须在：用户取消勾选之后要能勾回来。
     assert.ok(ALL_FILTERS.includes(WINDOW_FILTER), "window 必须在可选名单里");
     assert.ok(ALL_FILTERS.includes(HOOK_FILTER), "hook 必须在可选名单里");
-    // 名单必须比默认启用集合宽：只列默认三项就是原提示的问题。
+    // 可选名单必须覆盖默认启用集合；只展示默认项会让用户无法重新启用关闭的过滤器。
     assert.ok(ALL_FILTERS.length > DEFAULT_ENABLED_FILTERS.length);
   });
 });
@@ -106,9 +106,8 @@ describe("filterOf", () => {
   });
 
   it("prettier 在表里，安全网是 guard 的 fabricated-success 拒收", () => {
-    // 实测 `rtk pipe -f prettier` 对违规输出会打印 `All files formatted correctly`；
-    // 让这一行成立的是 `lib/guard.ts` 的第三条规则（输出含成功声明 + 输入含失败词），
-    // 不是 rtk 的退出码。见 `test/guard.test.ts` 的 prettier 用例。
+    // Prettier 的成功文本不能单独证明压缩收益；分类护栏结合输入失败词和输出成功声明判定。
+    // 对应行为由 guard 测试固定。
     assert.equal(filterOf("prettier --check .", ALL), "prettier");
     assert.equal(filterOf("npx prettier --check foo.ts", ALL), "prettier");
   });
@@ -147,12 +146,10 @@ describe("filterOf", () => {
 const CD_CARGO = "cd /tmp && cargo test";
 
 describe("复合命令：跳过静默设置段，判第一个真正产出输出的段", () => {
-  // 缺陷的形状：表里每行都锚 `^`，按整条命令判时 `cd` 会把整行挡在门外。而
-  // `cd /repo && cargo test` 是模型最常用的形状之一——先换目录再跑测试。真实账本里
-  // `command_family='cd'` 的 `reason='compound'` 一天 384 条、`no-rewrite` 697 条，
-  // 这些输出本来都该有 filter 可压。
+  // 过滤规则按命令首段匹配；cd 等不产生 stdout 的目录切换段可能位于测试命令之前，
+  // 因此复合命令需要跳过静默设置段，再判断实际输出命令。
   //
-  // 新判据只放宽到「静默设置段」为止：跳过的段必须**不往 stdout 写任何东西**，
+  // 跳过范围限于不向 stdout 写入内容的设置段；
   // 因为 filter 看到的是整条复合命令的 stdout——前面有东西写进同一股输出，再按
   // cargo 的格式去解就是硬伤。
   it("`cd X && cargo test` 命中（进目录再跑）", () => {
@@ -179,7 +176,7 @@ describe("复合命令：跳过静默设置段，判第一个真正产出输出�
     assert.equal(filterOf("ls -la && cargo test", ALL), undefined);
     assert.equal(filterOf("cd /tmp && ls && cargo test", ALL), undefined);
     assert.equal(filterOf("echo hi && cargo test", ALL), undefined);
-    // `pushd` 不在静默名单里：它会把目录栈打到 stdout（实测）。
+    // pushd 会输出目录栈，不能作为静默设置段跳过。
     assert.equal(filterOf("pushd /tmp >/dev/null && cargo test", ALL), undefined);
   });
 
@@ -250,9 +247,7 @@ const SAMPLES: readonly (readonly [string, string])[] = [
 
 describe("表的每一行都真的能命中（期望值独立写死，不从 pattern 推）", () => {
   it.each(SAMPLES)("%s → %s", (command, filter) => {
-    // 早先这条判据缺席：`ALL` 是从表自己派生的集合，于是把任意几行的 pattern 改成
-    // `/^NEVERMATCH/u` 之后 `filterOf` 全回 undefined、测试仍旧全绿——用表验表。
-    // 现在每个 filter 名至少有一条**手写**命令样本，改坏任何一行的正则都会有一条红。
+    // 每个 filter 都需要独立手写命令样本；从 PIPE_TABLE 派生期望值无法发现整张表的模式失效。
     assert.equal(filterOf(command, new Set([filter])), filter);
   });
 
@@ -278,12 +273,9 @@ describe("表结构与默认值", () => {
   });
 
   it("默认启用集合是交不出压缩的那五项 + vitest + window + hook（后三者由本包自己做）", () => {
-    // 期望值是**独立写死**的一份，不从表里筛：早先这条用 `PIPE_TABLE.filter(defaultEnabled)`
-    // 自比，改一行表它就跟着改，用户看到的默认集合却由 schema 另写一份字面量决定。
+    // 期望值独立写死；从 PIPE_TABLE 筛选默认项会让测试跟随错误的表配置一起变化。
     //
-    // 为什么多了一个 `vitest`：`pnpm test` / `npm test` / `yarn test` 是**前缀层改不动**的
-    // 三种形态（rtk 的规则要求显式 `run`，实测 `pnpm test` rc=1），而它那一路的压缩现在
-    // 由本包在内存里删 `✓` 通过行完成（`host.ts` 的 `modeOf`），不再依赖 rtk 的解析器。
+    // vitest 的裸 test 命令由本包的本地过滤路径处理，因此默认集合显式包含 vitest。
     assert.deepEqual([...DEFAULT_ENABLED_FILTERS].toSorted(), [
       "find",
       GIT_DIFF,

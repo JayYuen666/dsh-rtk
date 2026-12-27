@@ -1,10 +1,8 @@
 // 旧账本（宿主 storage domain 里那份累计统计）的形状，只用于一次性迁移。
 //
-// 为什么单独一份而不是继续从 `lib/stats-shape.ts` 引：迁移要读的是**旧的落盘形状**
-// （域版本 1/2），而 `stats-shape.ts` 会随着新统计面继续演进——把它当迁移的输入类型，
-// 下一次改形状就等于改迁移的语义。这里的三个名字（`LEGACY_ACCUMULATOR_SCHEMA` /
-// `LegacyAccumulator` / `EMPTY_LEGACY_ACCUMULATOR`）一经写出就不再跟着旧文件变，
-// 旧文件（`lib/stats-shape.ts`）随后可以整体删掉。
+// 迁移输入必须固定为历史落盘格式（域版本 1/2），不能复用会随新统计面演进的当前形状类型。
+// `LEGACY_ACCUMULATOR_SCHEMA`、`LegacyAccumulator` 和 `EMPTY_LEGACY_ACCUMULATOR` 分别描述
+// 旧格式校验、静态类型和迁移前的空值；当前统计形状的变化不改变已发布旧账本的读取语义。
 import { z } from "zod";
 
 /** 单个 filter 的分项（旧形状：字节与 token 并存，token 是后加的两列）。 */

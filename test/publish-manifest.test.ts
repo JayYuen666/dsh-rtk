@@ -1,17 +1,12 @@
-// test/publish-manifest.test.ts —— 发布形态门禁：入口必须「与发布器无关」地可解析。
+// test/publish-manifest.test.ts 覆盖发布文件、入口解析、宿主依赖版本、peer 元数据、
+// Node 侧静态依赖和 Node 版本范围。
 //
-// 为什么值得一条测试：构建与单测都在源码侧跑绿，而真实故障发生在装出去之后。装出去之后有两类坑：
-// 其一是入口指向没随包发出去的文件；其二是入口覆盖写在 `publishConfig` 里——pnpm 发布时把它合并到
-// 顶层，npm 不合并（npm 打印 "Unknown publishConfig config main/exports" 并忽略），同一个仓库换个
-// 发布器就发出一个 import 必失败的包。这里不模仿任何发布器的实现，而是把不变式钉成断言：
-// **顶层入口自己就完整可解析，且 publishConfig 不再承载入口字段**，于是两套发布器语义的差恒为空。
+// 入口文件需要随包发布；入口字段放在顶层，发布配置仅保留发布可见性和 registry 等允许项。
+// 宿主对字面版本的 dsh 家族 peer 执行确切版本校验；不匹配时插件可能不装载，因此版本范围和
+// 开发依赖钉版由本文件独立检查。
 //
-// 第二组是宿主依赖的版本形状：它是「装得上但永远不生效」那一类失败的防线（宿主对字面版本的
-// dsh 家族 peer 做确切版本强校验，不匹配就跳过整条 bundle，而 --dump-config 仍 exit 0）。
-//
-// 第三组是宿主依赖的可解析面：单仓安装只装本仓清单里那一棵，`autoInstallPeers: false` 也不补
-// peer，于是上游 Node 侧静态 import 的包一旦没写进本仓清单，单测就在 import 处 MODULE_NOT_FOUND。
-// 伞根工作区的 store 常把这类缺口遮住，判据因此取上游产物里的说明符，不取本地能否 require。
+// 单仓安装只解析当前包的依赖树，`autoInstallPeers: false` 不会补全 peer。测试从上游产物的
+// 静态 import 说明符反查声明，避免伞根工作区的共享存储掩盖依赖缺口。
 import { describe, it } from "vitest";
 import assert from "node:assert/strict";
 import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
@@ -56,7 +51,10 @@ function runtimeBundles(dir: string): string[] {
   for (const entry of readdirSync(dir, { withFileTypes: true })) {
     const full = path.join(dir, entry.name);
     if (entry.isDirectory()) {
-      files.push(...runtimeBundles(full));
+      // client 目录由宿主模块表供给；声明树里的 lib/types/client/*.js 同样不是 Node 侧运行时代码。
+      if (entry.name !== "client") {
+        files.push(...runtimeBundles(full));
+      }
     } else if (/\.(?:js|mjs|cjs)$/u.test(entry.name) && !/^client.*\.js$/u.test(entry.name)) {
       files.push(full);
     }
@@ -96,7 +94,7 @@ function isArtifact(file: string): boolean {
   return ARTIFACT_EXTENSIONS.some((extension) => file.endsWith(extension));
 }
 
-/** 发布名单（`files` 的现量展开）。目录展开成「条目/相对路径」，与 npm 打包口径一致。 */
+/** 发布名单由 files 模式展开；目录递归转换为包内相对路径。 */
 function shippedFiles(): Set<string> {
   const shipped = new Set<string>();
   const patterns: unknown = manifest.files;
@@ -135,7 +133,7 @@ describe("发布形态", () => {
     const chunks = readdirSync(pkgDir).filter(
       (file) => file.startsWith("client.") && file !== "client.js" && file.endsWith(".js"),
     );
-    // 防空转：走查目录而不是写死文件名，本仓现在恰好一件 chunk。
+    // 扫描实际生成的客户端 chunk，避免把文件名写死在断言中。
     assert.ok(chunks.length > 0, "包根没有 client.<name>.js 产物：先跑 node build-client.mjs");
     for (const chunk of chunks) {
       assert.ok(shipped.has(chunk), `${chunk} 没进发布面：写进 package.json 的 files`);
@@ -143,7 +141,7 @@ describe("发布形态", () => {
   });
 
   it("files 覆盖全部入口目标（换发布器也不会发出悬空入口）", () => {
-    // 两个入口是这道门的前提：少一个就不存在「覆盖」这件事，而空数组断言恒成立。
+    // 入口数量不足时先报告前提不成立，避免空数组使覆盖断言失去意义。
     assert.ok(ENTRY_TARGETS.length >= 2, `入口面不该少于两个，实际 ${ENTRY_TARGETS.length}`);
     const shipped = shippedFiles();
     const missing = ENTRY_TARGETS.filter((target) => !shipped.has(target.replace(/^\.\//u, "")));
@@ -153,7 +151,7 @@ describe("发布形态", () => {
   it("publishConfig 只留可见性与源", () => {
     const allowed = new Set(["access", "registry"]);
     const keys = Object.keys(manifest.publishConfig ?? {});
-    // 防空转：一份没有 publishConfig 的 manifest 会让下面的循环什么都不看。
+    // 检查 publishConfig 实际存在，避免空对象跳过允许字段校验。
     assert.ok(keys.length > 0, "publishConfig 没了：发布可见性也就没有声明");
     for (const key of keys) {
       assert.ok(
@@ -164,8 +162,7 @@ describe("发布形态", () => {
   });
 
   it("包根的每一份 .md 都在发布名单里（npm 只自动带 README 与 LICENSE）", () => {
-    // SECURITY.md 是仓库治理文件（GitHub 从仓库根读取），刻意不随包发布——npm 也不自动
-    // 附带它，进 tarball 只会多一份冗余；哪天要随包发，写进 files 即可回到这条判据。
+    // SECURITY.md 属于仓库治理文件，不列入包内文档；需要随包发布时再显式加入 files。
     const docs = readdirSync(pkgDir).filter(
       (name) => name.endsWith(".md") && name !== "SECURITY.md",
     );
@@ -209,9 +206,8 @@ describe("宿主依赖的版本形状（升级防线）", () => {
     const dshDev = Object.entries(manifest.devDependencies ?? {}).filter(([name]) =>
       name.startsWith("@deepseek-ai/dsh"),
     );
-    // 每一枚 `@deepseek-ai/dsh*`（cordis 与 schemastery 不以 dsh 开头，落不进这个过滤）。
-    // 写成「至少九枚」而不是「等于九枚」：新增一枚宿主 devDependency 是正常演进，
-    // 而少一枚意味着某个 `import type` 失去了版本约束。
+    // 过滤范围为 @deepseek-ai/dsh 前缀；cordis 与 schemastery 不属于该前缀。
+    // 这里检查开发依赖的版本下限和一致性；新增宿主开发依赖不要求同步修改该下限。
     assert.ok(dshDev.length >= 9, `至少要钉住九枚 dsh-* 开发依赖，实际 ${dshDev.length}`);
     for (const [name, range] of dshDev) {
       assert.match(
@@ -233,8 +229,7 @@ describe("宿主依赖的版本形状（升级防线）", () => {
     // 时由外部机制提供，因此不声明 npm peer。`engines.dsh` 仍是唯一的宿主窗口基准。
     assert.equal(peers["@deepseek-ai/dsh"], undefined);
     assert.equal(peers["@deepseek-ai/dsh-fs-patch"], undefined);
-    // 只比 dsh 家族：@deepseek-ai/schemastery 也有 peer，但它是 ^3.20.0-alpha.1，按自己那条线走。
-    // 按 `@deepseek-ai/` 前缀筛会把它误判成离群。
+    // schemastery 使用独立版本线，不能按 dsh 家族范围比较。
     const offPolicy = Object.entries(peers)
       .filter(([name, range]) => name.startsWith("@deepseek-ai/dsh") && range !== window)
       .map(([name]) => name);
@@ -244,12 +239,11 @@ describe("宿主依赖的版本形状（升级防线）", () => {
   it("浏览器模块表供应的 primitives 是可选 peer，构建钉版留在 devDependencies", () => {
     // 客户端入口值导入 `@deepseek-ai/dsh-client-ui-primitives/client`，宿主经冻结模块表供应，
     // 因此它是可选 peer：宿主在场时不物化第二份，单仓构建/类型检查仍由精确 dev 钉版支撑。
-    // 范围必须与 engines.dsh 的 caret 窗口一致（上一条用例也会逐枚比较），这里独立钉住
-    // optional 标记与 dev 精确版本，防止有人只加 peer 忘记 meta 或把构建版本改成范围。
+    // 独立检查可选 peer 元数据、宿主版本范围和构建期精确版本，避免 peer 与开发依赖失去对应关系。
     const name = "@deepseek-ai/dsh-client-ui-primitives";
     assert.equal(
       manifest.peerDependencies?.[name],
-      "^0.4.0-alpha.1",
+      "^0.4.0-rc.1",
       "primitives peer 范围应对齐当前宿主线 caret",
     );
     assert.equal(
@@ -259,17 +253,14 @@ describe("宿主依赖的版本形状（升级防线）", () => {
     );
     assert.equal(
       manifest.devDependencies?.[name],
-      "0.4.0-alpha.1",
-      "构建与类型检查使用的精确钉版应保持 0.4.0-alpha.1",
+      "0.4.0-rc.1",
+      "构建与类型检查使用的精确钉版应保持 0.4.0-rc.1",
     );
   });
 
   it("宿主开发依赖在 Node 侧 import 的每个宿主包都写在本仓清单里", () => {
-    // 缺口只在单仓安装里现形：伞根工作区的 store 装着兄弟仓带来的同名包，本地
-    // node_modules 看上去齐备；单仓用 `--frozen-lockfile` 只装自己那一棵，而
-    // `autoInstallPeers: false` 不会补 peer，于是缺口在 import 处变成 MODULE_NOT_FOUND。
-    // 判据取「上游真的静态 import 了什么」，而不是「上游声明了哪些 peer」：peer 面含宿主
-    // 装配期才用到的包，逐个要求声明会把本仓没用的包也拖进来。
+    // 伞根工作区可能提供兄弟仓解析出的依赖，单仓独立安装时这些传递依赖未必存在。
+    // 检查对象是上游运行时代码的静态 import；仅在宿主装配期使用的 peer 不要求逐项进入当前依赖清单。
     const declared = new Set([
       ...Object.keys(manifest.dependencies ?? {}),
       ...Object.keys(manifest.devDependencies ?? {}),

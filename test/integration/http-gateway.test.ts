@@ -6,9 +6,8 @@
 // lib/stats-shape.ts / lib/insights-shape.ts 的公开契约断言，不从本包实现反推。
 //
 // 计时与外部依赖：需要 PATH 上的 dsh 版本与 engines.dsh 基线逐字相等，且 host.js 已构建；
-// CI 没有 dsh 或版本对不上时，由 vitest.config.ts 的 test.exclude 不收集本文件
-// （跨线装载会被宿主按确切版本拒绝，那不是本包缺陷）。DSH_RTK_TEST_MODE=fake 时同样
-// 不收集。整条回路约十秒量级。
+// CI 没有 dsh 或版本不匹配时，由 vitest.config.ts 的 test.exclude 排除本文件。
+// DSH_RTK_TEST_MODE=fake 时同样不收集。
 import { spawn } from "node:child_process";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";

@@ -1,10 +1,7 @@
-// 卡片纯逻辑的单测：快照投影、草稿读数、全字段投影。
+// 卡片纯逻辑测试覆盖快照投影、草稿读数和字段操作。卡片保留今日摘要与小型图表，
+// 完整 Insights 图表由独立页面承担。
 //
-// Task 11 删掉了 `chartBarsOf` / `ChartBar`（图表改由 Insights 页的 ECharts 组合图承担，
-// 卡片只剩一行今日摘要与两柱图），对应的那段用例随之移除。
-//
-// 替身只实现本卡用到的那几位（`getSnapshot` / `subscribe`），**不抄官方的完整 ConfigForm**：
-// 官方接口六个成员全必选，而卡片只用两个，抄全等于给自己加一处会漂的重复声明。
+// 测试替身只实现卡片使用的 getSnapshot 和 subscribe，避免复制宿主 ConfigForm 的完整声明。
 import { describe, it } from "vitest";
 import assert from "node:assert/strict";
 import {
@@ -13,17 +10,18 @@ import {
   draftFields,
   draftOf,
   enabledHintKeyOf,
+  fieldOperationOf,
   formModeOf,
   formsOf,
   hasDraft,
   hintOf,
+  mutateCardFields,
   numberOf,
   stringListOf,
 } from "../lib/card-logic.ts";
-import type { CardSnapshot, SettingScope } from "../lib/card-logic.ts";
+import type { CardFieldOperation, CardSnapshot, SettingScope } from "../lib/card-logic.ts";
 
-// 这两个字面量在断言里出现十几次：提成常量后，改动只需动一处（也让
-// `sonarjs(no-duplicate-string)` 不再把它们当「散落的同一个魔法值」）。
+// 公共形态字符串提取为常量，使多处断言共享同一份字面量。
 // 空退订具名化：`() => () => {}` 会撞 `eslint(no-empty-function)`，
 // 而 `() => () => undefined` 撞 `unicorn(no-useless-undefined)`——一条具名 noop 两边都过。
 const noop = (): void => undefined;
@@ -37,8 +35,7 @@ const PIPE = "pipe";
  *
  * **快照引用必须缓存**——这是官方契约里承重的一条，不是替身的实现细节：真实 `ConfigForm`
  * 只在状态真的变了之后才换快照对象，`useSyncExternalStore` 才靠引用相等判「没变」。
- * 每次 `getSnapshot()` 都新建对象的替身会让「不变则复用投影」这条永远命中不了，
- * 于是被测的缓存看起来像没生效（第一版替身就犯了这个错，红的是替身而不是 `cardStore`）。
+ * 若每次 getSnapshot 都新建对象，引用相等的缓存行为无法被验证；测试替身需要按状态变化返回快照。
  */
 function scope(
   initial: Record<string, unknown>,
@@ -163,7 +160,7 @@ describe("草稿读数", () => {
     assert.deepEqual(formsOf(PREFIX), [PREFIX]);
     assert.deepEqual(formsOf(PREFIX_PIPE), [PREFIX, PIPE]);
     assert.deepEqual(formsOf(PIPE), [PIPE]);
-    // `['pipe']` 曾被 formModeOf 折成「C + B」：用户只想关前缀层，点一下保存却把改写层打开了。
+    // 单独的 pipe 形态不能折叠成 prefix+pipe；保存形态配置时必须保持用户选择的层级。
     assert.notEqual(formModeOf([PIPE]), PREFIX_PIPE);
   });
 
@@ -229,6 +226,63 @@ describe("草稿读数", () => {
   });
 });
 
+describe("fieldOperationOf", () => {
+  it("把十一个字段的草稿转换成对应的路径操作", () => {
+    const cases: readonly (readonly [string, unknown, CardFieldOperation])[] = [
+      ["enabled", true, { op: "set", path: ["enabled"], value: true }],
+      ["enabledForms", PREFIX_PIPE, { op: "set", path: ["enabledForms"], value: [PREFIX, "pipe"] }],
+      ["denyCommands", "gh, npm", { op: "set", path: ["denyCommands"], value: ["gh", "npm"] }],
+      [
+        "enabledFilters",
+        "pytest, tsc",
+        { op: "set", path: ["enabledFilters"], value: ["pytest", "tsc"] },
+      ],
+      ["minBytes", 512, { op: "set", path: ["minBytes"], value: 512 }],
+      ["minGainRatio", 0.3, { op: "set", path: ["minGainRatio"], value: 0.3 }],
+      ["stdoutCapBytes", 8192, { op: "set", path: ["stdoutCapBytes"], value: 8192 }],
+      ["windowHeadLines", 40, { op: "set", path: ["windowHeadLines"], value: 40 }],
+      ["windowTailLines", 20, { op: "set", path: ["windowTailLines"], value: 20 }],
+      ["warnHint", false, { op: "set", path: ["warnHint"], value: false }],
+      ["rewriteHostEnv", "openclaw", { op: "set", path: ["rewriteHostEnv"], value: "openclaw" }],
+    ];
+
+    for (const [field, draft, expected] of cases) {
+      assert.deepEqual(fieldOperationOf(field, draft), expected);
+    }
+  });
+
+  it("草稿为 undefined 时生成 unset", () => {
+    assert.deepEqual(fieldOperationOf("windowTailLines", undefined), {
+      op: "unset",
+      path: ["windowTailLines"],
+    });
+  });
+
+  it("无法解析的数字映射为 unset；界面保存门禁会阻止这类草稿进入提交", () => {
+    assert.deepEqual(fieldOperationOf("minBytes", "not-a-number"), {
+      op: "unset",
+      path: ["minBytes"],
+    });
+  });
+
+  it("mutateCardFields 把整组操作交给表单的 mutate", async () => {
+    const operations: CardFieldOperation[] = [
+      { op: "set", path: ["enabled"], value: true },
+      { op: "unset", path: ["windowTailLines"] },
+    ];
+    let received: unknown;
+    const mutationWriter = {
+      mutate: async (ops: readonly CardFieldOperation[]) => {
+        received = ops;
+        return true;
+      },
+    };
+
+    assert.equal(await mutateCardFields(mutationWriter, operations), true);
+    assert.equal(received, operations);
+  });
+});
+
 describe("hintOf（卡片顶部引导行）", () => {
   /** 正常状态：装好了、版本够新。三个用例都从它出发改一位。 */
   const healthy = {
@@ -256,9 +310,7 @@ describe("hintOf（卡片顶部引导行）", () => {
     });
   });
 
-  it("装好且版本够新 ⇒ 就绪行，写出二进制路径与版本（这是 README 承诺的那一句）", () => {
-    // 早先这一支回 undefined（卡片在健康态什么都不显示），而 README.md:75 逐字承诺
-    // 「卡片的就绪行会写出解析到的二进制与它的版本」——文档说了一句界面里没有的话。
+  it("装好且版本够新 ⇒ 就绪行包含解析到的二进制路径与版本", () => {
     assert.deepEqual(hintOf(healthy), {
       kind: "ready",
       version: healthy.rtkVersion,

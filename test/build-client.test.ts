@@ -27,8 +27,7 @@ describe("client 产物", () => {
     // `settings.section.icon` 是页在、图标始终是默认齿轮；少 `navLabel` 是导航行空白
     // （`label` 是 thunk，取不到键时不会报错，只是没有字）。
     const body = await buildClient();
-    // 断的是**注册调用**而不是裸槽名：`name: "settings.section.icon"` 这一行在注册体里也出现，
-    // 只搜槽名的话「inject 那一侧被改坏」仍然通过（变异测试实测过这一条假阴性）。
+    // 断言注册调用而不是只匹配槽名字符串；仅匹配名称无法证明 inject 调用仍然存在。
     for (const needle of [
       /inject\(\s*[`"']settings\.section[`"']\s*,/u,
       /inject\(\s*[`"']settings\.section\.icon[`"']\s*,/u,
@@ -89,7 +88,7 @@ describe("client 产物", () => {
       peerDependenciesMeta?: Record<string, { readonly optional?: boolean }>;
     };
     const name = "@deepseek-ai/dsh-client-ui-primitives";
-    assert.equal(pkg.peerDependencies?.[name], "^0.4.0-alpha.1");
+    assert.equal(pkg.peerDependencies?.[name], "^0.4.0-rc.1");
     assert.equal(pkg.peerDependenciesMeta?.[name]?.optional, true);
   });
 

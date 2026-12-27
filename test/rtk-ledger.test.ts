@@ -1,17 +1,12 @@
-// test/rtk-ledger.test.ts —— dsh 账本的只读聚合、清零与沙箱登记。
+// test/rtk-ledger.test.ts 覆盖 rtk 账本聚合、清理、recall 重置、沙箱路径登记和异常分类。
 //
-// 路径解析在 `test/rtk-paths.test.ts`：那是另一件事（算出 rtk 会写哪个文件），与这里「拿到路径
-// 之后怎么读」分开钉，混在一起时两边的失败会互相掩盖。
+// 路径解析由 rtk-paths 测试覆盖；本文件处理取得数据库路径后的 SQL 读取、迁移兼容和清理。
+// 聚合测试使用 node:sqlite 构造临时数据库，验证日期分桶、时间窗口、排序、LIMIT、
+// 边界值和 SQLite 错误分类。
 //
-// 聚合那一段用**真** SQLite（`node:sqlite`，本机 node v26 实测可用），并且按 rtk 自己的
-// 建表形状造库（`rtk/src/core/tracking.rs` 的 commands 表）：这一层要证的正是「SQL 读对了
-// 没有」——按本地日分桶、窗口起点、LIMIT、MIN(timestamp)，用替身只能证明「我调用了一个函数」。
-//
-// 三种非 ok 态是分开断言的，因为它们给用户的提示完全不同：
-//   missing   → 「rtk 还没记过账」
-//   schema    → 「库在，但没有 commands 表」（tracking 关着，或来自更老的 schema）
-//   unreadable → 「读坏了 / 没权限 / busy」
-import { mkdirSync, realpathSync, statSync } from "node:fs";
+// missing 表示账本或 commands 表不可用；schema 表示必要列缺失；unreadable 表示数据库损坏、
+// 驱动失败、权限或 busy 等读取异常。
+import { existsSync, mkdirSync, realpathSync, statSync } from "node:fs";
 import { mkdir, mkdtemp, rm, symlink, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -28,9 +23,12 @@ import {
 } from "../lib/rtk-ledger.ts";
 import type { DatabaseFace, SqliteModule, StatementFace } from "../lib/sqlite-face.ts";
 
-/** 反复出现的字面量提到模块级（`sonarjs(no-duplicate-string)` 数到三次就红）。 */
+/** 重复使用的数据库文件名和 SQL 文本集中定义。 */
 const HISTORY_DB = "history.db";
 const RECALL_DB = "recall.db";
+const ABSENT_HISTORY_DB = "absent-history.db";
+const COUNT_RECALL_SQL = "SELECT COUNT(*) AS rows FROM recall";
+const COUNT_RECALL_STATS_SQL = "SELECT COUNT(*) AS rows FROM recall_stats";
 const CARGO_ORIGINAL = "cargo test";
 const CARGO_REWRITTEN = "rtk cargo test";
 const GIT_ORIGINAL = "git status";
@@ -40,10 +38,9 @@ const OTHER_WORKDIR = "/repo/lib";
 const DEFAULT_COMMAND = "rtk ps aux";
 
 /**
- * 「构造即抛」的 sqlite 桩函数体。
+ * 构造器抛出异常的测试桩。
  *
- * 放模块作用域：写在用例里会被 `unicorn(consistent-function-scoping)` 要求提出去，写成只有
- * 一个构造器的类又会撞 `typescript/no-extraneous-class`。
+ * 放在模块作用域，避免重复定义触发函数作用域和额外类相关的 lint 规则。
  */
 function refuseConstruction(): never {
   throw new Error("无法加载驱动");
@@ -78,9 +75,8 @@ interface CommandRowSeed {
 /**
  * 按 rtk 的建表语句造一份 commands 表。
  *
- * 列与类型逐字取自 `rtk/src/core/tracking.rs`（含后来迁移加上的 `exec_time_ms` 与
- * `project_path`）：少一列，被测的 SQL 就会以 `no such column` 落到 schema 分支，
- * 于是「聚合算错了」与「表都建不对」两种失败看起来一样。
+ * commands 表包含 exec_time_ms 与 project_path；缺少对应列时由 includeProjectPath 模拟。
+ * 缺少必要列时，SQL 进入 schema 分支，因此列结构需与当前读取契约一致。
  * @param dbPath - 库路径
  * @param rows - 要插入的记录
  */
@@ -136,13 +132,11 @@ async function seedEmptyDb(dbPath: string): Promise<void> {
 }
 
 /**
- * 往已存在的库里补一张 `parse_failures`（rtk 后来才加的表，所以单独造）。
- *
- * 新库列与类型取自 rtk 1.4.0 的迁移结果：`project_path TEXT DEFAULT ''`。旧库缺少这一列时，
- * 用 `includeProjectPath: false` 单独模拟，验证项目聚合降级为空数组。
+ * parse_failures 是可选失败记录表；rtk 1.4.0 起的结构包含 project_path。
+ * 缺少该列的旧库通过 includeProjectPath: false 模拟，项目维度聚合降级为空。
  * @param dbPath - 库路径
- * @param rows - `{at, succeeded, projectPath?}` 记录；其余列填占位
- * @param options - 是否包含 rtk 1.4.0 新增的 `project_path` 列
+ * @param rows - `{at, succeeded, projectPath?}` 记录；其余字段使用占位值
+ * @param options - 是否包含 project_path 列
  */
 async function seedParseFailures(
   dbPath: string,
@@ -189,9 +183,9 @@ async function seedParseFailures(
 }
 
 /**
- * 造 rtk 1.3.0 的 `recall_events` 表（列与类型逐字取自 `src/core/tracking.rs`）。
+ * 构造 rtk 1.3.0 的 recall_events 表，列与类型按当前读取契约设置。
  * @param dbPath - 库路径
- * @param rows - 时间、输出 token、来源 invocation
+ * @param rows - 时间、输出 token、来源 invocation 与项目路径
  */
 async function seedRecallEvents(
   dbPath: string,
@@ -199,6 +193,7 @@ async function seedRecallEvents(
     readonly at: number;
     readonly tokens: number;
     readonly source?: string | null;
+    readonly projectPath?: string;
   }[],
 ): Promise<void> {
   const { DatabaseSync } = await import("node:sqlite");
@@ -216,13 +211,14 @@ async function seedRecallEvents(
   )`);
   const insert = db.prepare(
     `INSERT INTO recall_events
-       (event_id, timestamp, source_invocation_id, emitted_bytes, output_tokens)
-     VALUES (?, ?, ?, ?, ?)`,
+       (event_id, timestamp, project_path, source_invocation_id, emitted_bytes, output_tokens)
+     VALUES (?, ?, ?, ?, ?, ?)`,
   );
   for (const [index, row] of rows.entries()) {
     insert.run(
       `evt-${String(index)}`,
       new Date(row.at).toISOString(),
+      row.projectPath ?? "",
       row.source ?? null,
       row.tokens * 4,
       row.tokens,
@@ -234,8 +230,7 @@ async function seedRecallEvents(
 /**
  * 造一份 `recall.db`。
  *
- * 列与类型逐字取自现量 DDL（`recall` 表）：被测 SQL 只数行数，但表结构不对会以
- * `no such table` 落到「读不到就给 0」那一支，于是「真的没有」与「表建错了」看起来一样。
+ * 按 recall 表的当前列结构构造数据库；正文计数查询依赖表存在，结构错误会进入读取失败分支。
  * @param dbPath - 库路径
  * @param count - 插入几条
  * @returns 造完之后文件多大（字节）
@@ -278,6 +273,33 @@ async function seedRecallDb(dbPath: string, count: number): Promise<number> {
   return statSync(dbPath).size;
 }
 
+/** 构造 rtk 1.4.0 的取回统计对象；recall 正文由 seedRecallDb 准备。 */
+async function seedRecallCounters(dbPath: string): Promise<void> {
+  const { DatabaseSync } = await import("node:sqlite");
+  const db = new DatabaseSync(dbPath);
+  // gates-allow: 测试临时库的建表/改表语句：只在本用例的 mkdtemp 路径上执行，不是运行期迁移
+  db.exec(`CREATE TABLE tee_reads (
+    path TEXT PRIMARY KEY
+  )`);
+  // gates-allow: 测试临时库的建表/改表语句：只在本用例的 mkdtemp 路径上执行，不是运行期迁移
+  db.exec(`CREATE TABLE recall_stats (
+    slug TEXT NOT NULL,
+    mode TEXT NOT NULL,
+    elisions INTEGER NOT NULL DEFAULT 0,
+    recalls INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (slug, mode)
+  )`);
+  db.prepare("INSERT INTO tee_reads (path) VALUES (?)").run("/tmp/rtk-tee.log");
+  db.prepare("INSERT INTO recall_stats (slug, mode, elisions, recalls) VALUES (?, ?, ?, ?)").run(
+    "cargo-test",
+    "sqlite",
+    3,
+    2,
+  );
+  db.prepare("UPDATE recall SET recalled = 1").run();
+  db.close();
+}
+
 describe("ensureRtkDir", () => {
   it("建出目录并返回真", async () => {
     const dir = path.join(await tempDir(), "rtk");
@@ -306,7 +328,7 @@ describe("ensureRtkDir", () => {
   });
 });
 
-/** 登记成功时交回的空 disposer；`() => {}` 字面量会被 lint 判空函数。 */
+/** 无操作清理函数；具名函数避免空函数触发函数写法规则。 */
 const noop = (): void => {
   // 这里没有东西要回收。
 };
@@ -340,7 +362,7 @@ describe("registerRtkWritableRoot", () => {
     registerRtkWritableRoot(
       {
         get: (): undefined => {
-          // 沙箱策略缺席：返回 undefined 表示宿主编译时没装它。
+          // 宿主未提供沙箱策略时，登记函数跳过授权。
         },
         effect: () => {
           effects += 1;
@@ -367,11 +389,8 @@ describe("registerRtkWritableRoot", () => {
     assert.equal(effects, 0);
   });
 
-  // 下面两条钉的是真宿主里踩到过的两种失败形态。
-  //
-  // 一、**必须折物理路径**：宿主的 `additionalRoot()` 拿 `realpathSync` 的结果与传入原文比，
-  // 不等就抛 `SANDBOX_INVALID_ROOT`（"symlinked grants are not supported"）。macOS 上
-  // `$DSH_HOME=/tmp/...` 的解析结果就是 `/private/tmp/...`，于是那条路必抛。
+  // 登记前解析符号链接：宿主沙箱按物理路径校验授权根；macOS 临时目录可能位于
+  // /private 下，未解析路径会被沙箱拒绝。
   it("登记前折成物理路径（符号链接的父目录要被解开）", async () => {
     const root = await tempDir();
     const real = path.join(root, "real");
@@ -397,8 +416,7 @@ describe("registerRtkWritableRoot", () => {
     assert.deepEqual(seen, [realpathSync.native(real)]);
   });
 
-  // 二、**异常不能冒泡**：登记发生在工具的 execute 路径上，一个附加项的登记失败会把整条
-  // bash 调用变成模型看到的 `SandboxInvalidRootError`（真机实测：连 `git status` 都跑不成）。
+  // 沙箱登记位于工具执行路径；登记失败只产生告警，不中断命令执行。
   it("登记抛错时只 warn，不把异常抛给调用方", () => {
     const warns: string[] = [];
     const ctx = {
@@ -420,14 +438,13 @@ describe("registerRtkWritableRoot", () => {
     assert.match(warns[0] ?? "", /cannot grant .* rtk bookkeeping will fail silently/u);
   });
 
-  // 抛的可以不是 Error（宿主网关那边就有字符串拒绝）。兜底文案必须还能落成一行日志，
-  // 否则「包一层」本身就变成新的崩溃点。
+  // 宿主网关可能以字符串形式拒绝；告警生成兼容非 Error 抛出值。
   it("登记抛的是非 Error 值时也照常退场", () => {
     const warns: string[] = [];
     const ctx = {
       get: () => ({
         registerWritableRoot: () => {
-          // 故意抛一个非 Error：宿主网关那边就有字符串拒绝的形态。
+          // 非 Error 异常也进入统一的告警消息归一化路径。
           const rejection: unknown = "ERR_BOOM";
           throw rejection;
         },
@@ -444,8 +461,7 @@ describe("registerRtkWritableRoot", () => {
     assert.match(warns[0] ?? "", /cannot grant .*ERR_BOOM/u);
   });
 
-  // 路径解析不出来（目录还不存在）时原样登记：折不动就交给宿主自己去判，
-  // 不能因为「解不开」就把一个本来合法的目录悄悄吞掉。
+  // 物理路径无法解析时保留原始路径；路径归一化由宿主沙箱策略继续判断。
   it("物理路径解不出来时原样登记", () => {
     const seen: string[] = [];
     registerRtkWritableRoot(
@@ -491,8 +507,7 @@ describe("readPrefixLedger", () => {
     });
     assert.equal(ledger.availability, "ok");
     assert.equal(ledger.days.length, 1);
-    // `node:sqlite` 的行是 **null 原型**对象，严格 deepEqual 会因原型不同而红（本轮实测）；
-    // 展开成普通对象再比，断言里就只剩「字段值对不对」这一件待判的事。
+    // node:sqlite 返回的行可能使用 null 原型；展开为普通对象后只比较业务字段。
     assert.deepEqual(
       { ...ledger.days[0] },
       { day: ledger.days[0]?.day, commands: 3, input: 1800, output: 350, saved: 1450 },
@@ -515,7 +530,7 @@ describe("readPrefixLedger", () => {
     );
     assert.equal(ledger.workdirs.length, 2);
     assert.notEqual(ledger.dataStart, null);
-    // 最新一行按 timestamp 取，字段名按界面消费的形状投影；期望值来自上面第三行种子。
+    // 最新记录按 timestamp 选取，字段名按界面消费的响应形状投影。
     assert.deepEqual(
       { ...ledger.lastCommand },
       {
@@ -557,8 +572,7 @@ describe("readPrefixLedger", () => {
   });
 
   it("解析失败数与回收率随窗口取，超限行也只数窗口内的", async () => {
-    // 期望值全部独立写死，不从被测 SQL 派生：`input: 7501` 是刻意压在 OVERSIZED_TOKENS(7500)
-    // 两侧造出来的（7500 不算、7501 算），`old` 那两行是要被窗口挡在外面的对照。
+    // 阈值边界和窗口外对照由固定输入独立构造，不依赖被测 SQL 的聚合结果推导。
     const dir = await tempDir();
     const dbPath = path.join(dir, HISTORY_DB);
     const now = Date.now();
@@ -579,7 +593,7 @@ describe("readPrefixLedger", () => {
       rangeDays: 7,
       granularity: "day",
     });
-    // 窗口内的三条里两条救回来了 → 2/3；40 天前那条落在窗口外，不进分子也不进分母。
+    // 窗口内已恢复的失败计入 recovered；窗口外记录不进入分子或分母。
     assert.equal(weekly.failures.total, 3);
     assert.equal(weekly.failures.recovered, 2);
     assert.deepEqual(weekly.failures.locations, []);
@@ -595,7 +609,7 @@ describe("readPrefixLedger", () => {
         { command: DEFAULT_COMMAND, recovered: true, projectPath: "" },
       ],
     );
-    // 7501 算一行、7500 不算（判据是严格大于）、9000 在窗口外。
+    // oversized 的边界为严格大于；窗口外记录不进入超限计数。
     assert.equal(weekly.oversized, 1);
     const monthly = await readPrefixLedger(dbPath, "", {
       form: "prefix",
@@ -942,9 +956,45 @@ describe("readPrefixLedger", () => {
     assert.deepEqual({ ...monthly.recallEvents }, { events: 2, tokens: 1119 });
   });
 
+  it("项目作用域按 recall_events.project_path 过滤，且不匹配同级前缀", async () => {
+    const dir = await tempDir();
+    const dbPath = path.join(dir, HISTORY_DB);
+    const now = Date.now();
+    await seedLedger(dbPath, [
+      { at: now, workdir: APP_SRC_WORKDIR },
+      { at: now, workdir: OTHER_WORKDIR },
+    ]);
+    await seedRecallEvents(dbPath, [
+      { at: now, tokens: 120, projectPath: APP_SRC_WORKDIR },
+      { at: now, tokens: 80, projectPath: "/repo/application" },
+      { at: now, tokens: 200, projectPath: OTHER_WORKDIR },
+    ]);
+
+    const app = await readPrefixLedger(dbPath, "", {
+      form: "prefix",
+      rangeDays: 7,
+      granularity: "day",
+      projectRoot: REPO_WORKDIR,
+    });
+    const lib = await readPrefixLedger(dbPath, "", {
+      form: "prefix",
+      rangeDays: 7,
+      granularity: "day",
+      projectRoot: OTHER_WORKDIR,
+    });
+    const all = await readPrefixLedger(dbPath, "", {
+      form: "prefix",
+      rangeDays: 7,
+      granularity: "day",
+    });
+
+    assert.deepEqual({ ...app.recallEvents }, { events: 1, tokens: 120 });
+    assert.deepEqual({ ...lib.recallEvents }, { events: 1, tokens: 200 });
+    assert.deepEqual({ ...all.recallEvents }, { events: 3, tokens: 400 });
+  });
+
   it("老库没有 parse_failures 表时留 0，不把整页判成 schema", async () => {
-    // `parse_failures` 是 rtk 后来才加的表。缺它时 `readPrefixLedger` 要照常交出聚合，
-    // 只把这两个数留 0——若让异常穿出去，整个改写形态会显示「账本形状不认识」。
+    // parse_failures 是可选表。表缺失时解析失败计数和最近列表为空，命令聚合仍正常返回。
     const dbPath = path.join(await tempDir(), HISTORY_DB);
     await seedLedger(dbPath, [{ at: Date.now(), saved: 100 }]);
     const ledger = await readPrefixLedger(dbPath, "", {
@@ -967,8 +1017,7 @@ describe("readPrefixLedger", () => {
   });
 
   it("窗口内一行都没有时 failures 仍交出两个 0（SUM 在空集上是 null）", async () => {
-    // `SUM(...)` 对空集返回 NULL 而不是 0：不兜这一位，`recovered` 会被当成 `null` 一路
-    // 传到界面上，页脚的回收率算出 `NaN%`。这里命令表存在但为空，正好走到那一支。
+    // 空集上的 SUM 可能返回 NULL；读取层将恢复数等聚合值归一化为 0，避免回收率出现 NaN。
     const dbPath = path.join(await tempDir(), HISTORY_DB);
     await seedLedger(dbPath, []);
     await seedParseFailures(dbPath, []);
@@ -1050,8 +1099,7 @@ describe("readPrefixLedger", () => {
   });
 
   it("recall 库的体检数按条数与文件大小给，不按窗口", async () => {
-    // 与上面几条的判据不同：`recall.db` 里没有「窗口」这个概念（rtk 自己按保留天数与条数上限
-    // 整库淘汰），所以这里只数「现在有多少」。
+    // recall 库按自身保留规则整库淘汰，聚合统计不使用命令窗口；这里统计当前条目和文件大小。
     const dir = await tempDir();
     const dbPath = path.join(dir, HISTORY_DB);
     const recallDb = path.join(dir, RECALL_DB);
@@ -1063,8 +1111,7 @@ describe("readPrefixLedger", () => {
       granularity: "day",
     });
     assert.equal(ledger.recall.entries, 3);
-    // 字节数取**文件大小**而不是 `SUM(byte_size)`：后者是压缩前的长度（`codec` 实测是 gzip），
-    // 而用户关心的「这个库在长大」说的是磁盘上那一份。
+    // 字节数取数据库文件实际大小；byte_size 表示记录正文长度，不代表磁盘文件大小。
     assert.equal(ledger.recall.bytes, bytes);
   });
 
@@ -1080,7 +1127,7 @@ describe("readPrefixLedger", () => {
     assert.equal(absent.availability, "ok");
     assert.deepEqual({ ...absent.recall }, { entries: 0, bytes: 0 });
 
-    // 文件在但没有 `recall` 表（rtk 用的是 tee 模式，或库是别的进程刚建的）。
+    // 数据库文件存在但缺少 recall 表时，recall 计数按零处理，文件字节数仍可读取。
     const bare = path.join(dir, RECALL_DB);
     await seedEmptyDb(bare);
     const noTable = await readPrefixLedger(dbPath, bare, {
@@ -1117,10 +1164,8 @@ describe("readPrefixLedger", () => {
   });
 
   // 库在、但没有 `commands` 表：判 **missing** 而不是 schema。
-  //
-  // 这一格改过口径。早先插件自己另开一本 `stats.db`，凡是「文件在、表不在」都只可能是 rtk 的
-  // schema 更老；现在插件把 `dsh_*` 表写进 rtk 那个文件，**我们会把文件造出来**——于是
-  // 「表不在」的常见成因变成「rtk 从没记过账」，说成 schema 会把人引向错误的排查方向。
+  // 文件存在但缺少 commands 表时返回 missing。插件可能已创建账本文件，
+  // 因此该状态表示尚无可用命令数据，而不是旧版 schema 缺列。
   it("库在但没有 commands 表时报 missing（插件自己会把文件造出来）", async () => {
     const dbPath = path.join(await tempDir(), HISTORY_DB);
     await seedEmptyDb(dbPath);
@@ -1132,9 +1177,7 @@ describe("readPrefixLedger", () => {
     assert.equal(ledger.availability, "missing");
   });
 
-  // 真正属于 schema 的那一档：`commands` 表在，但列不全（rtk 更老的一版建的表）。
-  // 这一条同时钉住「missing 与 schema 不是同一个判断」——把两者合并成一条会让上面那条用例
-  // 无论怎么改都绿。
+  // commands 表存在但必要列不完整时归类为 schema；该分支与表缺失的 missing 分支分开断言。
   it("commands 表在但缺列时报 schema", async () => {
     const dbPath = path.join(await tempDir(), HISTORY_DB);
     const { DatabaseSync } = await import("node:sqlite");
@@ -1168,8 +1211,7 @@ describe("readPrefixLedger", () => {
       },
     );
     assert.equal(ledger.availability, "unreadable");
-    // 这条读面每 5 秒轮询一次、界面只写「不可用」，不播报就零线索。
-    // 真错误的 `code` 是 SQLite 的错误码（非空），所以这一条同时钉住「有码」那支。
+    // 轮询读取失败时输出错误码；SQLite 错误码与无错误码异常使用不同日志形态。
     assert.equal(warns.length, 1);
     assert.match(warns[0] ?? "", /cannot read the ledger \((?!no-code)[a-z]\w*:/iu);
   });
@@ -1192,15 +1234,13 @@ describe("readPrefixLedger", () => {
       },
     );
     assert.equal(ledger.availability, "unreadable");
-    // 构造抛的是普通 `Error`，没有 `code`：这一支必须落成 `no-code`，
-    // 否则「不是 SQLite 的错误码」与「有个没记下来的错误码」在日志里长得一样。
+    // 构造器抛出的普通 Error 没有 SQLite 错误码，告警中使用 no-code 标识。
     assert.equal(warns.length, 1);
     assert.match(warns[0] ?? "", /cannot read the ledger \(no-code: /u);
   });
 
   it("schema 档不播报：那不是故障，是 rtk 从没记过账", async () => {
-    // 与上面两条对称：`no such table/column` 走 schema 分支，属于「正常但没数据」，
-    // 每 5 秒一次的轮询不该把这一档刷成故障日志。
+    // commands 表缺失属于可恢复的空账本状态，不按读取故障重复告警。
     const dbPath = path.join(await tempDir(), HISTORY_DB);
     await seedLedger(dbPath, [{ at: Date.now() }]);
     const { DatabaseSync } = await import("node:sqlite");
@@ -1218,14 +1258,14 @@ describe("readPrefixLedger", () => {
         warns.push(line);
       },
     );
-    // 表被整个删掉时报 missing（文件是我们自己造出来的，见实现里的口径说明）。
+    // commands 表缺失时归类为 missing；文件可能由插件初始化，但尚未形成可用命令账本。
     assert.equal(ledger.availability, "missing");
     assert.deepEqual(warns, []);
   });
 
-  // rtk 1.2.1 用 `PRAGMA user_version` 记自己的 schema 档（Initial=1、EngineTables=2、
-  // InitialRecheck=3、1.3.0 起 RecallAccounting=4、1.4.0 起 ParseFailuresProject=5）。版本比插件认识的新时，读面可能少列；
-  // 这种漂移**不会**让任何 SQL 报错（多出来的表/列与这里的聚合无关），所以只能自己报。
+  // PRAGMA user_version 的已知取值为：1 Initial、2 EngineTables、3 InitialRecheck、
+  // 4 RecallAccounting、5 ParseFailuresProject。更高版本可能增加聚合未使用的表或列；
+  // 这些差异不会使现有 SQL 报错，因此读取层单独报告版本漂移。
   it("库的 user_version 比插件认识的新时播报漂移", async () => {
     const dbPath = path.join(await tempDir(), HISTORY_DB);
     await seedLedger(dbPath, [{ at: Date.now() }]);
@@ -1243,7 +1283,7 @@ describe("readPrefixLedger", () => {
         warns.push(line);
       },
     );
-    // 判据是「照旧读出数据 + 留一行告警」：漂移不是故障，不该把页面打成不可用。
+    // 版本漂移不阻断已有数据读取，同时保留一条告警。
     assert.equal(ledger.availability, "ok");
     assert.equal(warns.length, 1);
     assert.match(
@@ -1273,7 +1313,7 @@ describe("readPrefixLedger", () => {
   });
 
   it("pragma user_version 读不到时按 0 处理，不播报漂移", async () => {
-    // 防御支：驱动异常或旧库可能不回这一行。把它当 0 是保守的——未知版本不该被报成「比你认识的新」。
+    // user_version 读取失败时按 0 处理；未知版本不判定为更新版本。
     const dbPath = path.join(await tempDir(), HISTORY_DB);
     await seedLedger(dbPath, [{ at: Date.now() }]);
     const { DatabaseSync } = await import("node:sqlite");
@@ -1312,12 +1352,10 @@ describe("readPrefixLedger", () => {
 });
 
 describe("clearRtkCommands", () => {
-  // 清的清单与 rtk 自己的 `reset_all()` 对齐：1.2.1 五张；1.3.0 起六张（多
-  // recall_events）。commands、parse_failures、hook_decisions、engine_attribution、
-  // classifier_cache、recall_events 全清。
+  // rtk 1.2.1 有五张 tracking 表，1.3.0 起增加 recall_events 后为六张：
+  // commands、parse_failures、hook_decisions、engine_attribution、classifier_cache、recall_events。
   //
-  // 只删 commands 会留下自相矛盾的页面：总数归零、故障数还是 306。而 `dsh_*` 那几张**不在这里
-  // 清**——它们归 store 的 `reset()`，两边各管自己那张纸，谁都不猜对方有哪些表。
+  // 插件的 dsh_* 表由自身 store 的 reset 流程管理，清账函数不操作这些表。
   it("清掉 rtk 的六张表，插件的 dsh_ 表与未知表照旧", async () => {
     const dbPath = path.join(await tempDir(), HISTORY_DB);
     await seedLedger(dbPath, [{ at: Date.now() }]);
@@ -1360,9 +1398,164 @@ describe("clearRtkCommands", () => {
     assert.equal(ours.rows, 1, "插件自己的表不归这里清");
   });
 
+  it("重置 recall.db 的计数器和 recalled 标记，但保留取回正文", async () => {
+    const dir = await tempDir();
+    const dbPath = path.join(dir, HISTORY_DB);
+    const recallDb = path.join(dir, RECALL_DB);
+    await seedLedger(dbPath, [{ at: Date.now() }]);
+    await seedRecallDb(recallDb, 2);
+    await seedRecallCounters(recallDb);
+
+    await clearRtkCommands(dbPath, undefined, undefined, recallDb);
+
+    const { DatabaseSync } = await import("node:sqlite");
+    const db = new DatabaseSync(recallDb);
+    const entries = db.prepare(COUNT_RECALL_SQL).get() as {
+      rows: number;
+    };
+    const recalled = db
+      .prepare("SELECT COUNT(*) AS rows FROM recall WHERE recalled != 0")
+      .get() as { rows: number };
+    const stats = db.prepare(COUNT_RECALL_STATS_SQL).get() as {
+      rows: number;
+    };
+    const teeReads = db.prepare("SELECT COUNT(*) AS rows FROM tee_reads").get() as {
+      rows: number;
+    };
+    db.close();
+
+    assert.equal(entries.rows, 2, "取回正文行保留，已有 hash 指针仍可解析");
+    assert.equal(recalled.rows, 0, "recall.recalled 与 rtk gain --reset 一样归零");
+    assert.equal(stats.rows, 0, "recall_stats 清空");
+    assert.equal(teeReads.rows, 0, "tee_reads 清空");
+  });
+
+  it("recall.db 不存在时不创建文件，也不影响 history 清理", async () => {
+    const dir = await tempDir();
+    const dbPath = path.join(dir, HISTORY_DB);
+    const recallDb = path.join(dir, "absent-recall.db");
+    await seedLedger(dbPath, [{ at: Date.now() }]);
+
+    await clearRtkCommands(dbPath, undefined, undefined, recallDb);
+
+    assert.equal(existsSync(recallDb), false);
+    const { DatabaseSync } = await import("node:sqlite");
+    const db = new DatabaseSync(dbPath);
+    assert.equal(
+      (db.prepare("SELECT COUNT(*) AS rows FROM commands").get() as { rows: number }).rows,
+      0,
+    );
+    db.close();
+  });
+
+  it("旧版 recall 库缺少计数器表或 recalled 列时跳过对应语句", async () => {
+    const dir = await tempDir();
+    const recallDb = path.join(dir, RECALL_DB);
+    const { DatabaseSync } = await import("node:sqlite");
+    const db = new DatabaseSync(recallDb);
+    // gates-allow: 测试旧 schema：只建 reset 实际会探测的最小 recall 表
+    db.exec("CREATE TABLE recall (hash TEXT PRIMARY KEY, command TEXT NOT NULL)");
+    db.prepare("INSERT INTO recall (hash, command) VALUES (?, ?)").run("hash1", "ls");
+    db.close();
+
+    const warns: string[] = [];
+    await clearRtkCommands(
+      path.join(dir, ABSENT_HISTORY_DB),
+      undefined,
+      (line) => {
+        warns.push(line);
+      },
+      recallDb,
+    );
+
+    assert.deepEqual(warns, []);
+    const check = new DatabaseSync(recallDb);
+    assert.equal((check.prepare(COUNT_RECALL_SQL).get() as { rows: number }).rows, 1);
+    check.close();
+  });
+
+  it("只有 tee_reads 和 recall_stats、没有 recall 正文表时仍清空计数器", async () => {
+    const dir = await tempDir();
+    const recallDb = path.join(dir, RECALL_DB);
+    const { DatabaseSync } = await import("node:sqlite");
+    const db = new DatabaseSync(recallDb);
+    // gates-allow: 测试缺少 recall 正文表的 tee 模式库
+    db.exec("CREATE TABLE tee_reads (path TEXT PRIMARY KEY)");
+    db.exec(
+      // gates-allow: 测试临时库的计数器表：只在本用例的 mkdtemp 路径上执行，不是运行期迁移
+      "CREATE TABLE recall_stats (slug TEXT NOT NULL, mode TEXT NOT NULL, PRIMARY KEY (slug, mode))",
+    );
+    db.prepare("INSERT INTO tee_reads (path) VALUES (?)").run("/tmp/tee.log");
+    db.prepare("INSERT INTO recall_stats (slug, mode) VALUES (?, ?)").run("ls", "tee");
+    db.close();
+
+    await clearRtkCommands(path.join(dir, ABSENT_HISTORY_DB), undefined, undefined, recallDb);
+
+    const check = new DatabaseSync(recallDb);
+    assert.equal(
+      (check.prepare("SELECT COUNT(*) AS rows FROM tee_reads").get() as { rows: number }).rows,
+      0,
+    );
+    assert.equal((check.prepare(COUNT_RECALL_STATS_SQL).get() as { rows: number }).rows, 0);
+    check.close();
+  });
+
+  it("recall.db 是符号链接时拒绝重置并保留目标数据", async () => {
+    const dir = await tempDir();
+    const realRecall = path.join(dir, "real-recall.db");
+    const linkRecall = path.join(dir, "recall.db");
+    await seedRecallDb(realRecall, 1);
+    await seedRecallCounters(realRecall);
+    await symlink(realRecall, linkRecall);
+    const warns: string[] = [];
+
+    await clearRtkCommands(
+      path.join(dir, ABSENT_HISTORY_DB),
+      undefined,
+      (line) => {
+        warns.push(line);
+      },
+      linkRecall,
+    );
+
+    assert.equal(warns.length, 1);
+    assert.match(warns[0] ?? "", /refusing to reset .* symbolic link/u);
+    const { DatabaseSync } = await import("node:sqlite");
+    const db = new DatabaseSync(realRecall);
+    assert.equal((db.prepare(COUNT_RECALL_STATS_SQL).get() as { rows: number }).rows, 1);
+    assert.equal(
+      (
+        db.prepare("SELECT COUNT(*) AS rows FROM recall WHERE recalled != 0").get() as {
+          rows: number;
+        }
+      ).rows,
+      1,
+    );
+    db.close();
+  });
+
+  it("recall.db 损坏时只记录警告，不把清空流程抛成失败", async () => {
+    const dir = await tempDir();
+    const recallDb = path.join(dir, RECALL_DB);
+    await writeFile(recallDb, "not a database");
+    const warns: string[] = [];
+
+    await clearRtkCommands(
+      path.join(dir, ABSENT_HISTORY_DB),
+      undefined,
+      (line) => {
+        warns.push(line);
+      },
+      recallDb,
+    );
+
+    assert.equal(warns.length, 1);
+    assert.match(warns[0] ?? "", /cannot reset rtk recall stats/u);
+  });
+
   it("库不存在时安静退场", async () => {
     const dir = await tempDir();
-    // 断言点就是「不抛」：库不存在时清空是一条安静的成功路径。
+    // 数据库不存在时，清空操作正常完成。
     await assert.doesNotReject(clearRtkCommands(path.join(dir, "nope.db")));
   });
 
@@ -1378,7 +1571,7 @@ describe("clearRtkCommands", () => {
     });
     assert.equal(warns.length, 1);
     assert.match(warns[0] ?? "", /refusing to clear .* symbolic link/u);
-    // 目标一行没动：拒绝是**真的**拒绝，不是「先清再报警」。
+    // 拒绝重置时目标数据保持不变。
     const after = await readPrefixLedger(real, "", {
       form: "prefix",
       rangeDays: 7,
@@ -1401,14 +1594,24 @@ describe("clearRtkCommands", () => {
 });
 
 describe("createRtkLedger", () => {
-  it("把读与清传给两个函数", async () => {
-    const dbPath = path.join(await tempDir(), HISTORY_DB);
+  it("把读与清传给两个函数，并把 recall 重置接进 clear", async () => {
+    const dir = await tempDir();
+    const dbPath = path.join(dir, HISTORY_DB);
+    const recallDb = path.join(dir, RECALL_DB);
     await seedLedger(dbPath, [{ at: Date.now() }]);
-    const ledger = createRtkLedger(dbPath, "");
+    await seedRecallDb(recallDb, 1);
+    await seedRecallCounters(recallDb);
+    const ledger = createRtkLedger(dbPath, recallDb);
     const read = await ledger.read({ form: "prefix", rangeDays: 7, granularity: "day" });
     assert.equal(read.availability, "ok");
     await ledger.clear();
     const after = await ledger.read({ form: "prefix", rangeDays: 7, granularity: "day" });
     assert.deepEqual(after.days, []);
+
+    const { DatabaseSync } = await import("node:sqlite");
+    const db = new DatabaseSync(recallDb);
+    assert.equal((db.prepare(COUNT_RECALL_SQL).get() as { rows: number }).rows, 1);
+    assert.equal((db.prepare(COUNT_RECALL_STATS_SQL).get() as { rows: number }).rows, 0);
+    db.close();
   });
 });

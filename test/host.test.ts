@@ -1,4 +1,4 @@
-// host.ts 的配置面与默认导出：十六项终表、解析语义、依赖清单与「不做」清单。
+// host.ts 的配置面与默认导出：十五项默认配置、解析语义、依赖清单与不注册的能力面。
 //
 // 期望值全部写死在这里，不从 `configSchema({})` 反推——从实现派生的期望值在实现与期望
 // 一起改错时仍会全绿，那就不是门禁了。
@@ -25,10 +25,10 @@ const DEFAULTS = {
   // 而 `as const` 交出来的是只读元组（类型上装不进去，运行期却没有区别）。
   enabledForms: ["prefix"] as ("prefix" | "pipe")[],
   denyCommands: [] as string[],
-  // 默认集合是「前缀层交不出去的那几条」+ `vitest` + `window` + `hook`：前三项会被 C 形态先改写成
-  // `rtk <cmd>`，结果侧再压只会命中 `already-rewritten`；`vitest` 的三种 test 形态
-  // （`pnpm/npm/yarn test`）是 rtk 的规则**改不动**的（它要求显式 `run`，实测 rc=1），压缩由本包
-  // 在内存里删 `✓` 行完成；`window` 与 `hook` 则分别接管日志类目标与「谁都没接的长输出」。
+  // 默认集合包含 prefix 可处理的 rtk filter，以及本包自己的 `vitest`、`window`、`hook`：
+  // 已被 prefix 改写成 `rtk <cmd>` 的命令，结果侧再处理可能只命中 `already-rewritten`；`vitest` 的三种 test 形态
+  // （`pnpm/npm/yarn test`）不进入 prefix 改写，压缩由本包在内存里删 `✓` 行完成；
+  // `window` 与 `hook` 则分别接管日志类目标与「谁都没接的长输出」。
   enabledFilters: [
     "git-log",
     "git-diff",
@@ -235,10 +235,9 @@ describe("默认导出", () => {
   it("inject 覆盖本插件全部宿主服务依赖", () => {
     assert.deepEqual(
       plugin.inject.toSorted(),
-      // `storageDomain` 不在其中：Insights 之后统计落在两本自有账本上，宿主的 storage domain
-      // 只用来读一次旧累计账本做迁移，读不到就跳过——它缺席不该让整层装不起来。
-      // `systemPrompt` 在 0.2.2 加入：常驻摘要段（`rtk-usage`，order 1565）经它注册。
-      // `skills` **不在**其中：skill 只是全文的载体，服务缺席时摘要段照旧生效。
+      // storageDomain 仅用于读取旧累计账本执行迁移；读不到时跳过迁移，不阻断插件装配。
+      // systemPrompt 用于注册常驻摘要段 rtk-usage，顺序为 USAGE_ORDER。
+      // skills 不在 inject 中：skill 正文是可选加载内容，服务缺席时常驻摘要仍生效。
       ["settings", "subprocess", "tools", "workingDirectory", "systemPrompt"].toSorted(),
     );
   });
@@ -248,8 +247,7 @@ describe("默认导出", () => {
   });
 
   it("不注册模型工具、不挂 guard（spec 的「不做」清单）", () => {
-    // `systemPrompt` 已不在「不做」里：0.2.2 起本包注册一段常驻摘要（见 `lib/skill.ts`），
-    // 但那一位是**插件成员**（宿主读它来注入服务），不是「注册模型工具」。
+    // systemPrompt 用于注册常驻摘要段；它属于宿主服务依赖，不等同于注册模型工具。
     assert.equal(Object.hasOwn(plugin, "tools"), false);
     assert.equal(Object.hasOwn(plugin, "guard"), false);
   });

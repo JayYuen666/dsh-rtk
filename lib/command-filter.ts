@@ -42,29 +42,27 @@ export interface PipeEntry {
  * 两项判据拼成这一份，缺一项就有一半的命令没有压缩机会：
  *
  * 1. **前缀形态交不出去的那批**：`git log` / `git diff` / `git status` / `grep` / `find`。
- *    它们在 `lib/rewrite-gate.ts` 的拒绝表收窄之后**已经**被前缀层接走（rc=3 实测），所以
- *    结果侧再压会命中 `already-rewritten` 让路。留在默认集合里是因为前缀层在某些形态下仍
- *    交不出去（超出闸门、`aws` 那一类 `DENY_TABLE` 命中、命令拼接里有一段不能改），那时
- *    结果侧是唯一的压缩机会。
- *    让路本身有一条**例外**：改写成 `rtk read <目标>` 而没带切窗参数时，`rtk read` 逐字节
- *    透传（`--level` 默认 `none`），那时不让路——判据在 `lib/dedup.ts` 的 `isVerbatimRewrite`。
+ *    前缀层成功改写后，结果侧再处理会命中 `already-rewritten` 让路。留在默认集合里，是因为
+ *    前缀层在某些形态下仍无法改写（超出闸门、命中拒绝表、复合命令中有不能改写的段），
+ *    此时结果侧是可用的压缩机会。
+ *    让路本身有一条**例外**：改写成 `rtk read <目标>` 且没有切窗参数时，默认级别可能不产生
+ *    压缩收益，那时不让路；判据在 `lib/dedup.ts` 的 `isVerbatimRewrite`。
  * 2. **`vitest`**：`modeOf("vitest")` 把终端文本导到 `lib/vitest-strip.ts` 的本地删行路径；
  *    rtk 1.4.0 的 JSON 文件报告能力不改变这条文本压缩路径的职责。
  *    所以它仍由默认集合启用：`pnpm test` / `npm test` / `yarn test` 这三种**前缀层改不动**
- *    的形态（rtk 的规则要求显式 `run`，实测 rc=1）全部落在这里。
+ *    的形态（rtk 规则要求显式指定 `run` 子命令）全部落在这里。
  *
- * 其余 8 项仍留给用户按仓库勾选：`cargo-test` / `pytest` / `ctest` / `tsc` / `mypy` /
- * `go-test` / `go-build` / `ruff-*` 都会被前缀层先接手，勾上通常只增 `already-rewritten` 计数。
+ * 其他过滤器仍由用户按仓库勾选；前缀层能够处理的形态，结果侧通常只增加
+ * `already-rewritten` 计数，前缀无法处理的形态则按各自匹配规则压缩。
  *
  * 3. **`window`**：不是 rtk 的 filter，是本包自己的头尾窗口（`lib/output-window.ts`）。它服务的是
- *    `rtk pipe` 一条都覆盖不到的那批命令——`cat` / `journalctl` / `docker logs` / `ps`（真实账本里
- *    `cat` 独占 35.4% 的 input token，是最大的一块）。默认开着是因为它有一条硬前置：**只对日志类
+ *    `rtk pipe` 一条都覆盖不到的那批命令——`cat` / `journalctl` / `docker logs` / `ps`。默认开着是因为它有一条硬前置：**只对日志类
  *    目标生效**（`isLogTarget` 判命令 × 扩展名双证据），读源码那条路一个字节都不动。
  * 4. **`hook`**：也不是 rtk 的 filter，是 `rtk hook claude` 的那条 pipeline 链（ansi / progress /
  *    dedup，见 `lib/rtk-hook.ts`）。它接管**日志窗口之上**与 `PIPE_TABLE` 之外的两种长输出：
- *    前者先清色/折进度帧/折重复行再切头尾（792 行构建日志 32,550 B → 9,228 B，只窗口是 10,366 B），
+ *    前者先清色、折进度帧、折重复行，再切头尾；
  *    后者是「`./build.sh` / `make` 这类谁都没接的命令」唯一的压缩机会。代价是每条够长的输出多
- *    一次 spawn（实测 19~21 ms，与 `rtk pipe` 同量级）；链判断无收益时 `rtk` 回 0 字节，插件按
+ *    一次 spawn；链判断无收益时 `rtk` 回 0 字节，插件按
  *    「没变」放行。默认开着的意思是「长输出先过一道清理」，而不是「一定压」。
  */
 export const DEFAULT_ENABLED_FILTERS: readonly string[] = [
@@ -117,7 +115,7 @@ const FILTER_ALIASES: Readonly<Record<string, string>> = {
 function canonicalFilter(name: string): string {
   return FILTER_ALIASES[name] ?? name;
 }
-/** 表共 26 行；`filter` 取值必须落在 rtk 1.2.1 的已知 filter 名单内（测试交叉核对）。 */
+/** `filter` 取值必须落在受支持 rtk 版本的已知 filter 名单内（测试交叉核对）。 */
 export const PIPE_TABLE: readonly PipeEntry[] = [
   {
     id: "cargo test",
@@ -199,9 +197,8 @@ export const PIPE_TABLE: readonly PipeEntry[] = [
  * 卡片提示用：可以写进 `enabledFilters` 的全部 filter 名（去重排序）。
  *
  * 它是**表的并集再加本包自带的两档**，不是「表里去重」：`window` 与 `hook` 都不在
- * `PIPE_TABLE` 里（它们不由命令形态前缀命中，前者靠 `isLogTarget` 判、后者是任何长输出的
- * 前置清理），但它们确实能被启用集合开关。早先这里只从表里取，于是卡片提示列不出这两个名字：
- * 用户取消勾选 `window` 之后再也勾不回来——默认值里有它、可选名单里没有它。
+ * `PIPE_TABLE` 里（前者靠 `isLogTarget` 判，后者是长输出的前置清理），但它们能被启用集合开关。
+ * 可选名单必须覆盖默认启用集合，否则取消勾选后无法通过卡片恢复。
  */
 export const ALL_FILTERS: readonly string[] = [
   ...new Set([...PIPE_TABLE.map((entry) => entry.filter), WINDOW_FILTER, HOOK_FILTER]),
@@ -211,7 +208,7 @@ export const ALL_FILTERS: readonly string[] = [
  * 前缀里那些**不往 stdout 写任何东西**的段：换目录、设环境变量、改 shell 选项、空操作。
  *
  * 名单刻意只收这几个，理由都来自「filter 看到的是整条复合命令的 stdout」这一事实：
- *   · `pushd` / `popd` 不在名单里——实测它们会把目录栈打到 stdout；
+ *   · `pushd` / `popd` 不在名单里——它们会把目录栈输出到 stdout；
  *   · `ls` / `echo` 之类更不在：它们的输出会混进被压的那一段，再按 cargo 的格式去解是硬伤。
  *
  * `set -x` 的 trace 走 stderr，不进被压的那股输出，所以 `set` 这一条是安全的。
@@ -230,13 +227,11 @@ function matchOf(segment: string, enabled: ReadonlySet<string>): string | undefi
  * 命中表且该行 filter 已启用才返回 filter 名；否则 `undefined`（这条不做 pipe 压缩）。
  *
  * **复合命令跳过前缀的静默设置段再判。** 表里每行都锚 `^`，按整条判时 `cd` 会把整行挡在
- * 门外——而 `cd /repo && cargo test` 是模型最常用的形状之一（真实账本里 `command_family='cd'`
- * 的 `reason='compound'` 一天 384 条），那些输出本来都该有 filter 可压。
+ * 门外——而 `cd /repo && cargo test` 是常见的复合命令形状，跳过静默设置段后才能匹配后续测试命令。
  *
- * 放宽只到「静默设置段」为止：跳过的段必须一个字节都不往 stdout 写，因为 filter 拿到的是
- * 整条复合命令的 stdout——前面有东西写进同一股输出，再按 cargo 的格式去解就是硬伤。所以
- * `ls -la && cargo test` 仍然不命中。首段本身命中时行为与早先完全一致（`cargo test && echo hi`
- * 照样压，实测那段 libtest 形状无损）。
+ * 放宽只到「静默设置段」为止：跳过的段必须不向 stdout 写输出，因为 filter 拿到的是
+ * 整条复合命令的 stdout；前面的非静默输出会混入后续过滤器的输入。所以
+ * `ls -la && cargo test` 仍然不命中。首段本身命中时，仍按原规则匹配。
  *
  * 拆分用 `splitCommand`（与改写层、窗口判据同一把尺子）：拆不开的形状（`$(...)`、真重定向、
  * 后台 `&`）退回按整条判，方向是保守的。

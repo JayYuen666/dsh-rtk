@@ -1,18 +1,11 @@
-// lib/stats-shape.ts 单测：运行时状态 schema 的字段集与接受/拒绝面，以及命名空间常量的跨产物同源。
+// lib/stats-shape.ts 测试运行时状态 schema、未知字段处理，以及宿主与客户端命名空间常量的一致性。
 //
-// 为什么单独有这份（而不是只经由 stats-reader 间接覆盖）：
+// `statsStatusSchema` 是独立打包的宿主与客户端之间的形状契约。`supported` 使用三态值，使客户端
+// 能区分不支持、探测失败和正常可用；缺失字段、错误类型和额外字段分别由拒绝或剥离行为处理。
 //
-//   1. `statsStatusSchema` 是宿主与客户端**各自打包**的两份产物之间唯一的形状契约。宿主多交
-//      一位、客户端不认识，线上只表现为卡片少一句话——`supported` 就是这么漏掉过一次（那时
-//      schema 只有四字段，卡片被迫用 `rtkVersion === null` 猜「没装」还是「太旧」）。
-//      宿主少交一位，客户端 `parseOrThrow` 会当场点名。两个方向都要有钉在 schema 上的用例。
-//
-//   2. `RTK_STATS_NAMESPACE` 在 `lib/stats-shape.ts` 与 `src/stats-reader.ts` 各有一份字面量
-//      （两份产物独立打包，无法跨产物 import），计划里把「改这里必须同步那边」写成人工纪律。
-//      人工纪律没有门禁——所以这里拿 descriptor 的名称去比常量，改漏一边当场红。
-//
-// 旧累计账本的落盘形状搬去了 `lib/legacy-stats.ts`（Insights 之后它只剩迁移输入这一种用途），
-// 它的形状断言连同「只读一次」的语义一起在 `test/stats-store.test.ts` 里。
+// `RTK_STATS_NAMESPACE` 同时出现在宿主注册和客户端 descriptor 中，测试通过 descriptor 比对
+// 防止两侧漂移。历史累计账本的迁移输入类型位于 `lib/legacy-stats.ts`，读取行为由
+// `test/stats-store.test.ts` 覆盖。
 import { describe, it } from "vitest";
 import assert from "node:assert/strict";
 
@@ -20,13 +13,13 @@ import { RTK_STATS_NAMESPACE, statsStatusSchema } from "../lib/stats-shape.ts";
 import type { StatsStatus } from "../lib/stats-shape.ts";
 import { STATS_DESCRIPTORS } from "../src/stats-reader.ts";
 
-/** 这些字面量在用例里各出现多次，提成常量（`sonarjs(no-duplicate-string)` 数到三次就红）。 */
+/** 高频字面量提取为常量，避免重复字符串触发 lint 规则。 */
 const RTK_PATH = "/opt/homebrew/bin/rtk";
 const RTK_VERSION = "rtk 1.4.0";
 const PREFIX_FORM = "prefix";
 const STATUS_FIELD = "supported";
 
-/** 一份形状完整的运行时状态。各用例只改动它关心的那一位，避免每条重抄五个字段。 */
+/** 形状完整的运行时状态；各用例只覆盖需要变化的字段。 */
 function statusOf(overrides: Partial<StatsStatus> = {}): StatsStatus {
   return {
     rtkPath: RTK_PATH,
@@ -38,7 +31,7 @@ function statusOf(overrides: Partial<StatsStatus> = {}): StatsStatus {
   };
 }
 
-/** 取拒绝路径，方便断言「红在哪一位」而不是只断言「红了」。 */
+/** 提取校验错误的字段路径，用于断言具体失败位置。 */
 function issuePaths(value: unknown): string[] {
   const parsed = statsStatusSchema.safeParse(value);
   assert.equal(parsed.success, false, `本该被拒，却通过了：${JSON.stringify(value)}`);
@@ -80,7 +73,7 @@ describe("statsStatusSchema 字段集", () => {
 
 describe("statsStatusSchema 拒绝面", () => {
   it("少 supported 一位就拒，且点名 supported", () => {
-    // 四字段形状 = 上一版宿主产物。客户端产物先发、宿主后升（或反过来）时，这一格会真的出现。
+    // 缺少 supported 的对象用于覆盖旧状态形状；该字段是三态就绪判断的必填项。
     const fourFields = {
       rtkPath: RTK_PATH,
       rtkVersion: RTK_VERSION,

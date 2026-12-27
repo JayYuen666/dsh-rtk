@@ -1,14 +1,11 @@
 /**
  * `lib/sqlite-face.ts` 的边界行为。
  *
- * 这个模块存在的理由不是「包一层」，而是让两个 store 都不必写断言就能拿到行类型（见它的
- * 文件头）。所以这里的用例只钉三件事：真实 `node:sqlite` 能不能赋值给这一面、
- * `openSqlite` 有没有把 options 原样递下去、以及 `errorFieldOf` 在四种「不是想要的形状」的
- * 输入下都回空串而不是抛。
+ * 测试覆盖真实 `node:sqlite` 与抽象接口的类型兼容、打开参数传递、省略 options 时的参数形状，
+ * 以及错误字段提取对非对象、null、undefined 和非字符串字段的处理。
  *
- * `openSqlite` 的两个分支（用注入的加载器 / 用真 `node:sqlite`）各走一次：前者保证单测能
- * 塞桩，后者保证默认路径真的加载得出来——**「省略而不是显式 undefined」那条契约只能由后者
- * 证**，因为桩无论收到哪种都看到 `undefined`。
+ * 注入加载器用于控制测试依赖；默认加载路径还需要真实导入 `node:sqlite`，以验证省略 options
+ * 时不会显式传入 `undefined`。
  */
 import assert from "node:assert/strict";
 import { DatabaseSync } from "node:sqlite";
@@ -20,7 +17,7 @@ import type { DatabaseFace, SqliteModule, StatementFace } from "../lib/sqlite-fa
 /** 每次构造驱动时收到的参数，用例开始时清空。 */
 const ctorArgs: (readonly unknown[])[] = [];
 
-/** 记下构造参数再转调真驱动：外壳必须每个方法都真的用到 `this`，否则撞 `class-methods-use-this`。 */
+/** 记录构造参数并转调真实驱动；方法保留实例接收者。 */
 class RecordingDatabase implements DatabaseFace {
   readonly #inner: DatabaseFace;
   public constructor(
@@ -56,15 +53,14 @@ describe("openSqlite", () => {
   it("省略 options 时省掉第二个实参（node:sqlite 对显式 undefined 会报错）", async () => {
     ctorArgs.length = 0;
     const db = await openSqlite(":memory:", undefined, () => Promise.resolve(RECORDING_MODULE));
-    // 桩分不出「省略」与「传了 undefined」，所以这里只钉「没传对象」这一半…
+    // 测试替身无法区分省略参数和显式传入 undefined；本用例断言调用参数中没有第二个实参。
     assert.deepEqual(ctorArgs, [[":memory:"]]);
     db.close();
   });
 
   it("不给加载器时真的 import node:sqlite，且不需要任何断言", async () => {
-    // …而真正承重的是这一条：默认参数是真实的 `import("node:sqlite")`，
-    // ① 赋值给 `ImportSqlite` 若类型不兼容，tsc 先红，用例根本跑不起来；
-    // ② 若实现把 `undefined` 显式递下去，这里当场抛 `The "options" argument must be an object.`。
+    // 默认加载路径会真实导入 node:sqlite；类型不兼容会在类型检查阶段失败，
+    // 显式传入 undefined 则会在运行时抛出参数类型错误。
     const db = await openSqlite(":memory:");
     const row = db.prepare("SELECT 1 AS one").get<{ readonly one: number }>() ?? { one: -1 };
     assert.equal(row.one, 1);
@@ -101,7 +97,7 @@ describe("errorFieldOf", () => {
   });
 
   it("非对象与 null 都回空串", () => {
-    // catch 拿到什么都有可能：字符串、数字、undefined。三类都不该让判读路径抛。
+    // 错误值可能是字符串、数字、null 或 undefined；这些输入都不应使字段提取抛出异常。
     assert.equal(errorFieldOf("boom", "code"), "");
     assert.equal(errorFieldOf(7, "code"), "");
     assert.equal(errorFieldOf(null, "code"), "");

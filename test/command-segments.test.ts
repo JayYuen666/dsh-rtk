@@ -98,8 +98,8 @@ describe("边界正确：fd 复制与真重定向", () => {
 });
 
 describe("边界正确：续行与末尾孤立反斜杠", () => {
-  it("末尾孤立的 `\\` 让命令不完整，放弃拆分", () => {
-    // 上一版会推进到字符串之外还报成功——调用方拿到的段数与 shell 看到的不是一回事
+  it("末尾孤立的反斜杠让命令不完整，放弃拆分", () => {
+    // 不完整的转义序列不能按普通命令继续拆分，否则段边界与 shell 语义不一致。
     assert.equal(splitCommand("echo a \\"), undefined);
     assert.equal(splitCommand("cargo test \\"), undefined);
   });

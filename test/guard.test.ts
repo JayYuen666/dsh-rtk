@@ -1,7 +1,7 @@
-// lib/guard.ts 单测：压完之后再过一道护栏，防止「压是压了、信息没了」。
+// guardCompressed 测试：覆盖压缩结果的收益、结构完整性、失败标记和计数对账规则。
 //
-// 判据全部按 **UTF-8 字节**算收益：模型可见面里混着中文测试名与 emoji，用 `String.length`
-// 会把 300 个汉字当成 300 字节，让明显没压下来的结果通过 minGainRatio，护栏整体偏松。
+// 收益按 UTF-8 字节计算；模型可见面包含中文测试名和 emoji，按 UTF-16 字符长度计算会使
+// 多字节文本的收益判断失真。
 import { describe, it } from "vitest";
 import assert from "node:assert/strict";
 import { guardCompressed } from "../lib/guard.ts";
@@ -56,7 +56,7 @@ describe("通用护栏", () => {
   });
 
   it("收益按字节算：中文内容不算压缩", () => {
-    // 60 行「测试失败」= 240 字符 / 720 字节；字符数算会以为压掉了，字节算才知道没压。
+    // 60 行固定中文内容为 240 个字符、720 个 UTF-8 字节；按字符数和字节数会得到不同结论。
     const cjk = "测试失败\n".repeat(60);
 
     assert.deepEqual(guardCompressed(opts(cjk, cjk)), { ok: false, reason: "low-gain" });
@@ -71,8 +71,7 @@ describe("通用护栏", () => {
   });
 
   it("字符数相同但字节数变大时判拒（判据必须按字节）", () => {
-    // 300 个 ASCII 字符 = 300 字节；100 个汉字 = 300 字节。字符数 100 < 300 看着像压了 67%，
-    // 字节数却一模一样——这一格是「按字符算」与「按字节算」唯一分叉的地方。
+    // 300 个 ASCII 字符和 100 个汉字均为 300 个 UTF-8 字节；字符数减少不代表字节收益。
     const ascii = "x".repeat(300);
     const cjk = "测".repeat(100);
 
@@ -90,9 +89,7 @@ describe("通用护栏", () => {
   });
 
   it("prettier 的伪造成功被这条规则兜住（违规输入 → 宣称已格式化）", () => {
-    // 实测 rtk 1.2.1：`rtk pipe -f prettier` 对下面这段违规输出只回一行
-    // `Prettier: All files formatted correctly`（1.2.1 源码里空列表分支直接打成功，
-    // 不看 `All matched files use Prettier` 那一行）。这一行能进表，靠的就是本条判据。
+    // Prettier 违规输出可能伴随成功文案；输入存在失败标记而输出宣称成功时，应判伪造成功。
     const violations =
       "Checking formatting...\n[warn] src/foo.ts\n[warn] Code style issues found".repeat(8);
 
@@ -204,7 +201,7 @@ describe("vcs 类查 hash 守恒", () => {
 
 describe("listing 类查折叠标记", () => {
   it("find 的 +180 more dirs 判拒", () => {
-    // 200 个目录名是 rtk find 的真实输入规模；输出只剩首条 + 折叠标记。
+    // 构造多个目录条目，使输出只剩首条和折叠标记。
     const many = Array.from({ length: 200 }, (_unused, index) => `./dir${String(index)}`).join(
       "\n",
     );
@@ -224,11 +221,9 @@ describe("listing 类查折叠标记", () => {
     });
   });
 
-  // 十二族折叠标记逐条打：这张表是数据，不逐条验一遍的话，少写一条正则没有任何门会红
-  // ——而它的失效形态正是「rtk 换了一种折叠写法，护栏静默放行」。输入刻意只有 3 个非空行
-  // （低于塌缩判据的下限 20），所以这一格只可能由标记命中，不会被行数判据兜住。
-  // 输入要够长（绕过 low-gain），但非空行数要低于塌缩判据的 20 行下限——
-  // 这样这一格只可能由标记命中。两条长行正好同时满足这两个条件。
+  // 折叠标记逐条覆盖；缺少任一标记正则时，对应输出可能被当作正常压缩结果。
+  // 输入使用两条长行，使字节收益满足要求，同时非空行数低于行数塌缩阈值，
+  // 因此该用例只由折叠标记命中。
   const SHORT_INPUT = `${"./very-long-directory-name-".repeat(20)}\n${"./another-long-one-".repeat(20)}\n`;
   const LISTING_MARKS: readonly (readonly [string, string])[] = [
     ["+190", "  +190"],
@@ -261,8 +256,8 @@ describe("listing 类查折叠标记", () => {
   });
 
   it("行数塌缩也判拒（有些折叠不带 +N 标记），但只对路径类 listing", () => {
-    // find/ls/git-status 的折叠可以不写 `+N`，所以补一条行数判据。
-    // grep/rg 刻意不走这条：真实 grep 输出常有 300→421 行的「变多」形态，行数判据会假阳。
+    // find、ls、git-status 的折叠可能不包含 +N 标记，因此增加行数塌缩判据。
+    // grep/rg 不使用该判据：文件头、行号和上下文可能使输出行数增加。
     const input = Array.from({ length: 40 }, (_unused, index) => `./entry${String(index)}`).join(
       "\n",
     );
@@ -275,8 +270,7 @@ describe("listing 类查折叠标记", () => {
   });
 
   it("行数本来很少时不按塌缩判（短输出没有统计意义）", () => {
-    // 5 行 → 2 行也是「不到一半」，但 5 行这种规模本来就是压缩后的正常摘要，
-    // 拿它判塌缩会把正常结果全部拒掉。下限存在的意义就是这一格。
+    // 短输出的行数变化不具备稳定的条目丢失含义，因此低于最小行数时不判塌缩。
     const input = "./a\n./b\n./c\n./d\n./e\n";
 
     assert.equal(guardCompressed(opts(input, "./a\n./b", "find")).ok, true);
@@ -293,9 +287,7 @@ describe("listing 类查折叠标记", () => {
   });
 
   it("log 的整段丢弃按行数塌缩判拒", () => {
-    // 实测 rtk 1.2.1：40 行 INFO 日志被 `rtk pipe -f log` 压成 4 行摘要
-    // （`Log Summary` + error/warn/info 三个计数），原文一行不剩。log 归 listing 类，
-    // 且进 LINE_COLLAPSE_FILTERS——否则这条折叠没有任何标记可认，护栏会静默放行。
+    // 日志过滤器可能将多行明细合并为摘要计数。该输出没有折叠标记，因此由行数塌缩规则识别。
     const input = Array.from(
       { length: 40 },
       (_unused, index) => `INFO request id=${String(index)} path=/api/x status=200`,

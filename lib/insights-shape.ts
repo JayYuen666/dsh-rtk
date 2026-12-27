@@ -72,7 +72,7 @@ const TotalsSchema = z.object({
   coveragePct: z.number(),
   /** **成功率**：成功数 / `attempts`（失败含 verify 拒绝、超时、pipe 非零退出）。 */
   successPct: z.number(),
-  /** 窗口内被跳过（低于阈值 / gate 拦截）的次数；与 `attempts` 不是同一个分母。 */
+  /** prefix 为进入闸门跳过统计的调用，pipe 为带 filter 且记录了跳过原因的候选；prefix 闸门跳过不计入 attempts，pipe 跳过是 attempts 的子集。 */
   skipped: z.int().nonnegative(),
   latencyAvgMs: z.number(),
   latencyMaxMs: z.number(),
@@ -107,9 +107,8 @@ const FilterRowSchema = z.object({
   /**
    * **这一行的覆盖面**：这一行压成/改写的次数 / 窗口内全部 bash 调用数。
    *
-   * 与 `Totals.coveragePct` 同一个分母（`bashCalls`），所以明细行加起来能对上总量那格。
-   * 第一版这里用的是 `attempts / bashCalls`（候选覆盖率），而总量用的是成功数——
-   * 同一个列名在两个层级指向不同分子，读者只会把「候选覆盖」当「成功覆盖」。
+   * 与 `Totals.coveragePct` 使用同一个分母（`bashCalls`），所以明细行的分子都是成功压缩或
+   * 改写次数。候选尝试数另由 `attempts` 表达，不能作为覆盖率分子。
    */
   coveragePct: z.number(),
   latencyAvgMs: z.number(),
@@ -190,9 +189,8 @@ export type LastEvent = z.infer<typeof LastEventSchema>;
 /**
  * 建议的一种。
  *
- * **这里只有参数，没有文案**：文案由客户端按 `kind` 查 `ui-messages` 组装。第一版把
- * 「filter x 收益偏低」这类中文句子拼在 service 里，en 宿主切到建议区就是整块中文——
- * 而界面语言是客户端才知道的事，service 不该替它决定。
+ * 本结构只携带参数，不携带面向用户的文案；客户端按 `kind` 和当前语言组装展示文本。
+ * 界面语言由客户端决定，service 不应固化某一种语言的句子。
  */
 const SuggestionParamsSchema = z.object({
   /** `low-yield-filter` / `unused-filter` / `potential-filter` 用。 */
@@ -219,7 +217,7 @@ export type SuggestionParams = z.infer<typeof SuggestionParamsSchema>;
 /**
  * 各形态的可用性。
  *
- * `prefix` 有八种状态而不是布尔：`missing`（没有 dsh 账本 = 这个 host 从没跑过 prefix）、
+ * `prefix` 的可用性使用状态联合而不是布尔：`missing`（没有 dsh 账本 = 这个 host 从没跑过 prefix）、
  * `unreadable`（文件在但打不开）、`schema`（能开但表/列不对，通常是 rtk 大版本变了）、
  * `readonly`（沙箱只读，拿不到 prefix 节省）、`ptc`（agent 使用 PTC 根，只暴露
  * `run_code`，没有可遮蔽的 bash）、`off`（配置关掉了命令改写）、`unmounted`（配置开着，
@@ -228,8 +226,7 @@ export type SuggestionParams = z.infer<typeof SuggestionParamsSchema>;
 /**
  * 不可用的原因码。
  *
- * 只给码、不给句子：句子要按界面语言拼（`ui-messages` 的 `availability*` 一组键）。
- * 第一版 service 直接拼中文，en 界面就会在页脚蹦出一段中文。
+ * 只给原因码、不给展示句子；文案由客户端按界面语言和 `ui-messages` 中的对应键组装。
  */
 export const AvailabilityReasonSchema = z.enum([
   "prefixReadonly",

@@ -1,5 +1,5 @@
-// 图表入口（`src/insights-chart.ts`）的单测：不碰宿主 `require.async`，用假加载器驱动
-// 结构核对、取消、日志与回收。真正的 ECharts 行为在 `test/insights-echarts.test.ts`。
+// insights-chart 入口测试：用假加载器覆盖结构校验、取消、日志和资源释放。
+// 真实 ECharts 配置行为由 insights-echarts.test.ts 覆盖。
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { MockInstance } from "vitest";
 
@@ -48,7 +48,7 @@ const PIE: PieSpec = {
 };
 
 const noop = (): void => {
-  // 测试里不关心可选的回收动作。
+  // 该夹具不验证可选的释放动作。
 };
 
 function handleWith(dispose: () => void = noop): ChartHandle {
@@ -80,7 +80,7 @@ function warnText(): string {
 describe("insights-chart entry", () => {
   beforeEach(() => {
     warn = vi.spyOn(console, "warn").mockImplementation(() => {
-      // 测试只断言日志，不打印。
+      // 该用例只断言告警调用，不输出日志。
     });
   });
 

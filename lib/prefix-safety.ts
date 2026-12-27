@@ -11,8 +11,8 @@ import { splitCommand } from "./command-segments.ts";
 /** 结构性拒绝的四种形态；`rewrite-gate` 把它们折进 `RewriteSkipReason`。 */
 export type StructuralReject = "empty-command" | "compound" | "detail-flag" | "already-rtk";
 
-// 详情意图 flag：rtk rewrite 不给它们任何豁免（`cargo test -- --nocapture` 照改），
-// 改完后 marker 与断言差异直接消失——实测 256B→43B、1190B→224B。
+// 详情意图 flag：带这些参数的命令需要保留完整测试输出；改写或过滤可能隐藏测试标记与断言差异，
+// 因此由本包提前拒绝 prefix 改写。
 //
 // 两条边界都要：`-v` 前面得是空白（否则 `--version` 的第二个 `-` 会让它命中），
 // 后面也得是空白或行尾（否则 `-vx` 这种组合短选项会被误判成详情意图）。
@@ -102,15 +102,11 @@ function hasExecBit(mode: number): boolean {
 /**
  * 「这个文件算不算可执行」——平台语义在这里分叉，所以单独抽出来。
  *
- *   · **POSIX**：看 mode 的执行位（`0o111`）。不用 `accessSync(X_OK)`，理由两条：它对
- *     **目录**也成立（早先就因此把目录当成了二进制），且它把「当前进程是不是 root」这种
- *     运行环境带进了判定——同一份目录树换个 uid 就该有同一个答案。mode 位是文件自己的事实。
- *   · **win32**：NTFS 没有 POSIX 执行位，`chmodSync(file, 0o644)` 之后 `accessSync(X_OK)`
- *     照样通过（Node 在 win32 上只判「存在且可读」）。那条平台上的约定是「扩展名对 +
- *     文件存在」，执行位不是判据。
+ *   · POSIX 检查 mode 中的执行位，不使用 `accessSync(X_OK)`：目录也可能具备搜索位，且
+ *     `access` 会引入当前进程 uid 等运行环境因素；mode 位表达的是文件自身权限。
+ *   · Windows 不依赖 POSIX 执行位，采用“扩展名匹配且路径是文件”的平台约定。
  *
- * 抽出来的第二个理由是可测：两条 policy 都能在任何平台上直接跑，测试不必再按宿主 OS 做
- * 平台门控（早先那条「无执行位就不算」在 Windows 上恒假，只能整条移出收集面）。
+ * 平台策略通过参数注入，可在任意宿主系统上测试对应分支，不需要按当前操作系统跳过用例。
  */
 export function executableOf(platform: NodeJS.Platform): (full: string) => boolean {
   if (platform === "win32") {
@@ -133,31 +129,14 @@ export function executableOf(platform: NodeJS.Platform): (full: string) => boole
 }
 
 /**
- * 在 PATH 上找**可执行文件**；找不到返回 `undefined`（调用方据此整层不装）。
+ * 在 PATH 上查找可执行文件；找不到时返回 `undefined`，由调用方决定是否安装 prefix 层。
  *
- * 两判都要，缺一条就会把目录当成二进制：
- *   · 可执行判定（见 `executableOf`）——**目录也能通过 `accessSync(X_OK)`**（POSIX 上目录的
- *     搜索位就是 X）。实测把一个目录命名成 `rtk` 放进 PATH，旧实现把它当成了 rtk。
- *   · `statSync().isFile()` 回答「它到底是不是文件」——两条 policy 里都带着这一判。
- * 少了第二条的后果是静默的：装配期门禁误判「rtk 装好了」，遮蔽层照装，而每次改写 spawn 那个
- * 目录都拿 `EACCES`、fail-open 原样执行；`status().rtkPath` 报出那条伪路径，版本探测又探不到
- * （`supported === null`），于是卡片既不报「没装」也不报「版本过低」——看着一切正常，压缩从不生效。
+ * 查找同时要求路径是普通文件并满足对应平台的可执行判定，避免把同名目录识别为二进制。
+ * 若只检查权限或扩展名，装配可能把目录当成 rtk；后续子进程失败会走原样执行路径，状态和
+ * 版本探测也无法准确报告原因。
  *
- * `platform` 可注入只为可测：win32 的三档后缀在 POSIX 机器上永远走不到，若把平台判定
- * 焊死在 `process.platform` 上，那一条分支在本仓覆盖率统计里永远是半条，只能靠降低目标
- * 或 ignore 注释糊过去——两样这个工作区都不做。
- *
- * `executable` 的缺省跟着**宿主**（`process.platform`）而不是 `platform` 参数：这两个参数
- * 回答的是两个不同的问题。`platform` 说「目标平台上的 rtk 叫什么名字」（`.exe`/`.cmd`/裸名，
- * 那条机器上 PATH 的约定）；`executable` 说「我脚下这个文件系统怎么算可执行」（POSIX 看
- * mode 位、NTFS 只看存在）。让后者跟着前者走，等于在 POSIX 机器上假装 win32 时用 NTFS 的
- * 规则去读 APFS——名字档位测对了，可执行判定却是任何一台真机都不会有的组合。
- *
- * `executable` 的缺省读的是**模块加载时**记下的宿主平台（`HOST_EXECUTABLE`），不是调用那一刻的
- * `process.platform`。这一位有真实牙齿：`process.platform` 是 `configurable` 的，测试里
- * 可能把它改掉；若缺省跟着调用那一刻读，运行期伪造平台就会让可执行判定落到另一个文件系统
- * 语义上（POSIX 的 mode 位对 NTFS、或反过来），任何一台真机都不会有这个组合。实测复现过：
- * 伪造 win32 加载模块、再把平台改成 linux，`findOnPath("fakebin")` 对一个 0644 文件返回 `undefined`。
+ * `platform` 用于选择候选后缀，`executable` 用于判断当前文件系统上的可执行性，二者回答的问题
+ * 不同。缺省可执行判定在模块加载时绑定宿主平台；测试可注入平台和文件系统判断，覆盖各分支。
  */
 const HOST_EXECUTABLE: (full: string) => boolean = executableOf(process.platform);
 

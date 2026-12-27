@@ -1,11 +1,7 @@
-// lib/rtk-hook.ts 单测：配置正文、载荷形状、环境隔离、回执解析。
+// lib/rtk-hook.ts 测试 Hook 配置、载荷形状、环境隔离和回执解析。
 //
-// 四块各有一条「为什么必须是这个形状」的依据，全部来自 rtk 自己的源码或实测：
-//   1. `pipelineToml` 的每一段位置都对应一个加载器约束（顶层 `extends` 会被判 E001、
-//      只 extends 会继承一条带 `is_rtk_command = false` 的规则而不发任何东西）；
-//   2. `buildHookPayload` 的 `tool_name` 必须是 `Bash`（小写落到 Subject::Any → 零输出）；
-//   3. `hookEnvOf` 的八个键各挡一处副作用（配置读错、账本混行、全局状态被删）；
-//   4. `parseHookOutput` 的「不发」与「发了但没那句」都必须是 undefined —— 空串不是压缩结果。
+// 覆盖内容包括：pipeline 配置字段与内置规则、Bash 工具载荷字段、配置与数据库路径隔离，
+// 以及无输出、非 JSON、字段缺失和空 stdout 等回执形态。
 import { describe, it } from "vitest";
 import assert from "node:assert/strict";
 
@@ -31,8 +27,7 @@ describe("pipelineToml", () => {
   });
 
   it("自带一条 shell 规则，且 when 里排除 rtk 自己的命令", () => {
-    // 只 extends 时继承来的 term-default 带 `is_rtk_command = false`，实测三种载荷全不发；
-    // 而 `is_rtk_command` 是真值时整条规则不命中（rtk 用它避免对已处理的输出再压一遍）。
+    // 内置规则显式排除 rtk 自身命令，避免对已经处理过的输出重复执行。
     const toml = pipelineToml();
 
     assert.ok(toml.includes("[[hook.after_tool.shell]]"), "必须自带 shell 规则");
@@ -42,7 +37,7 @@ describe("pipelineToml", () => {
 
   it("链是 ansi + progress + dedup，且刻意不含 cap 与 base64-elide", () => {
     // cap：切段归本包的头尾窗口，两处都切会让省略量对不上、护栏还会看见两种省略标记。
-    // base64-elide：`Recovery::None`，省下的空间换不可逆的损失；实测去掉它压缩结果逐字节相同。
+    // base64-elide 会丢弃无法恢复的内容；当前 pipeline 不启用该处理，以保留原始文本。
     const toml = pipelineToml();
     const use = /use = \[(?<chain>.*)\]$/mu.exec(toml)?.groups?.["chain"] ?? "";
 
@@ -52,8 +47,7 @@ describe("pipelineToml", () => {
   });
 
   it("min_size 取 256 而不是出厂的 512", () => {
-    // 本包只在这条输出已经过了 `minBytes` 之后才来问，再叠一道 512 会让「200 行重复告警」
-    // 那种形状（6,200 B）永远拿不到压缩。
+    // 插件前置字节阈值与 rtk pipeline 的 min_size 是两层独立门槛；较小的重复输出仍需能进入处理。
     assert.ok(pipelineToml().includes("min_size = 256"));
   });
 
@@ -84,14 +78,12 @@ describe("buildHookPayload", () => {
 
     assert.equal(payload.tool_input.command, CARGO_BUILD);
     assert.equal(payload.tool_response.stdout, TWO_LINES);
-    // stderr 给空串而不是省略：`process_shell` 把两段的字节数相加比 `min_size`，
-    // 缺字段时 `.unwrap_or("")` 也走同一支，但显式给空串能让「这条路径只处理 stdout」写在纸面上。
+    // stderr 显式提供空字符串，使载荷字段完整，并明确当前 Hook 处理的是 stdout 正文。
     assert.equal(payload.tool_response.stderr, "");
   });
 
   it("中文与 emoji 原样进 JSON（不转义成 unicode 转义串）", () => {
-    // `JSON.stringify` 默认不转义非 ASCII，这里钉住它：转义会让字节数翻几倍，
-    // 而 `min_size` 与 `never_worse` 都是按字节比的。
+    // JSON 序列化保留非 ASCII 字符；字节阈值按 UTF-8 字节计算，转义形式会改变载荷大小。
     const payload = buildHookPayload({ command: CARGO_BUILD, stdout: "构建失败 🚨" });
 
     assert.ok(payload.includes("构建失败 🚨"));
@@ -155,7 +147,7 @@ describe("parseHookOutput", () => {
   });
 
   it("空 stdout 给 undefined：那是「没东西可改」，不是「压成了空」", () => {
-    // 这一条是承重的：把空串当成功会让整段输出从模型眼前消失。
+    // 空 stdout 表示没有可替换内容，不能作为压缩成功结果返回，否则原输出可能被空内容覆盖。
     assert.equal(parseHookOutput(wrapped("")), undefined);
   });
 

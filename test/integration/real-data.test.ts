@@ -29,8 +29,7 @@ const cleanups = makeCleanups();
 const mode = rtkTestMode();
 
 /**
- * 同一个文件里两个 describe 各探一次太贵：Windows 上起一次真进程要几秒（刚解出来的 exe
- * 还得过一遍 AV 扫描），而第二次探的是同一个答案，所以整个文件只探一次。
+ * 外部进程探测可能较慢，且同一文件内各 describe 的探测结果相同，因此只执行一次并缓存。
  */
 let probeOf: Promise<string | undefined> | undefined;
 
@@ -45,7 +44,7 @@ interface RunResult {
   readonly stderr: string;
 }
 
-/** hook 自己的预算：探一次真进程要几百毫秒，Windows 上要几秒，而 vitest 默认只有 10s。 */
+/** 外部探针使用独立超时，避免慢启动的进程耗尽测试默认超时。 */
 const HOOK_TIMEOUT_MS = 60_000;
 
 /** cargo 探针的预算：够慢机器回一句版本，又不至于把整条 hook 拖成「hook 超时」。 */
@@ -255,7 +254,7 @@ describe("真 cargo 大输出：失败题头对账与原文落盘", () => {
     }
   });
 
-  it("15 个失败测试的 113KB stdout：rtk 压缩、题头补对账、官方 spill 保存全文", async () => {
+  it("15 个失败测试的大 stdout：rtk 压缩、题头补对账、官方 spill 保存全文", async () => {
     const original = await cargoFailureOutput();
     const spillRoot = tempDir("rtk-spill-cargo-");
     const subprocess = realSubprocess();

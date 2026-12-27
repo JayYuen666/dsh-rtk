@@ -1,8 +1,7 @@
 // lib/rewrite-cache.ts 单测：命中、缓存「原样」结论、超容量逐出最久未用、get 刷新新鲜度。
 //
-// 这一层存在的原因是**成本**：`rtk rewrite` 是每条 bash 命令的固定支出（node spawnSync
-// 20 次均值 54.2ms），而 agent 循环里 `git status` / `cargo test` 会反复跑同一条命令。
-// 缓存的是**结论**（含「这次不改写」），所以一条坏命令也只 spawn 一次。
+// rewrite-cache 用于降低重复命令的子进程开销。缓存对象包含“不改写”等确定性结论，
+// 使相同输入不需要重复执行 rtk rewrite。
 import { describe, it } from "vitest";
 import assert from "node:assert/strict";
 import { createRewriteCache } from "../lib/rewrite-cache.ts";

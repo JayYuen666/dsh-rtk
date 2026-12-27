@@ -1,9 +1,6 @@
-// lib/insights-page-logic.ts 单测：页面状态、请求形状、图上放什么、表格怎么格式化。
-//
-// 这一层是 DOM-free 的（只有 import type 与 lib 内的纯函数），所以可以在这里把「切页签会不会
-// 重置窗口」「稀疏时退不退回柱状」「分母为 0 时显示 0% 还是空」这些事逐条钉住，而不需要渲染。
-//
-// 期望值一律自己写死，不从实现里那几张常量表派生：从被测的表推期望，两边一起错就一起绿。
+// insights-page-logic 测试覆盖页面状态、请求参数、图表形态和表格格式化。
+// 该模块不依赖 DOM，可直接验证页签切换、稀疏数据图表形态和零分母显示。
+// 期望值独立写死，不从实现中的常量表派生，避免同一错误同时出现在实现和期望中。
 import { describe, it } from "vitest";
 import assert from "node:assert/strict";
 
@@ -83,7 +80,7 @@ function point(key: string, savedTokens: number, savingsPct: number): SeriesPoin
   };
 }
 
-/** 六项总量：每一项都能一眼认出是哪一个（值互不相同），顺序错了就对不上。 */
+/** 六项总量的取值互不相同，用于识别字段映射、单位和排列顺序。 */
 const TOTALS: Totals = {
   bashCalls: 120,
   attempts: 40,
@@ -137,7 +134,7 @@ describe("页面状态", () => {
       granularity: "week",
       scope: "all",
     });
-    // 换形态：窗口与粒度都留在原地——切页签时把它们重置，会让人以为数据没了。
+    // 切换统计形态时保留时间窗口和粒度，避免页面参数被意外重置。
     assert.deepEqual(requestOf(withForm(wide, "pipe")), {
       form: "pipe",
       rangeDays: 30,
@@ -254,7 +251,7 @@ describe("图的形态与取数", () => {
     const series = [point(YESTERDAY, 700, 70), point(TODAY, 300, 30)];
     assert.deepEqual([...savedValuesOf(series)], [700, 300]);
     assert.deepEqual([...savingsValuesOf(series)], [70, 30]);
-    // 日 / 周只给 `MM-DD`，月给 `YYYY-MM`——一个季度内年份不变，写全会两两重叠。
+    // 日、周桶的横轴标签使用 MM-DD；月桶使用 YYYY-MM。
     assert.deepEqual([...chartLabelsOf(series, "day")], ["11-14", "11-15"]);
     assert.deepEqual([...chartLabelsOf(series, "week")], ["11-14", "11-15"]);
     assert.deepEqual([...chartLabelsOf(series, "month")], [YESTERDAY, TODAY]);
@@ -291,9 +288,9 @@ describe("kpi 行", () => {
       rows.map((row) => row.key),
       ["rewrites", "trigger", "saved", "savings", "latency", "skipped"],
     );
-    // 触发率 = attempts / bashCalls = 40 / 120 = 33.3%；4000 走短写 → `4.0k`；
-    // 百分比整数不带小数点；跳过次数取 totals.skipped。期望值独立写死，不从实现反推。
-    // 单位拆到 `unit`，设计稿里单位比数值小一档；数值格只留数字。
+    // 触发率为 attempts / bashCalls，即 40 / 120 = 33.3%；4000 格式化为 4.0k。
+    // 整数百分比不保留小数；跳过次数取 totals.skipped。
+    // 单位作为独立字段返回，数值字段只包含格式化后的数字。
     assert.deepEqual(
       rows.map((row) => row.value),
       ["12", "33.3", "4.0", "80", "12", "7"],
@@ -315,7 +312,7 @@ describe("kpi 行", () => {
     assert.ok(zeroSaved !== undefined);
     assert.equal(zeroSaved.value, "0");
     assert.equal(zeroSaved.unit, undefined);
-    // attempts=0 时 hasLatencyOf 为 false，耗时不编造 0 ms，显示占位并且没有单位。
+    // attempts 为 0 时没有延迟样本，耗时显示占位符，不返回 0 ms 或单位。
     const noLatency = kpiRowsOf(
       { ...TOTALS, attempts: 0, latencyAvgMs: 0, latencyMaxMs: 0 },
       "pipe",
@@ -324,7 +321,7 @@ describe("kpi 行", () => {
     assert.ok(noLatencyCell !== undefined);
     assert.equal(noLatencyCell.value, "—");
     assert.equal(noLatencyCell.unit, undefined);
-    // 试过但没量到耗时（attempts>0、两个延迟都为 0）同样给占位：0 ms 会被读成「很快」。
+    // 有尝试记录但延迟字段均为 0 时，同样视为缺少延迟样本，避免把未测量解释成耗时为零。
     const untimed = kpiRowsOf({ ...TOTALS, attempts: 5, latencyAvgMs: 0, latencyMaxMs: 0 }, "pipe");
     assert.equal(untimed.at(4)?.value, "—");
     // bashCalls=0 时触发率的分母不存在，给 0% 而不是 NaN。
@@ -388,11 +385,11 @@ describe("kpi 行", () => {
     assert.equal(latencyLabelKeyOf("pipe"), "latencyLabelPipe");
   });
 
-  it("没有延迟样本时整行不画：0 ms 会被读成「很快」，而它其实是「没量到」", () => {
-    // 三种成因分开钉，它们都会让 `formatDuration` 给出 `0 ms`：
-    //   ① 一次都没尝试过（attempts=0）；
-    //   ② 试过但这一路不计时（pipe 的跳过事件不带 latency，两个延迟都是 0）；
-    //   ③ 均值那格是 0 而峰值有值 —— 这仍然算量到了，不能连峰值一起吞掉。
+  it("没有延迟样本时整行不画：缺少测量不能显示为 0 ms", () => {
+    // 以下情况可能产生零值，但语义不同：
+    // 1. 没有尝试记录；
+    // 2. 有尝试但该统计路径不记录延迟；
+    // 3. 平均延迟为 0 但峰值有值，此时仍存在有效样本。
     assert.equal(hasLatencyOf({ ...TOTALS, attempts: 0 }), false);
     assert.equal(hasLatencyOf({ ...TOTALS, attempts: 5, latencyAvgMs: 0, latencyMaxMs: 0 }), false);
     assert.equal(hasLatencyOf({ ...TOTALS, latencyAvgMs: 0 }), true);
@@ -465,8 +462,7 @@ describe("kpi 涨跌标注", () => {
 
 describe("设置卡的两格今日摘要", () => {
   it("顺序固定改写在前、压缩在后，不按启用形态过滤", () => {
-    // 理由写在实现里：这两格报的是**记录**而不是**配置**。按 `enabledForms` 过滤的话，
-    // 用户关掉压缩那一格就消失，看起来像「压缩没记过账」，其实只是没开。
+    // 卡片摘要展示已记录的统计，不按当前启用形态过滤；关闭某形态不应使历史记录消失。
     const rows = cardKpiRowsOf({ prefix: today(3, 100, 12.5), pipe: today(4, 200, 50) });
     assert.deepEqual(
       rows.map((row) => row.key),
@@ -506,7 +502,7 @@ describe("设置卡的两格今日摘要", () => {
   });
 
   it("今天这条形态没被用过时判 idle，不印三个 0", () => {
-    // 真机反馈原话「没有的就不要显示避免误导」：0 会被读成「跑了但一分钱没省」。
+    // 没有调用、尝试和节省数据时显示空闲状态，避免把零值解释为存在调用但没有收益。
     const rows = cardKpiRowsOf({ prefix: today(0, 0, 0), pipe: today(0, 0, 0) });
     assert.deepEqual(
       rows.map((row) => row.idle),
@@ -682,7 +678,7 @@ describe("页脚的 rtk 自账对账", () => {
     );
   });
 
-  it("两个数都是 0 时给设计稿那一句「对账一致」", () => {
+  it("两个数都是 0 时返回对账一致文案", () => {
     assert.deepEqual(
       rtkSelfLinesOf(selfOf("prefix", { parseFailures: 0, recovered: 0, oversized: 0 })),
       [{ messageKey: "rtkSelfAgree", values: {} }],
@@ -756,7 +752,7 @@ describe("页脚的 rtk 自账对账", () => {
     );
   });
 
-  it("recall_events 按次数与 token 出（1.3.0 的取回成本）", () => {
+  it("recall_events 按事件次数与 token 用量展示", () => {
     const lines = rtkSelfLinesOf(
       selfOf("prefix", {
         parseFailures: 0,
@@ -830,8 +826,7 @@ describe("最近一条事件", () => {
   });
 
   it("成功那两支用短模板（reason 只是把 status 再说一遍），跳过与失败保留原因", () => {
-    // 「已改写 · cargo test · rewritten · 输入 medium」里 status 与 reason 说的是同一件事，
-    // 印出来像卡住了；跳过与失败的原因才真的带信息（too-small / guard:…）。
+    // 成功事件的 status 与 reason 语义重复，使用简短模板；跳过和失败原因提供额外信息。
     assert.equal(lastEventLineOf({ ...EVENT, status: "compressed" })?.templateKey, "whyLastPlain");
     assert.equal(lastEventLineOf({ ...EVENT, status: "rewritten" })?.templateKey, "whyLastPlain");
     assert.equal(lastEventLineOf({ ...EVENT, status: "skipped" })?.templateKey, "whyLast");
@@ -876,7 +871,7 @@ describe("最近一条事件", () => {
     assert.equal(lastEventLineOf({ ...EVENT, ts: older }, now)?.dateText, "11-18");
   });
 
-  it("结局带色调：成功绿、跳过黄、失败红（跳过不是失败，它代表策略在按规则工作）", () => {
+  it("结局带色调：成功、跳过和失败使用不同状态色", () => {
     assert.equal(lastEventLineOf({ ...EVENT, status: "compressed" })?.tone, "ok");
     assert.equal(lastEventLineOf({ ...EVENT, status: "rewritten" })?.tone, "ok");
     assert.equal(lastEventLineOf({ ...EVENT, status: "skipped" })?.tone, "skip");
@@ -1019,7 +1014,7 @@ describe("明细行的数值单元", () => {
 describe("空窗口判据", () => {
   it("一次调用都没有才算空；只要有过调用就不是", () => {
     assert.equal(isEmptyWindow({ ...TOTALS, bashCalls: 0, attempts: 0, savedTokens: 0 }), true);
-    // 有调用但没省下任何 token：不是空窗口，那是「一直在试但没收益」，必须照常显示。
+    // 存在调用但没有节省时仍属于有数据窗口，应显示零收益而不是空窗口。
     assert.equal(isEmptyWindow({ ...TOTALS, bashCalls: 3, attempts: 3, savedTokens: 0 }), false);
     assert.equal(isEmptyWindow(TOTALS), false);
   });

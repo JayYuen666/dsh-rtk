@@ -1,8 +1,6 @@
-// lib/rtk-version.ts 单测：三段解析（含溢出与读不懂）、支持面比较、阈值同源，
-// 以及装配期探测的三条失败路径（读不到 / 读不懂 / 读取本身抛错）。
+// lib/rtk-version.ts 测试三段版本解析、支持范围、版本指纹和探测失败归一。
 //
-// 「阈值同源」那条不写死具体下限：期望值从 MIN_RTK_VERSION 走一遍 parse → format 回到原字符串，
-// 这样抬下限时不会被一份独立的字面量挡住。
+// 阈值自洽用例从 MIN_RTK_VERSION 生成期望值，避免在测试中另维护一份相同的版本字面量。
 import { describe, it } from "vitest";
 import assert from "node:assert/strict";
 import {
@@ -10,8 +8,10 @@ import {
   isRtkVersionSupported,
   formatRtkVersion,
   probeRtkVersion,
+  rtkBinaryFingerprint,
   MIN_RTK_VERSION,
 } from "../lib/rtk-version.ts";
+import type { RtkProbe } from "../lib/rtk-version.ts";
 
 describe("parseRtkVersion", () => {
   it("解析 rtk 1.2.0", () => {
@@ -22,7 +22,7 @@ describe("parseRtkVersion", () => {
     assert.deepEqual(parseRtkVersion("1.0.0"), { major: 1, minor: 0, patch: 0 });
   });
 
-  it("带预发布后缀也解析（rc 与正式版 CLI 面无差异）", () => {
+  it("带预发布后缀也解析（预发布标识不参与三段数字比较）", () => {
     assert.deepEqual(parseRtkVersion("rtk 1.2.0-rc.1"), { major: 1, minor: 2, patch: 0 });
   });
 
@@ -66,6 +66,26 @@ describe("阈值同源", () => {
 
   it("格式化的三段都是十进制字面量（不含 e 记法）", () => {
     assert.equal(formatRtkVersion({ major: 10, minor: 0, patch: 3 }), "10.0.3");
+  });
+});
+
+describe("rtkBinaryFingerprint", () => {
+  const probe: RtkProbe = {
+    raw: "rtk 1.4.0",
+    version: { major: 1, minor: 4, patch: 0 },
+    supported: true,
+  };
+
+  it("合并可执行路径与版本原始输出", () => {
+    assert.equal(
+      rtkBinaryFingerprint("/usr/local/bin/rtk", probe),
+      "/usr/local/bin/rtk\u0000rtk 1.4.0",
+    );
+  });
+
+  it("路径或版本缺失时保留空段", () => {
+    assert.equal(rtkBinaryFingerprint(undefined, undefined), "\u0000");
+    assert.equal(rtkBinaryFingerprint("/usr/local/bin/rtk", undefined), "/usr/local/bin/rtk\u0000");
   });
 });
 

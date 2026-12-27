@@ -261,7 +261,7 @@ describe("insights response schema", () => {
     assert.equal(InsightsResponseSchema.safeParse(broken).success, false);
   });
 
-  it("拒绝未知 availability 状态（布尔化会把「怎么修」丢掉）", () => {
+  it("拒绝未知 availability 状态（布尔化会丢失故障原因）", () => {
     const raw = response();
     const broken = {
       ...raw,

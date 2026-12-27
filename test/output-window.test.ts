@@ -141,12 +141,8 @@ describe("isReadingTarget：模型的阅读材料", () => {
 });
 
 describe("复合命令：按段判，不按首词判", () => {
-  // 缺陷的形状：两个判据都只取整条命令的**首词**，于是 `cd X && cat build.log` 的首词是
-  // `cd`——既不算日志也不算阅读材料，两条压缩路一起放过它。日志那份白丢一次窗口机会
-  // （实测 55,213 B 的日志一个字没压），阅读材料那份更糟：`cd X && cat src/app.ts` 因为
-  // 「既不是日志也不是阅读材料」而落进清理链，`dedup` 把连续 200 行相同折成 `[x200]`
-  // （实测 8,044 B 源码 → 360 B），模型读到的是残件——这正是「阅读材料一律不碰」那条
-  // 硬规矩要防的形状，而它在复合命令上从来没生效过。
+  // 复合命令按段分类，避免只看首词导致日志未被窗口化，或源码阅读内容进入重复行折叠。
+  // 阅读材料的正文必须完整保留。
   it("日志在后一段时命中（`cd X && cat build.log` 该被窗口化）", () => {
     for (const command of [
       "cd /tmp && cat build.log",
@@ -172,9 +168,8 @@ describe("复合命令：按段判，不按首词判", () => {
     }
   });
 
-  it("日志与阅读材料同时出现时按日志算（这条不改变今天的行为）", () => {
-    // `cat src/app.ts && cat build.log` 在改动前就是 log=true（首词是 cat、操作数里有
-    // `build.log`），改动后仍是 log=true（后一段是日志）。有日志可压时压日志，是既有裁决。
+  it("日志与阅读材料同时出现时按日志处理", () => {
+    // 同一条复合命令包含日志目标时，窗口化路径优先；该用例固定当前优先级。
     assert.equal(isLogTarget("cat src/app.ts && cat build.log"), true);
     assert.equal(isReadingTarget("cat src/app.ts && cat build.log"), false);
   });
@@ -194,7 +189,7 @@ describe("复合命令：按段判，不按首词判", () => {
   });
 });
 
-/** 造 `count` 行文本，行内容 `line N`（提到模块级：每次 describe 重建一份是纯浪费）。 */
+/** 构造指定行数的测试文本。 */
 const linesOf = (count: number): string =>
   Array.from({ length: count }, (_unused, index) => `line ${String(index)}`).join("\n");
 

@@ -9,18 +9,18 @@ import { CJK_RESIDUE } from "./cjk-residue.ts";
 
 describe("中文残留字符类 CJK_RESIDUE", () => {
   it("四个区段各命中码点首尾", () => {
-    // 中文标点区段（旧写法整段漏掉）
+    // 中文标点区段边界。
     assert.match("\u3002", CJK_RESIDUE, "。 U+3002  Ideographic Full Stop");
     assert.match("\u303F", CJK_RESIDUE, "U+303F 区段末");
-    // 扩展 A（旧写法整段漏掉）
+    // CJK 扩展 A 边界。
     assert.match("\u3400", CJK_RESIDUE, "U+3400 Extension A 首");
     assert.match("\u4DBF", CJK_RESIDUE, "U+4DBF Extension A 末");
-    // 基本区：两枚旧写法的差别就在这一段末尾
+    // 基本区首尾及旧范围之外的相邻码点。
     assert.match("\u4E00", CJK_RESIDUE, "一 U+4E00 基本区首");
     assert.match("\u9FA5", CJK_RESIDUE, "龥 U+9FA5 旧写式的末位");
     assert.match("\u9FA6", CJK_RESIDUE, "U+9FA6 旧写式放过的那一段");
     assert.match("\u9FFF", CJK_RESIDUE, "U+9FFF 基本区末");
-    // 全角形式（旧写法整段漏掉）
+    // 全角形式区段。
     assert.match("\uFF0C", CJK_RESIDUE, "， U+FF0C 全角逗号");
     assert.match("\uFFEF", CJK_RESIDUE, "U+FFEF 区段末");
   });

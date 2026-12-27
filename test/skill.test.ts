@@ -1,9 +1,7 @@
-// lib/skill.ts 单测：三件事——文案入口把正文与说明原样交给 shared、skill 服务缺席时只回
-// false（不抛、不挡装配）、以及注册的撤销权真的挂在调用方给的 effect 上。
+// lib/skill.ts 测试文案透传、注册失败降级和 effect 撤销绑定。
 //
-// 为什么这些用例值钱：`registerUsageSkill` 的失败形态**全部是静默的**。服务缺席 → 回 false、
-// 宿主 register 抛错 → 回 false、effect 挂不上 → 回 false。也就是说「skill 没注册上」在
-// 装配日志里零痕迹，只有模型侧少一条目录条目。所以判据必须钉在「调了谁、传了什么」上。
+// skill 服务缺失或宿主注册抛错时，注册流程返回 false，不向调用方抛出异常。成功路径需要断言
+// 传给宿主的内容、source 默认值以及 effect 中绑定的撤销函数。
 import { describe, it } from "vitest";
 import assert from "node:assert/strict";
 
@@ -40,10 +38,10 @@ function registryStub(): {
       get: (name: string): unknown => (name === "skills" ? skills : undefined),
       effect: (execute: () => () => void, label?: string): unknown => {
         effects.push(label ?? "");
-        // 交回去的 disposer 不在这里执行：撤销的时机属于插件 fiber，与注册那一刻无关。
+        // 注册时只执行注册函数；disposer 的调用时机由插件生命周期决定。
         execute();
         return () => {
-          // 撤销时机归插件 fiber：这条替身只在 `registerSkill` 交回 effect 时被调用一次。
+          // noop
         };
       },
     } as { get: (name: string) => unknown },

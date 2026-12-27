@@ -1,33 +1,23 @@
 /**
- * 用 rtk 的 pipeline 引擎做「输出卫生」，切段仍交给本包的头尾窗口。
+ * 使用 rtk 的 pipeline 引擎清理输出，行级截断仍由本包的头尾窗口负责。
  *
- * 为什么要这一步：`lib/output-window.ts` 只会按行数切头尾，它不认识 ANSI 转义、不认识
- * `\r` 进度条、也不知道 40 行一模一样的 `WARNING` 只是一条信息。那三件事 rtk 的 method
- * 链（`ansi` / `progress` / `dedup` / `base64-elide`）做得很好，而它们**只能**从
- * `rtk hook <agent>` 这条入口到达——`rtk pipe` 是编译期写死的 27 个 filter，不读 pipeline。
+ * 本地窗口按行数处理，不识别 ANSI 转义、回车刷新的进度条或连续重复的警告；这些形状由
+ * rtk hook 的 `ansi`、`progress`、`dedup` 等方法处理。`rtk pipe` 使用内置过滤器，不读取
+ * 本包生成的 pipeline 配置。
  *
- * 实测（792 行 / 32,550 B 的构建日志，`RTK_CONFIG_DIR` 指向本文件写出的那份配置）：
- * 只窗口 → 10,366 B；先过这条链再窗口 → 9,228 B（再省 11%）；而 200 行重复警告那种形状
- * （低于窗口阈值、窗口一个字节都不动）→ 6,200 B 压到 81 B。
+ * 装配 rtk hook 载荷时需要遵守以下协议：
  *
- * 三条硬约束（都来自 rtk 自己的源码，不是推测）：
+ * 1. `tool_name` 使用 `Bash`；小写名称可能无法命中 rtk 的 shell 工具规则。
+ * 2. `extends` 位于 `[pipeline]` 段并与 `schema_version = 1` 一起写入；配置解析错误可能只出现在
+ *    `pipeline-status.json`，进程退出码仍可能为 0。
+ * 3. 本包显式声明 `[[hook.after_tool.shell]]` 规则，避免只继承默认链时因工具条件或最小字节数
+ *    不满足而没有输出。链中不加入 `cap`：行级省略统一由本地窗口处理，避免两套截断数量和
+ *    省略标记相互冲突。
  *
- * 1. **`tool_name` 必须写 `Bash`**（`src/hooks/posthook.rs` 的 `subject_of_for` →
- *    `engine/src/harness.rs` 的 `CLAUDE_TOOLS`）。小写 `bash` 会落到 `Subject::Any`，
- *    而 `rtk:posthook` 没有 any 规则 → stdout 零字节，看起来像「rtk 没装」。
- * 2. **`extends` 必须写在 `[pipeline]` 段下并配 `schema_version = 1`**。写顶层会被判
- *    `E001 unknown section`，而 rc 仍是 0（诊断只落在 `pipeline-status.json`）。
- * 3. **必须自带一条 `[[hook.after_tool.shell]]` 规则**：只 `extends` 时继承来的
- *    `term-default` 带 `when = { is_rtk_command = false }` 且默认 `min_size = 512`，
- *    实测三种载荷全部「不发」。所以本文件写的是**自己的链**，且刻意不含 `cap`：
- *    切段归本包的窗口，两处都切会让省略量对不上、也会让护栏看见两种省略标记。
- *
- * 副作用隔离：`rtk hook` 会写两处 rtk 自己的数据目录（`pipeline-status.json` 与
- * `pipeline.log`），那两处只认平台数据目录、不认 `RTK_CONFIG_DIR`。实测（干净 `HOME`、
- * `RTK_CONFIG_DIR` 指向一份干净的配置）它会**删掉**用户全局那份「我的 pipeline 有错」的
- * 状态文件——因为这次加载没有诊断。所以子进程的 `HOME`/`USERPROFILE`（Windows 上还有
- * `APPDATA`/`LOCALAPPDATA`）也一并指到 `$DSH_HOME/rtk/home`；macOS 上实测之后用户全局目录
- * 一个字节都不变。Windows 上 rtk 走 Known Folder API，这几个变量可能不被读取，尚未真机验证。
+ * rtk hook 还会写入自身的状态和日志目录。为避免污染或清理用户全局配置，子进程的
+ * `HOME`、`USERPROFILE`、`APPDATA`、`LOCALAPPDATA` 指向插件管理的目录。Windows 上的实际
+ * 目录解析仍需以 rtk 的 Known Folder 行为为准；当前代码不能证明这些环境变量在所有 Windows
+ * 版本上都能覆盖全部数据路径。
  */
 
 /**
@@ -50,8 +40,8 @@ const HOOK_CHAIN: readonly string[] = ["ansi", "progress", "dedup"];
 /**
  * 写进 `RTK_CONFIG_DIR` 的那份 `pipeline.toml`。
  *
- * `min_size` 取 256（不是出厂 512）：本包只在这条输出已经过了 `minBytes` 之后才来问，
- * 再叠一道 512 只会让「200 行重复警告」那种形状（6,200 B）永远拿不到压缩。
+ * 本包在调用 hook 前已按自己的字节阈值筛选，因此 hook 链的 `min_size` 使用 256，
+ * 避免重复设置更高的最小字节门槛，使较小但具有重复结构的输出无法进入清理链。
  * @returns 配置文件正文
  */
 export function pipelineToml(): string {
@@ -86,18 +76,16 @@ export interface HookPayloadInput {
  * 这条子进程的环境：三处隔离 + 关遥测。
  *
  * 逐项的理由：
- * - `RTK_CONFIG_DIR` → `$DSH_HOME/rtk/config`：链是**本包的**配置，不该读出用户全局那份。
- *   实测指到不存在的目录时 `rtk hook` 回 0 字节（看着像「没收益」），所以调用方必须先
- *   把目录建出来（`prepareHookConfig`）。
+ * - `RTK_CONFIG_DIR` 指向插件管理的配置目录，使 hook 链使用本包生成的配置，而不是用户全局配置；
+ *   调用方需先确保配置目录和文件已经生成。
  * - `RTK_DB_PATH` → 单独一个 `hook.db`：`rtk hook` 每次都往 `commands` 写一行
  *   （`original_cmd` 形如 `Bash pnpm`）。并进主账本会让 Insights 的「按命令」表混进不是
  *   用户命令的行。
  * - `RTK_RECALL_DB` → 与 C 形态同一个 `recall.db`：`progress` 那一步标了 `recovery: Recall`，
  *   指针必须有个活着的库可指。用 dsh 自己那份，页脚那句「被折叠的输出另存了 N 条」因此
  *   把两条路径都算进去。
- * - `HOME` / `USERPROFILE` / `APPDATA` / `LOCALAPPDATA` → `$DSH_HOME/rtk/home`：见
- *   `HookPaths.home`（不隔离会删掉用户全局的 `pipeline-status.json`）。Windows 上 rtk 走
- *   Known Folder API，这几个变量**可能**不被读取；这一项尚未在 Windows 真机验证过。
+ * - `HOME`、`USERPROFILE`、`APPDATA`、`LOCALAPPDATA` 指向插件管理的 home 目录，避免 hook
+ *   状态或日志写入用户全局目录。Windows 的已知文件夹解析是否完全受这些变量控制尚未验证。
  * - `RTK_TELEMETRY_DISABLED`：与另外两条子进程同一口径。
  * @param input - 三处位置
  * @returns 直接交给 `spawn({env})` 的表

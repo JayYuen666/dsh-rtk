@@ -1,7 +1,6 @@
-// lib/shape-precheck.ts 单测：在花一次 spawn 之前拦掉「把 pytest 输出喂给 cargo filter」这类错配。
+// lib/shape-precheck.ts 测试在启动外部进程前识别输出与过滤器是否匹配。
 //
-// 判据是形态 token 必须是该工具**独有**的结构标记。`passed` / `FAILED` 这类通用词不能用：
-// 真 cargo 输出也含 `passed`，那样 cargo 输出会通过 pytest 的预检，预检等于没做。
+// 结构标记需要具备工具区分度；`passed`、`FAILED` 等跨工具通用文本不能作为唯一判据。
 import { describe, it } from "vitest";
 import assert from "node:assert/strict";
 import { shapeMatches } from "../lib/shape-precheck.ts";
@@ -15,7 +14,7 @@ const PYTEST_ZERO =
   "==== test session starts ====\nplatform darwin\n==== no tests ran in 0.01s ====\n";
 const VITEST = "Test Files  1 passed (1)\n     Tests  2 passed (2)\n";
 const CTEST = "Test #1: alpha ...   Passed\n100% tests passed, 0 tests failed out of 1\n";
-// 单条用例的输出没有汇总行——此时唯一的结构标记就是 `Test #`，它必须自己能顶住。
+// 单条用例没有汇总行时，`Test #` 是可用于识别该输出的结构标记。
 const CTEST_ONE = "Test #3: beta ...   Passed    0.01 sec\n";
 
 const CARGO_FILTER = "cargo-test";

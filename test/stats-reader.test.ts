@@ -1,10 +1,8 @@
-// 客户端读面的单测：remote 现读、挂载缓存、失败后重试、线上结果拆包、带参端点的 codec。
+// 客户端读取器测试：远端方法调用、挂载缓存、失败后重试、响应拆包、请求 codec 和明细字段映射。
 //
-// 命名空间替身由官方 `@deepseek-ai/dsh-remote-mock` 承载（端点表 + 调用日志 + 漏配断言），
-// 适配层把读取器的调用转发给 `mock.dispatch`；`RemoteHost` 的 `get` 与 `$mount` 两位仍是
-// 手写替身——那两位测的是读取器自己的投影契约（按名查表、挂载缓存），不是远端协议，
-// 官方 mock 也不实现 `$mount`。查表**不用 `??` 兜底**：`{ remote: null }` 要表达的是
-// 「remote 在场但形状不对」，用 `??` 会把它悄悄换成可用替身，坏形状那一支就测不到了。
+// 命名空间端点使用官方 `@deepseek-ai/dsh-remote-mock` 承载；`RemoteHost.get` 与 `$mount`
+// 使用手写替身，以覆盖按名称查找、延迟出现和挂载状态等读取器内部契约。
+// 查找服务时不使用空值合并兜底，使 `{ remote: null }` 等形状错误能够进入对应失败分支。
 import { afterEach, describe, it } from "vitest";
 import assert from "node:assert/strict";
 import { RemoteMock, ok } from "@deepseek-ai/dsh-remote-mock";
@@ -45,8 +43,7 @@ function hostOf(options: StubOptions = {}): {
   let namespace: unknown = "namespace" in options ? options.namespace : {};
   const mounts = options.mounts ?? [{ mounted: true }];
   if (mounts.length === 0) {
-    // 空数组不是「没配结局」的合法表达：`at(min(i, -1))` 会交回 undefined，
-    // `$mount` 于是「成功」返回 undefined，用例越写越离谱反而越绿。
+    // 挂载结果至少需要一条；空数组会使索引回退得到 undefined，并掩盖挂载配置错误。
     throw new Error("mounts 不能是空数组：至少给一条结局（成功就写 { mounted: true }）");
   }
   const mountCalls: number[] = [];
@@ -76,7 +73,7 @@ function hostOf(options: StubOptions = {}): {
   };
 }
 
-/** 今日六个数（`FormTodaySchema`）。 */
+/** 今日统计字段，对应 FormTodaySchema。 */
 interface Today {
   commands: number;
   savedTokens: number;
@@ -97,9 +94,7 @@ function todayOf(commands: number): Today {
   };
 }
 
-/** 一份形状完整的概览（`StatsOverviewSchema` 三个字段）。**不能只写部分字段**：
- *  读取器对线上回执跑 schema，缺字段会被 `parseOrThrow` 当场点名为
- *  `expected number, received undefined` ——那正是「读到坏形状就报错、不硬转」的可见面。 */
+/** 形状完整的概览回执。读取器会校验线上数据；缺少字段或类型错误应直接抛出，而不是静默转换。 */
 interface Overview {
   today: { prefix: Today; pipe: Today };
   availability: { prefix: string; pipe: string; reasons: readonly never[] };
@@ -114,7 +109,7 @@ function overviewOf(commands: number): Overview {
   };
 }
 
-/** 一行 filter 明细（十一项 + name）。 */
+/** 过滤器明细行。 */
 function filterOf(name: string, savedTokens: number): Record<string, unknown> {
   return {
     name,
@@ -131,7 +126,7 @@ function filterOf(name: string, savedTokens: number): Record<string, unknown> {
   };
 }
 
-/** 一份形状完整的 Insights 回执（十六个字段，含两个可空位与 `rtkSelf` 那三个数）。 */
+/** 形状完整的 Insights 回执，包含可空的 lastEvent、dataStart 和 rtkSelf 统计。 */
 function insightsOf(request: InsightsRequest): Record<string, unknown> {
   const today = todayOf(1);
   return {
@@ -175,7 +170,7 @@ function insightsOf(request: InsightsRequest): Record<string, unknown> {
   };
 }
 
-/** 同样完整的运行时状态（`statsStatusSchema` 五个字段，`supported` 不许省）。 */
+/** 形状完整的运行时状态；supported 是必填字段。 */
 function statusOf(enabled: boolean): {
   rtkPath: string | null;
   rtkVersion: string | null;
@@ -192,10 +187,7 @@ function statusOf(enabled: boolean): {
   };
 }
 
-/** RemoteMock 承载的命名空间替身：只把给出的方法挂成端点规则，四个方法位照常全部在表
- * （适配层无条件转发）——读取器调到没给值的那一位时 `dispatch` 找不到规则会抛「no rule」
- * 并把这次调用记成 unmatched，`afterEach` 的 `assertNoUnmatched` 当场点名，不会静默落成
- * `ok(undefined)`。失败回执没有官方构造器（导出面只有 `ok`），保持字面量。 */
+/** 按提供的方法创建 RemoteMock 端点；未配置的调用会被记录为未匹配，并在测试结束时失败。失败回执使用字面量构造。 */
 interface NamespaceValues {
   readonly overview?: unknown;
   readonly insights?: unknown;
@@ -204,11 +196,10 @@ interface NamespaceValues {
   readonly overviewFails?: boolean;
 }
 
-/** 本文件造出的全部 mock：用 mock 的每组用例在 afterEach 里逐个跑漏配断言
- * （lint 的 `require-top-level-describe` / `require-hook` 不收顶层钩子与包装函数）。 */
+/** 测试创建的 mock 统一在 afterEach 检查未匹配调用。 */
 const remoteMocks: RemoteMock[] = [];
 
-/** 该组用例造出的 mock 逐个跑漏配断言；有漏配即整组红。 */
+/** 逐个检查 mock 是否存在未匹配调用。 */
 function assertNoMissedRules(): void {
   for (const mock of remoteMocks.splice(0)) {
     mock.assertNoUnmatched();
@@ -238,7 +229,7 @@ function namespaceOf(values: NamespaceValues): {
       mock.dispatch(`${NAMESPACE}/${method}`, args);
   }
   for (const method of METHODS) {
-    // `overviewFails` 是 overview 的失败回执旗标：它给值时 overview 也算「给过」。
+    // overviewFails 用于构造 overview 失败回执，同时表示该端点已配置。
     const isProvided = method in values || (method === "overview" && values.overviewFails === true);
     if (isProvided) {
       mock.unary(`${NAMESPACE}/${method}`, answers[method]);
@@ -288,7 +279,7 @@ describe("descriptor 与常量", () => {
     assert.equal(codec.typeSymbol, `${PACKAGE_NAME}#insights-request`);
     const parser = codec.create();
     assert.deepEqual(parser.parse(REQUEST), REQUEST);
-    // 三个字段各错一个：form / rangeDays / granularity，再加一个空对象。
+    // 分别覆盖 form、rangeDays、granularity 的非法值以及空对象。
     assert.throws(() => parser.parse({ ...REQUEST, form: "both" }), /form/u);
     assert.throws(() => parser.parse({ ...REQUEST, rangeDays: 10 }), /rangeDays/u);
     assert.throws(() => parser.parse({ ...REQUEST, granularity: "hour" }), /granularity/u);
@@ -311,8 +302,7 @@ describe("读取器：remote 现读与挂载缓存", () => {
   afterEach(assertNoMissedRules);
 
   it("命名空间晚到时先报错、到场后同一个读取器就能用（读取不钉死在 apply 期）", async () => {
-    // 显式给 `undefined` 而不是不给：不给会落进默认值 `{}`，那是个合法记录，
-    // 报出来的就是 `namespace.overview is not a function`，"命名空间缺席"这一支反而不被测。
+    // 显式传入 undefined 表示命名空间缺失；省略字段会使用空对象默认值，无法覆盖同一分支。
     const { host, setNamespace } = hostOf({ namespace: undefined });
     const reader = createStatsReader(host);
     assert.ok(reader !== undefined);

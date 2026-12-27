@@ -1,12 +1,9 @@
-// 跨平台语义：C 形态（遮蔽 bash + 委托 rtk rewrite）在三个平台上都装。
+// 覆盖 prefix 形态在不同宿主平台上的装配与 PATH 探测。
 //
-// 这一层钉的是装配期的唯一门禁与名称档位：
-//   · `findOnPath` 按宿主平台取候选（win32 试 `.exe`/`.cmd`/裸名，POSIX 只看裸名）；
-//   · rtk 在 PATH 上就装，不再有平台分支。
-// 装配之后的行为面由 `test/prefix-integration.test.ts` 与 `test/prefix-insights.test.ts` 覆盖。
+// findOnPath 按平台选择候选后缀；rtk 可被发现时，遮蔽层装配不按平台分支禁用。
+// 装配后的命令改写和统计行为由 prefix-integration、prefix-insights 测试覆盖。
 //
-// 平台值不注入：同一份夹具在三个 runner 上跑真实宿主平台；win32 上 `installFakeRtk` 另写
-// 一份 `rtk.cmd`，POSIX 上那份 `rtk` 带 shebang 与执行位。
+// 平台值使用真实运行环境：Windows 夹具生成 rtk.cmd，POSIX 夹具生成带 shebang 和执行位的脚本。
 import { readFileSync } from "node:fs";
 import path from "node:path";
 import { afterAll, describe, it } from "vitest";
@@ -48,8 +45,8 @@ describe("平台档位：前缀形态的装配门禁", () => {
   });
 
   it("findOnPath 的 win32 后缀档按 .exe / .cmd / 裸名探（平台判定与探测档位互不影响）", () => {
-    // 静态钉判据函数的形状：win32 分支在 POSIX 机器上不可达，行为面由
-    // test/prefix-safety.test.ts 用注入的 platform 覆盖（那里能造出真的 .exe 文件）。
+    // win32 分支无法在 POSIX 运行时直接覆盖，因此这里静态检查候选后缀；
+    // 行为测试通过注入 platform 和构造对应可执行文件验证。
     const source = readFileSync(
       path.join(import.meta.dirname, "../../lib/prefix-safety.ts"),
       "utf8",

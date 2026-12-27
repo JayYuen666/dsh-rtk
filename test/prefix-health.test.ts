@@ -39,7 +39,7 @@ describe("prefixHealthOf", () => {
     );
   });
 
-  it("没装成也没报失败 → 维持 ok（还没走到安装那一步，账本自己会说 missing）", () => {
+  it("尚未产生安装结果时维持 ok，由账本状态补充缺失信息", () => {
     assert.equal(prefixHealthOf({ ...BASE, mounted: { failed: false, installed: false } }), "ok");
   });
 

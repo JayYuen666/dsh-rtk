@@ -17,9 +17,9 @@
  * 3. **语义更清楚**：账本记的不是「哪些命令被改写过」（那是无界的知识），
  *    而是「本次调用是否已改写」（一次调用的事实）。
  *
- * 第四件事：账本记的是**改写后的命令**而不只是一个「已改写」的布尔量。因为有一种改写
- * 什么都不压——`rtk read`（`--level` 默认 `none`，逐字节透传）。那时让路等于把收益白丢，
- * 判据在 `isVerbatimRewrite`，量级见那里的注释。
+ * 第四件事：账本记的是**改写后的命令**而不只是一个「已改写」的布尔量。部分 `rtk read`
+ * 改写没有可依赖的输出压缩；若结果侧直接让路，可能丢掉本地窗口处理机会。是否属于这种形态
+ * 由 `isVerbatimRewrite` 根据参数判断。
  */
 
 import { positiveInt } from "./positive-int.ts";
@@ -70,7 +70,7 @@ export function createRewrittenCalls(limit: number): RewrittenCalls {
   return { mark, consume };
 }
 
-/** `rtk read` 是唯一「什么都不改」的改写目标：它默认逐字节透传。 */
+/** `rtk read` 未指定级别或窗口参数时，通常没有明显的输出压缩。 */
 const RTK_READ = /^rtk\s+read(?:\s|$)/u;
 /**
  * 让 `rtk read` 真的动手的开关。任一出现就不再是透传，`rtk read` 会切窗或改档。
@@ -82,20 +82,14 @@ const READ_SHAPING_FLAGS =
   /(?:^|\s)(?:-l|--level|-m|--max-lines|--head-lines|--tail-lines)(?:\s|=|$)/u;
 
 /**
- * 这条改写结果是否**逐字节透传**（压不动）。
+ * 这条改写结果是否缺少已知的 `rtk read` 压缩参数。
  *
- * 为什么需要它：`rtk rewrite` 把 `cat build.log` 改写成 `rtk read build.log`，而 `rtk read`
- * 的 `--level` 默认是 `none`——实测 22,390 B 的日志进去、22,390 B 出来（`--level minimal`
- * 同样 22,389 B），只有 `--head-lines 50` 才真的切到 1,190 B。所以「本次调用被改写过」在
- * `rtk read` 这一支上**不代表输出已经被压过**，恰恰相反：它一个字节都没动，而本包的窗口
- * 本来能把它砍掉。
+ * `rtk rewrite` 可能把 `cat build.log` 改写成 `rtk read build.log`；默认级别不做明显截断，
+ * 级别参数也可能不改变输出，日志窗口参数才会截取首尾行。因此命令已被前缀改写，不代表结果
+ * 侧已经获得压缩收益；本包仍需判断是否继续处理。
  *
- * 反过来，别的改写目标都是真的在压（`rtk cargo test`、`rtk git status`、`rtk ls` …），
- * 那时让结果侧再压一遍才是重复劳动。
- *
- * 真实账本里的量级：`rtk_cmd = 'rtk read'` 全期 710 行 / 7,353,339 input token，其中
- * 日志扩展名命中的 431 行 / 6,672,440 token；1.2.0 之后（`timestamp >= '2026-11-08'`）
- * 仍有 73 行 / 1,855,886 token——这些正是被早退白白放掉的那批。
+ * 对其他改写目标，前缀过滤器通常已经处理对应输出；结果侧重复压缩可能产生重复记账或错误的
+ * 成功判断。这里只根据命令参数识别已知的无窗口 `rtk read` 形态，不声称运行时输出必然逐字节相同。
  */
 export function isVerbatimRewrite(rewritten: string): boolean {
   const trimmed = rewritten.trim();
@@ -108,8 +102,8 @@ export function isVerbatimRewrite(rewritten: string): boolean {
  * 必须先判「prefix 形态启用」：只开 pipe 时没有 C 在压，跳过就是白丢一档收益。
  * 判据是 callId + **改写后的命令**，不看模型原始命令串——见本文件头三条理由。
  *
- * 唯一不放手的一支是逐字节透传的改写（`isVerbatimRewrite`）：那里 rtk 一个字节都没压，
- * 放手等于白丢一次机会。注意账本**照样被消费**（读后即删），否则同一条调用会被反复问。
+ * 已知缺少压缩参数的 `rtk read` 改写不放手：跳过结果侧处理可能丢失窗口压缩机会。
+ * 注意账本**照样被消费**（读后即删），否则同一条调用会被反复问。
  */
 export function shouldSkipPipe(
   exec: { readonly callId: string },

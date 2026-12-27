@@ -4,9 +4,8 @@
 // `bytes <= budget` 永远成立。预算防的是「某个切面塞进了大查表或字面量」：体积不是行为，
 // 不会让任何现有用例变红，所以必须单独有一把尺子。
 //
-// 取值口径：首轮构建实测的约 40%（下限）与实测 × 1.25 向上取整（预算）。
-// 这一截是留给正常演进的——加一条规则、改一句文案不该立刻逼人来改预算；翻倍一定会顶穿。
-// 确属需要突破时改这里并写明理由。
+// 阈值用于区分正常构建波动、截断产物和异常大的内置表或字面量。
+// 正常功能演进导致预算不足时，应同步调整阈值并在对应 note 中说明原因。
 //
 // 明确不做的事：**不开 minify**。压缩后产物里的跨包说明符字符串会消失，而
 // test/build-host.test.ts 那几条「依赖必须外部化」的断言正是靠检索这些字符串来判的——
@@ -30,7 +29,7 @@ export const FLOORS: readonly Floor[] = [
     file: "client.js",
     floor: 25_000,
     budget: 160_095,
-    note: "client 半：设置卡 + Insights 页入口（不含 ECharts）；样式经宿主 meta.stylesheets 注册，实测 128076 B，预算按 ×1.25 留正常演进余量",
+    note: "client 半：设置卡与 Insights 页入口（不含 ECharts）；样式经宿主 meta.stylesheets 注册。",
   },
   {
     file: "client.insights-echarts.js",

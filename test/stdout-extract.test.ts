@@ -9,10 +9,11 @@ import assert from "node:assert/strict";
 import { extractBody, reassemble } from "../lib/stdout-extract.ts";
 
 const EXIT_101 = "[exit code: 101]";
+const EXIT_0 = "[exit code: 0]";
 const STDERR_LINE = "warning: x";
 const STDOUT_BODY = "running 1 test\ntest result: FAILED";
 
-/** tool-bash 前景回执的最小真实形状（字段取自 packages/shell/tool-bash 的 output schema）。 */
+/** tool-bash 前景回执的最小形状。 */
 const STRUCT = {
   kind: "foreground",
   exitCode: 101,
@@ -25,7 +26,7 @@ const STRUCT = {
   stderr: { text: STDERR_LINE },
 };
 
-/** 取回执里的 stdout.text；用例只关心这一格，抽出来省掉逐处 as。 */
+/** 读取结构化回执中的 stdout.text。 */
 function bodyOf(value: unknown): string {
   const record = value as { stdout: { text: string } };
   return record.stdout.text;
@@ -41,6 +42,31 @@ describe("extractBody 结构化", () => {
     assert.equal(extracted.stdout, STDOUT_BODY);
     assert.equal(extracted.stderr, STDERR_LINE);
     assert.equal(extracted.stdout.includes("[stderr]"), false);
+  });
+
+  it("宿主截断提示从 stdout 正文里拆出并按原顺序回填", () => {
+    const spillPath = "/tmp/host-spill/full.log";
+    const hostNotice = `[output truncated; full output: ${spillPath}]`;
+    const extracted = extractBody({
+      kind: "foreground",
+      exitCode: 0,
+      cwd: "/x",
+      stdout: {
+        text: `log tail\n${hostNotice}\n[stderr]\nwarning\n[exit code: 0]`,
+        truncated: true,
+        spillPath,
+      },
+      stderr: { text: "warning" },
+    });
+
+    assert.ok(extracted);
+    assert.equal(extracted.stdout, "log tail");
+    assert.equal(extracted.hostNotice, hostNotice);
+    assert.equal(extracted.stderr, "warning");
+    assert.equal(extracted.marker, EXIT_0);
+
+    const text = bodyOf(reassemble(extracted, "compressed"));
+    assert.equal(text, `compressed\n${hostNotice}\n[stderr]\nwarning\n[exit code: 0]`);
   });
 
   it("background / promoted 形状不支持", () => {
@@ -69,7 +95,7 @@ describe("extractBody 结构化", () => {
   });
 
   it("marker 出现在行首但不是末行时不算（锚的是结尾）", () => {
-    // 只锚「行首」而不锚「结尾」就会在这里误切：正文被截断，「more output」整段丢掉。
+    // 退出标记必须位于末尾；仅匹配行首会把正文中的相似文本误判为标记。
     const extracted = extractBody({
       kind: "foreground",
       stdout: { text: `${EXIT_101}\nmore output` },
@@ -177,8 +203,15 @@ describe("reassemble", () => {
   });
 
   it("手搓的 Extracted 缺 value 时不崩（reassemble 必须是全函数）", () => {
-    // 契约上 `value` 是可选的；调用方只拿到拆解结果、丢了原始对象时也要能拼出一条文本。
-    const bare = { shape: "structured" as const, stdout: "x", stderr: "", marker: "", raw: "x" };
+    // value 是可选字段；缺少原始回执时，重组仍应基于已有字段生成文本。
+    const bare = {
+      shape: "structured" as const,
+      stdout: "x",
+      hostNotice: "",
+      stderr: "",
+      marker: "",
+      raw: "x",
+    };
 
     assert.deepEqual(reassemble(bare, "c"), { stdout: { text: "c" } });
   });
@@ -187,6 +220,7 @@ describe("reassemble", () => {
     const dirty = {
       shape: "structured" as const,
       stdout: "x",
+      hostNotice: "",
       stderr: "",
       marker: "",
       raw: "x",

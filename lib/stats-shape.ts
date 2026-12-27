@@ -1,11 +1,8 @@
-// 统计面剩下的两份**共用形状**：线上命名空间与运行时状态。
+// 统计面的共用形状：线上命名空间和运行时状态。
 //
-// 这个文件曾经装着旧累计账本的落盘形状（`statsAccumulatorSchema`）与它的投影
-// （`statsSummarySchema` / `summarize` / `TOP_FILTERS`）。Insights 上线之后那两套被
-// **插件自己的账本 + 同库里的 `dsh_*` 表**取代（`lib/rtk-ledger.ts` 读 rtk 自己的表
-// （1.2.1 五张、1.3.0 起六张）、
-// `lib/insights-store.ts` 写自己的表，经 `lib/insights-service.ts` 汇总），旧形状只剩「迁移输入」这一种用途，因此搬去了
-// `lib/legacy-stats.ts`——那份一经写出就不跟着新统计面演进，下一次改形状不会连带改掉迁移语义。
+// 历史累计账本的迁移输入类型位于 `lib/legacy-stats.ts`；当前 Insights 的读写、聚合和接口
+// 契约分别由 `insights-store.ts`、`insights-service.ts`、`insights-shape.ts` 维护。迁移 schema
+// 与当前统计形状分开演进，避免当前字段调整改变旧账本的读取语义。
 import { z } from "zod";
 
 /** 设置卡命名空间（camelCase，与 `id: rtk` 不同源）：`/api/rtkStats/<method>`。 */

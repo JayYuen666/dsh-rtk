@@ -4,8 +4,8 @@
 // 所以 C 形态把 `cargo test` 改写成 `rtk cargo test` 之后，B 监听器看到的命令仍然是
 // `cargo test`——两形态同开时同一条命令会被压两次。去重靠的是 callId 一次性账本。
 //
-// 第二个关键事实（0.2.2 起）：账本记的是**改写后的命令**。「被改写过」不等于「已经被压过」
-// ——`rtk read` 的 `--level` 默认 `none`，逐字节透传。所以让路判据要按改写产物分辨。
+// 去重账本记录改写后的命令。命令被前缀层改写不等于输出已经压缩；
+// 对逐字节透传的 rtk read 结果，pipe 层仍可能执行窗口压缩。
 import { describe, it } from "vitest";
 import assert from "node:assert/strict";
 import { createRewrittenCalls, isVerbatimRewrite, shouldSkipPipe } from "../lib/dedup.ts";
@@ -60,9 +60,8 @@ describe("shouldSkipPipe 三态", () => {
 
 describe("shouldSkipPipe 与透传式改写", () => {
   it("改写成 `rtk read <日志>` → 不跳过：rtk 一个字节都没压，窗口还有机会", () => {
-    // 这是 0.2.2 修掉的那条漏收益：`cat build.log` 被前缀层改写成 `rtk read build.log`，
-    // 而 `rtk read` 默认 `--level none` 逐字节透传（实测 22,390 B 进、22,390 B 出）。
-    // 早退在这里等于把本包窗口能砍掉的那部分白丢。
+    // 默认参数下的 rtk read 可能不改变输出字节；若仅因发生过前缀改写就跳过 pipe，
+    // 窗口和日志压缩仍可生效的路径会被错误早退。
     const calls = createRewrittenCalls(8);
     calls.mark("call-1", RTK_READ_LOG);
 

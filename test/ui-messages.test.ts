@@ -7,12 +7,9 @@ import type { UiMessages } from "../src/ui-messages.ts";
 import { CJK_RESIDUE } from "./cjk-residue.ts";
 
 /**
- * 渲染这份字典的官方插值器是 `template.replace(/\{(\w+)\}/g, …)`，两处都要照它来：
- *   · 名字语法取 `\w+`，比它宽就会去比渲染器根本不填的名字，比它窄就漏判；
- *   · 它是 `g` 档全替换 ⇒ 同一个占位符出现两次就该被填两次，所以这里交回**列表**
- *     （多重集），用 Set 会把重复抹平，两语的重复次数之差就看不见。
- * 填不掉的残留花括号（`{min`、`{count }`、`{exit-code}` 这一类写坏的模板）官方会原样留在
- * 界面上，所以由 assertBracesFilled 单独判掉，而不是指望名字比对去发现它。
+ * 模板插值语法为 `{name}`，名称使用 `\w+`，并执行全局替换。
+ * 重复占位符需要保留出现次数，因此返回数组而不是集合。
+ * 无法匹配的花括号模板会原样显示，由 assertBracesFilled 单独检查。
  */
 const PLACEHOLDER = /\{(?<name>\w+)\}/gu;
 
@@ -66,7 +63,7 @@ describe("设置卡双语字典", () => {
   });
 
   it("带插值的条目是模板，且每个占位符都被独立登记（渲染点漏参数会红）", () => {
-    // 期望逐个键写死，不从字典自身派生：两语**同时**漏掉某个占位符时，「两语一致」那条照样绿。
+    // 期望值独立维护，避免两种语言同时遗漏同一占位符时一致性检查仍通过。
     const EXPECTED: Partial<Record<keyof UiMessages, readonly string[]>> = {
       dirtyCount: ["count"],
       saveFailed: ["reason"],
@@ -74,8 +71,7 @@ describe("设置卡双语字典", () => {
       rtkReadyHint: ["version", "path"],
       rtkReadyBadge: ["version"],
       filtersHint: ["filters"],
-      // Insights 页的「最近一次」：模板由「要不要 reason」与「有没有量到节省量/耗时」
-      // 两个维度选出六条。六个位里缺任何一个，页面上就是一句带花括号的原文。
+      // 最近一次结果的模板根据失败原因、延迟、节省量和 token 等可用字段选择。
       whyLast: ["time", "family", "status", "reason"],
       whyLastLatency: ["time", "family", "status", "latency"],
       whyLastReasonLatency: ["time", "family", "status", "reason", "latency"],
@@ -90,29 +86,25 @@ describe("设置卡双语字典", () => {
       filterDetails: ["total"],
       pieTotal: ["total"],
       pieAria: ["label", "total", "count"],
-      // 饼图 hover：原因、次数、占比三个位。design 原句是中文全角分隔，英文用两个半角空格。
+      // 饼图提示包含原因、次数和占比；中英文分隔格式分别维护。
       pieTooltip: ["name", "value", "percent"],
       loadFailed: ["reason"],
-      // 空窗口那句话：`{days}` 是窗口天数，`{form}` 是页签名。两个位缺一个，页面就会把
-      // 花括号原样印出来——而它出现的时机正是「这一屏什么都没有」，最容易被当成插件坏了。
+      // 空窗口文案使用天数和表单名称占位符；缺失参数会导致模板花括号直接显示。
       emptyWindow: ["days", "form"],
-      // 四条建议文案：service 只给参数，句子在这里拼。缺一个位，页面上就是花括号原文。
+      // 建议文案由服务提供数据字段，模板在字典中维护；占位符缺失会直接显示花括号。
       suggestLowYieldFilter: ["filter", "days", "attempts", "compressed", "savingsPct"],
       suggestUnusedFilter: ["filter", "days"],
       suggestPotentialFilter: ["filter", "days", "matches"],
       suggestLowYieldCommand: ["family", "days", "attempts", "savingsPct"],
-      // 页脚的 rtk 自账对账两条：`rtkSelfFailures` 带失败数/救回数/回收率三个位，
-      // `rtkSelfOversized` 只带被 `rtk gain` 排除的行数。漏登记就等于新增了一条没人守的
-      // 插值规则，页脚会原样印出花括号。
+      // rtk 自账文案分别使用失败、恢复、比率和超大输出计数；新增占位符需同步登记。
       rtkSelfFailures: ["failures", "recovered", "rate"],
       rtkSelfFailureProjects: ["locations"],
       rtkSelfOversized: ["oversized"],
-      // `rtkSelfRecall` 是取回库的体检数：条数 + 磁盘占用。两个占位符都不能省——只印条数
-      // 会让「这个库在悄悄长大」这件事看不见。
+      // recall 库体检包含条目数和磁盘占用。
       rtkSelfRecall: ["entries", "size"],
-      // `rtkSelfRecallEvents` 是 1.3.0 的取回计量：次数 + token。两个位都不能省。
+      // recallEvents 计量取回事件次数和 token 消耗。
       rtkSelfRecallEvents: ["events", "tokens"],
-      // 明细表的表脚截断说明：总行数与上限两个位都要在，少了哪个「被截掉多少行」就读不出。
+      // 截断说明需要总行数和显示上限，用于表达被省略的行数。
       tableTruncated: ["total", "limit"],
       tableShown: ["shown", "total"],
       tableExpand: [],
@@ -151,19 +143,16 @@ describe("设置卡双语字典", () => {
   });
 
   it("退柱那句说明必须同时交代「没画线」与「比率在哪」（否则会被读成比率丢了）", () => {
-    // 用户 m21519 的原话：「Insights 页面的 图表 的节省量与比率，节省量展示出来了，但是比率
-    // 没有展示出来啊，是数据问题还是代码bug啊？」——真实数据下有节省的桶只有 1~2 个，于是
-    // 18 种窗口×粒度组合全部退成柱状图，读者看到的只有柱子。裁决（m21566）是保留稀疏保护、
-    // 把提示做醒目，所以这句话必须自己把「比率没丢」说清楚，且指向它还在的两个地方。
+    // 稀疏数据下图表可能只显示柱状图；提示需要说明比率并未缺失，并指向 KPI 行和明细表。
     const anchors = {
       zh: { table: /表/u, rate: /节省率/u },
       en: { table: /table/iu, rate: /rate/iu },
     } as const;
     for (const locale of ["zh", "en"] as const) {
       const note = UI_MESSAGES[locale].chartSparseNote;
-      // 前半句：为什么没有折线。阈值必须出现，读者才知道「差几个桶」。
+      // 文案需要包含稀疏阈值，使读者能理解折线图未启用的条件。
       assert.match(note, /3/u, `${locale} 该给出稀疏阈值`);
-      // 后半句：比率在哪。这两个词是页面上真实存在的锚（KPI 行与明细表），写空话不算。
+      // KPI 行和明细表是比率数据的实际展示位置，提示中的名称需要与界面文案对应。
       assert.match(note, /KPI/u, `${locale} 该指向 KPI 行`);
       assert.match(note, anchors[locale].table, `${locale} 该指向明细表`);
       assert.match(note, anchors[locale].rate, `${locale} 该点名它没丢的那个量`);
@@ -189,21 +178,15 @@ describe("设置卡双语字典", () => {
   });
 
   it("今日摘要与形态提示写清口径、热更新与越界处理", () => {
-    // 这些是历轮真机验收暴露的误导点：数字没有量纲说明、过滤器范围写错、
-    // 形态改完要重启。现在形态是运行期现读，文案要承诺下一次调用即生效。
-    //
-    // 量纲从标题挪到了每格数字旁边（`todayCommandsUnit` / `todaySavedUnit`）：原来那句
-    // 「今日（命令数 / 节省 token / 节省率）」是给一整行纯文本当前缀用的，改成两格卡片之后
-    // 两格的单位各自不同，写在标题里反而对不上（改写格报的是次数，压缩格报的是次数+token）。
-    // 所以门禁改成钉「单位词还在字典里、且两语各自非空」。
+    // 今日摘要需要标明命令数与 token 数的单位；prefix 和 pipe 分别展示，避免把次数与 token 合并表达。
     assert.ok(UI_MESSAGES.zh.todayCommandsUnit.length > 0);
     assert.ok(UI_MESSAGES.zh.todaySavedUnit.length > 0);
     assert.ok(UI_MESSAGES.en.todayCommandsUnit.length > 0);
     assert.ok(UI_MESSAGES.en.todaySavedUnit.length > 0);
-    // 空态那句话不能退化成空串：它是「今天这条形态没被用过」唯一的表达。
+    // 空态文案用于说明当前形态尚无数据，不能为空字符串。
     assert.ok(UI_MESSAGES.zh.todayIdle.length > 0);
     assert.ok(UI_MESSAGES.en.todayIdle.length > 0);
-    // 两形态必须是两个标签：合成一行就回到了「把两档算成一个节省率」那版。
+    // prefix 与 pipe 是独立统计形态，需要分别使用标签。
     assert.notEqual(UI_MESSAGES.zh.todayPrefix, UI_MESSAGES.zh.todayPipe);
     assert.notEqual(UI_MESSAGES.en.todayPrefix, UI_MESSAGES.en.todayPipe);
     assert.match(UI_MESSAGES.zh.filtersHint, /仅结果压缩/u);

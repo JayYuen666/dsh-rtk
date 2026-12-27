@@ -10,7 +10,10 @@ import path from "node:path";
 import Schema from "@deepseek-ai/schemastery";
 import type { Agent, SessionStartSource } from "@deepseek-ai/dsh-agent";
 import { createUserMessage } from "@deepseek-ai/dsh-llm";
-import type { ContextFormed, UserMessage } from "@deepseek-ai/dsh-llm";
+// oxlint-disable-next-line import/no-duplicates -- 升级指南要求保留显式模块加载，具名类型导入用于本文件的类型引用。
+import type { ContextFormed, UserMessage } from "@deepseek-ai/dsh-llm/types";
+// oxlint-disable-next-line import/no-empty-named-blocks, unicorn/require-module-specifiers -- 空类型导入用于加载 `MessageSourceMap` 的模块增强。
+import type {} from "@deepseek-ai/dsh-llm/types";
 import type { SubprocessHandle, SubprocessSpawnSpec } from "@deepseek-ai/dsh-subprocess";
 import type {
   PostToolDecision,
@@ -104,7 +107,7 @@ import type { Extracted } from "./lib/stdout-extract.ts";
 import { extractBody, reassemble } from "./lib/stdout-extract.ts";
 import { tokenPricerOf } from "./lib/tokens.ts";
 import type { TokenPricer } from "./lib/tokens.ts";
-import { MIN_RTK_VERSION, probeRtkVersion } from "./lib/rtk-version.ts";
+import { MIN_RTK_VERSION, probeRtkVersion, rtkBinaryFingerprint } from "./lib/rtk-version.ts";
 import { localDayKey } from "./lib/time-buckets.ts";
 import { stripPassingTests } from "./lib/vitest-strip.ts";
 import { appendWarnHint, isCargoTest } from "./lib/warn-hint.ts";
@@ -116,7 +119,7 @@ import { appendWarnHint, isCargoTest } from "./lib/warn-hint.ts";
  * 声明自己的 `kind`，没有共享的 catch-all —— 这是宿主契约，不是本包的发明。`form: "notice"`
  * 是「一次性发生的事」，官方据此要求带一行 ≤120 字的 `summary`（`ContextFormed` 判别的）。
  */
-declare module "@deepseek-ai/dsh-llm" {
+declare module "@deepseek-ai/dsh-llm/types" {
   interface MessageSourceMap {
     rtk: { readonly kind: "rtk" } & ContextFormed;
   }
@@ -277,8 +280,8 @@ type SystemPromptFace = Pick<SystemPrompt, "section">;
  * （installed `@deepseek-ai/dsh-agent` 的 `list()` 注释：'All live agents, in registration
  * order'），兄弟仓 `dsh-session-rescue` 也用它判存活。
  *
- * `list` 声明成可选：它在 0.2.x 两个 rc 线上都存在，但这一层是按运行期事实判的
- * （与 `isToolDefinition` 同一纪律），拿不到就退回「只听 agent/created」。
+ * `list` 声明成可选：当前宿主可能不提供该方法，代码按运行期能力判断；拿不到时
+ * 只监听 agent/created。
  */
 export interface AgentsFace {
   readonly list: () => readonly unknown[];
@@ -406,10 +409,11 @@ export interface PrefixOptions {
    * `history.db`（记账 + 本插件的 `dsh_*` 表）与 `recall.db`（rtk 折叠中段的取回通道）。
    *
    * 三处用它：① 改写出来的每段 `rtk …` 前面注入 `RTK_DB_PATH` 与 `RTK_RECALL_DB` 指到它们
-   * （rtk 因此只往这里写）；② 自己那几张 `dsh_*` 表写进 `history.db`；③ 清零时把两侧一起清。
+   * （经插件注入环境的子进程因此写入这里）；② 自己那几张 `dsh_*` 表写进 `history.db`；
+   * ③ 清零时把两侧一起清。
    *
-   * **为什么不指向 rtk 的全局库**：那张 `commands` 表里是用户自己终端跑的全部命令，混进本页
-   * 就会与「只统计 dsh 会话」的计数自相矛盾（用户裁决原话：「数据都只统计 dsh 宿主中的」）。
+   * **为什么不指向 rtk 的全局库**：未获得这些变量的终端调用会写 rtk 默认库或外部配置的库；
+   * 把它们混入本页，会让统计边界与插件实际注入的执行路径不一致。
    * recall 库同理，而且它更隐蔽：只注入 `RTK_DB_PATH` 时 rtk 仍会把折叠内容写进用户的全局
    * recall 库（实测干净 `HOME` 下一次 `rtk ls -la` 就建出并写一行）。
    *
@@ -424,6 +428,8 @@ export interface PrefixOptions {
 export interface PrefixDeps {
   readonly messages: () => Messages;
   readonly rewriteCache: RewriteCache;
+  /** 当前 rtk 可执行文件与版本标识；探测未完成时使用空标识，结果变化后缓存键随之变化。 */
+  readonly binaryKey?: (() => string) | undefined;
   readonly rewrittenCalls: RewrittenCalls;
   /**
    * 统计埋点（spec §6 的按形态分账，prefix 侧）。
@@ -867,10 +873,8 @@ async function planPrefixRewrite(
   );
   // 闸门只在「**全部**段都不能改写」时才整条跳；只要有一段能改，整条就交给 rtk，
   // 再由下面 `restoreGatedSegments` 把不能改的那几段还原。为什么必须这样分两步：
-  // `rtk rewrite` 自己是逐段改写的，它会连同不能改的段一起加前缀（实测
-  // `aws s3 ls && cargo test` → 两段都加），所以「整条交出去 + 逐段还原」才能既拿到
-  // 能改的那部分、又不让不能改的段被改。用户裁定（2026-11）：默认形态 = rtk 支持什么
-  // 就改写什么，输出变短是缩略该做的事，不是拒绝改写的理由。
+  // `rtk rewrite` 按段处理复合命令，可能给不能改的段也加上前缀，所以「整条交出去 + 逐段还原」才能既拿到
+  // 能改的那部分、又不让不能改的段被改。默认形态按 rtk 支持的命令改写；输出变短由结果压缩处理，不作为拒绝 prefix 改写的理由。
   const gateOptions: RewriteGateOptions = {
     denyCommands: options.denyCommands(),
   };
@@ -887,10 +891,11 @@ async function planPrefixRewrite(
     }, options.log);
     return PASS_THROUGH;
   }
-  // 改写器按调用造：cache 跨调用共享，而 cwd 每次不同——它既是 spawn 的工作目录，
-  // 也是缓存 key 的一半（rtk rewrite 的退出码取决于从 cwd 向上找到的 .claude/settings*）。
+  // 改写器按调用造：cache 跨调用共享，而 cwd 与 rtk 标识每次可能不同。cwd 决定从哪个目录
+  // 向上读取规则，二进制标识决定规则和输出协议；两者都进入缓存 key。
   const rewriter = createRewriter({
     cwd,
+    binaryKey: deps.binaryKey,
     runRewrite: (cmd, signal) =>
       runRtkRewrite({
         command: cmd,
@@ -1497,21 +1502,25 @@ function isTruncated(extracted: Extracted): boolean {
  * `${LOCATION}${ref.locator}. ${ref.retrievalHint}`，我们在同一位置只换成自己的前缀句。
  * `locator` 是 Branded 字符串，这里只做插值，不解析、不裁剪。
  */
+function spillNoticeText(readMessages: () => Messages, spilled: SpilledOriginal): string {
+  const messages = readMessages();
+  // 模板缺席时退到裸 locator：这句是**取回通道**，模板只是包装。拿不到模板就整条
+  // notice 抛异常，会把「压缩成功、路径也说得出」的那一次退化成「什么都没压」——
+  // 装饰品的失败不该吃掉本体。
+  return typeof messages.spillLocation === "string"
+    ? messages.spillLocation
+        .replace("{path}", spilled.locator)
+        .replace("{hint}", spilled.retrievalHint)
+    : spilled.locator;
+}
+
 function spillNotice(readMessages: () => Messages, spilled: SpilledOriginal): UserMessage {
   const messages = readMessages();
   return createUserMessage({
     content: [
       {
         type: "text",
-        // 模板缺席时退到裸 locator：这句是**取回通道**，模板只是包装。拿不到模板就整条
-        // notice 抛异常，会把「压缩成功、路径也说得出」的那一次退化成「什么都没压」——
-        // 装饰品的失败不该吃掉本体。
-        text:
-          typeof messages.spillLocation === "string"
-            ? messages.spillLocation
-                .replace("{path}", spilled.locator)
-                .replace("{hint}", spilled.retrievalHint)
-            : spilled.locator,
+        text: spillNoticeText(readMessages, spilled),
       },
     ],
     source: { kind: "rtk", form: "notice", summary: messages.spillSummary },
@@ -1631,16 +1640,31 @@ async function pipedInput(
   return candidate;
 }
 
-/** 模型可见面 = 正文 + stderr 段 + marker（护栏与收益都按这一面算）。 */
+interface FixedSurfaceBlocks {
+  readonly hostNoticeBlock: string;
+  readonly stderrBlock: string;
+  readonly markerBlock: string;
+  readonly tailBytes: number;
+}
+
+/** 正文之后必须原样保留的宿主提示、stderr 段和退出标记。 */
+function fixedSurfaceBlocks(extracted: Extracted): FixedSurfaceBlocks {
+  const hostNoticeBlock = extracted.hostNotice === "" ? "" : `\n${extracted.hostNotice}`;
+  const stderrBlock = extracted.stderr === "" ? "" : `\n[stderr]\n${extracted.stderr}`;
+  const markerBlock = extracted.marker === "" ? "" : `\n${extracted.marker}`;
+  const tail = hostNoticeBlock + stderrBlock + markerBlock;
+  return {
+    hostNoticeBlock,
+    stderrBlock,
+    markerBlock,
+    tailBytes: Buffer.byteLength(tail, "utf8"),
+  };
+}
+
+/** 模型可见面 = stdout 正文 + 宿主截断提示 + stderr 段 + marker（收益与记账都按这一面算）。 */
 function visibleSurface(extracted: Extracted): string {
-  let visible = extracted.stdout;
-  if (extracted.stderr !== "") {
-    visible = `${visible}\n[stderr]\n${extracted.stderr}`;
-  }
-  if (extracted.marker !== "") {
-    visible = `${visible}\n${extracted.marker}`;
-  }
-  return visible;
+  const blocks = fixedSurfaceBlocks(extracted);
+  return extracted.stdout + blocks.hostNoticeBlock + blocks.stderrBlock + blocks.markerBlock;
 }
 
 /**
@@ -1811,11 +1835,10 @@ async function planForCommand(
   }
   // 这条命令已经被 C 形态改写过：rtk 的那份输出不再适合按原 filter 再压一次。
   //
-  // 但「被改写过」不等于「已经被压过」：`rtk rewrite` 会把 `cat build.log` 改写成
-  // `rtk read build.log`，而 `rtk read` 的 `--level` 默认 `none`——实测 22,390 B 进、
-  // 22,390 B 出，一个字节都没动。那种改写让路等于白丢一次机会（真实账本里这一支有
-  // 1,855,886 input token 是日志扩展名命中的），所以判据放在 `shouldSkipPipe` 里按
-  // **改写产物**分辨，见 `lib/dedup.ts` 的 `isVerbatimRewrite`。
+  // 但「被改写过」不等于「已经被压过」：`rtk rewrite` 可能把 `cat build.log` 改写成
+  // `rtk read build.log`，而 `rtk read` 的默认级别不改变正文。对这类日志输出直接让路，
+  // 会丢失本包窗口处理的机会，所以判据放在 `shouldSkipPipe` 里按**改写产物**分辨，
+  // 见 `lib/dedup.ts` 的 `isVerbatimRewrite`。
   if (shouldSkipPipe({ callId: exec.callId }, options.forms(), deps.rewrittenCalls)) {
     return { kind: "skip", reason: "already-rewritten", commandFamily, workdir: cwd };
   }
@@ -1936,11 +1959,11 @@ function cappedHeaderOf(
 interface CappedBodyInput {
   readonly cap: number;
   readonly output: string;
-  readonly visible: string;
+  readonly originalStdout: string;
   readonly relaxed: boolean;
   readonly spilled: SpilledOriginal | undefined;
-  /** reassemble 会补回来的退出标记（含前面那个换行）占的字节。 */
-  readonly suffixBytes: number;
+  /** 宿主截断提示、stderr 与退出标记等不可压缩尾部的总字节。 */
+  readonly tailBytes: number;
   readonly readMessages: () => Messages;
 }
 
@@ -1952,33 +1975,35 @@ function joinBodyLines(lines: readonly string[], text: string): string {
 
 /** 组成最终正文：提示行 + 帽后的正文；提示占的字节也计入帽。 */
 function composeCappedBody(input: CappedBodyInput): CappedText & { readonly body: string } {
-  const { cap, output, visible, relaxed, spilled, suffixBytes, readMessages } = input;
+  const { cap, output, originalStdout, relaxed, spilled, tailBytes, readMessages } = input;
+  const originalStdoutBytes = Buffer.byteLength(originalStdout, "utf8");
   const prefixLinesOf = (capped: CappedText): string[] => {
-    /* v8 ignore next 3 —— 只有「压缩输出与原可见面逐字相同（无损）且没落 spill」才会带着
+    /* v8 ignore next 3 —— 只有「压缩输出与原 stdout 逐字相同（无损）且没落 spill」才会带着
        undefined 走到这里；那种情况没有要提示的省略量，提示行为空。真实数据构造不出
-       这一格（护栏的收益阈值会先拒绝零收益的压缩），留着是给无损放行留一条明确分支。 */
+       这一格（最终收益阈值会先拒绝零收益的压缩），留着是给无损放行留一条明确分支。 */
     if (spilled === undefined) {
       return [];
     }
     const lines: string[] = [];
     if (relaxed) {
-      const visibleBytes = Buffer.byteLength(visible, "utf8");
       const cappedBytes = Buffer.byteLength(capped.text, "utf8");
-      lines.push(relaxedHeaderOf(readMessages, spilled, Math.max(visibleBytes - cappedBytes, 0)));
+      lines.push(
+        relaxedHeaderOf(readMessages, spilled, Math.max(originalStdoutBytes - cappedBytes, 0)),
+      );
     }
     if (capped.truncated) {
       lines.push(cappedHeaderOf(readMessages, spilled, cap, capped.omittedBytes));
     }
     return lines;
   };
-  let budget = Math.max(cap, 0);
+  let budget = Math.max(cap - tailBytes, 0);
   let capped = capCompressed(output, budget);
   let lines = prefixLinesOf(capped);
   // 提示长度依赖「是否截断」，截断又依赖提示让出的预算 —— 固定点最多两三轮：
   // 第一轮保守按整帽落，发现截断后加提示；第二轮把提示的字节从帽里扣掉。
   for (let pass = 0; pass < 4; pass += 1) {
     const prefixBytes =
-      (lines.length === 0 ? 0 : Buffer.byteLength(lines.join("\n"), "utf8") + 1) + suffixBytes;
+      (lines.length === 0 ? 0 : Buffer.byteLength(lines.join("\n"), "utf8") + 1) + tailBytes;
     const next = Math.max(cap - prefixBytes, 0);
     if (next === budget) {
       break;
@@ -1989,8 +2014,8 @@ function composeCappedBody(input: CappedBodyInput): CappedText & { readonly body
   }
   let body = joinBodyLines(lines, capped.text);
   // 提示行本身超过帽（帽被设得极小）时上面的固定点收敛不到：再按超出量往下压一次。
-  for (let pass = 0; pass < 2 && Buffer.byteLength(body, "utf8") + suffixBytes > cap; pass += 1) {
-    const overflow = Buffer.byteLength(body, "utf8") + suffixBytes - cap;
+  for (let pass = 0; pass < 2 && Buffer.byteLength(body, "utf8") + tailBytes > cap; pass += 1) {
+    const overflow = Buffer.byteLength(body, "utf8") + tailBytes - cap;
     budget = Math.max(budget - overflow, 0);
     capped = capCompressed(output, budget);
     lines = prefixLinesOf(capped);
@@ -2048,7 +2073,47 @@ function rejectCompressed(
   return undefined;
 }
 
-/** 压成功之后：落 spill、记账、拼回原形状。 */
+interface FinalSurface {
+  readonly blocks: FixedSurfaceBlocks;
+  readonly composed: CappedText & { readonly body: string };
+  readonly noticeText: string;
+  readonly finalToolText: string;
+  readonly finalBytes: number;
+}
+
+function measureFinalSurface(input: {
+  readonly deps: PipeDeps;
+  readonly options: RenderInput["options"];
+  readonly plan: RenderInput["plan"];
+  readonly output: string;
+  readonly spill: SpilledOriginal | undefined;
+  readonly relaxed: boolean;
+}): FinalSurface {
+  const { deps, options, plan, output, spill, relaxed } = input;
+  const cap = options.stdoutCapBytes();
+  const blocks = fixedSurfaceBlocks(plan.extracted);
+  const composed = composeCappedBody({
+    cap,
+    output,
+    originalStdout: plan.extracted.stdout,
+    relaxed,
+    spilled: spill,
+    tailBytes: blocks.tailBytes,
+    readMessages: deps.messages,
+  });
+  const noticeText = spill === undefined ? "" : spillNoticeText(deps.messages, spill);
+  const finalToolText =
+    composed.body + blocks.hostNoticeBlock + blocks.stderrBlock + blocks.markerBlock;
+  return {
+    blocks,
+    composed,
+    noticeText,
+    finalToolText,
+    finalBytes: Buffer.byteLength(finalToolText, "utf8") + Buffer.byteLength(noticeText, "utf8"),
+  };
+}
+
+/** 压成功之后：落 spill、计算最终模型可见面、记账、拼回原形状。 */
 async function finishCompressed(
   input: RenderInput & {
     readonly visible: string;
@@ -2061,64 +2126,70 @@ async function finishCompressed(
   },
 ): Promise<PostToolDecision | undefined> {
   const { options, deps, plan, visible, output, latencyMs, relaxed = false } = input;
-  const cap = options.stdoutCapBytes();
-  const spilled = input.spilled ?? (await spillOf(input));
+  const { originalBytes } = plan;
+  const gainRatio = options.minGainRatio();
+  const spill = input.spilled ?? (await spillOf(input));
+
   // 取回通道成不成，四个后果里只有「模型看不到原文」是不可见的：
   // - 落了库：诊断日志留一行 locator（默认关时这行不花一次字符串拼接）；
   // - 没落成：warn 一次。压缩照常生效，但模型手里没有取回通道 —— 那是配置或后端的问题，
   //   不该在静默里过去（真宿主上第一次实测就是这么发现的）。
-  if (spilled === undefined) {
+  if (spill === undefined) {
     deps.log.warn(
       "[rtk] spill: no backend or saveText failed; compressed output has no retrieval path",
     );
-    // 压缩改动了正文（`output !== visible`）就是有信息损失；没有取回通道时这条压缩比原文更坏，
-    // 整条放弃、把下游原决定（原文）留给模型。只有压缩输出与原可见面逐字相同（无损）时才继续，
-    // 那种情况没有「取不回的内容」，下面 `cap-no-spill` 只拦落帽切字节。
-    /* v8 ignore next 3 —— 零收益的压缩会被护栏先拒（minGainRatio 0.95），真实数据走不到
-       「无损且没 spill」；这里保留无损放行的分支，防将来阈值放宽后误拒无信息损失的压缩。 */
-    if (output !== visible) {
+    const provisional = measureFinalSurface({
+      deps,
+      options,
+      plan,
+      output,
+      spill: undefined,
+      relaxed,
+    });
+    // 提示行和附加消息只会增加最终可见面；若连不含这些可选提示的尾部都未过收益线，
+    // 就先记 low-gain，避免把没有取回通道的结果按其他 spill 原因记成失败。
+    if (provisional.finalBytes >= originalBytes * gainRatio) {
+      return rejectCompressed({ ...input, latencyMs }, "low-gain");
+    }
+    if (relaxed || output !== visible) {
       return rejectCompressed({ ...input, latencyMs }, "spill-unavailable");
     }
+    /* v8 ignore next 3 -- 走到这里说明收益预检已通过；若正文与原始可见面相同且没有帽体截断，最终字节不可能低于原始面。 */
+    if (provisional.composed.truncated) {
+      return rejectCompressed({ ...input, latencyMs }, "cap-no-spill");
+    }
   } else if (options.log !== undefined) {
-    options.log(`[rtk] spill: saved ${spilled.locator}`);
+    options.log(`[rtk] spill: saved ${spill.locator}`);
   }
-  // 帽一旦切掉字节，模型必须能同时看到「这里少了东西」和「去哪取回」。没有 spill 时
-  // 两者都做不到：残件既没有提示、也没有路径 —— 这种压缩比原文更坏，所以整条放弃。
-  // 判据用未落帽的文本先判：正文没超帽就不需要取回通道，压缩照常生效。
-  // 退出标记是 reassemble 拼回去的，不占 output 的字节，但占最终正文的字节：
-  // 帽要把这一截也预留下来，否则「硬上界」在两个字节的 marker 上失守。
-  const suffixBytes =
-    plan.extracted.marker === "" ? 0 : Buffer.byteLength(`\n${plan.extracted.marker}`, "utf8");
-  /* v8 ignore next 3 —— 有损且没 spill 已在上面按 `spill-unavailable` 拒绝；能到这里的
-     无 spill 只可能是「压缩输出与原可见面逐字相同」，而那种零收益的压缩会被护栏先挡掉。
-     这一条留着防实现漂移：万一将来护栏放宽，落帽切字节仍然不该在没有取回通道时放行。 */
-  if (capCompressed(output, Math.max(cap - suffixBytes, 0)).truncated && spilled === undefined) {
-    return rejectCompressed({ ...input, latencyMs }, "cap-no-spill");
-  }
-  const originalBytes = Buffer.byteLength(visible, "utf8");
-  // 放宽放行（护栏原本判 lost-hash / folded-entries）与落帽两件事都可能要往正文首行
-  // 加提示。提示本身也花字节，所以帽要给它们让位：先按帽落一版，量出提示长度，再把
-  // 正文预算缩到 cap - 提示，反复到稳定；最后仍超帽就整条放弃，不交一件超帽的残品。
-  const composed = composeCappedBody({
-    cap,
+
+  const surface = measureFinalSurface({
+    deps,
+    options,
+    plan,
     output,
-    visible,
+    spill,
     relaxed,
-    spilled,
-    suffixBytes,
-    readMessages: deps.messages,
   });
-  if (Buffer.byteLength(composed.body, "utf8") + suffixBytes > cap) {
+
+  // 最终收益判定：工具结果正文、宿主提示、stderr、退出标记和独立附加消息都在分子里。
+  // 沿用 lowGain 的边界：恰好达到 minGainRatio 仍算未通过。
+  if (surface.finalBytes >= originalBytes * gainRatio) {
+    return rejectCompressed({ ...input, latencyMs }, "low-gain");
+  }
+
+  // 宿主截断提示、stderr 与退出标记必须逐字保留；它们的字节已经计入帽预算。
+  // 固定尾部本身超过帽，或提示行挤出的正文仍超帽时，不提交一件被二次截断的结果。
+  if (
+    surface.blocks.tailBytes > options.stdoutCapBytes() ||
+    Buffer.byteLength(surface.composed.body, "utf8") + surface.blocks.tailBytes >
+      options.stdoutCapBytes()
+  ) {
     return rejectCompressed({ ...input, latencyMs }, "cap-overflow");
   }
-  const { body } = composed;
-  // 账目仍按「filter 压出来的正文」计（与改造前同口径）：退出标记不是压缩产物，
-  // 它只是回填时跟回来的原字节。硬上界那条判据另把 suffixBytes 算进去。
-  const compressedBytes = Buffer.byteLength(body, "utf8");
-  // token 与字节各算一次：宿主扣钱按前者、可复算的物理量是后者。两侧都用同一个定价函数，
-  // 「省下多少」才是同一把尺子量出来的（`savedTokens` 与 `savedBytes` 因此不会互相矛盾）。
-  // 两个都按 `body` 算：放宽放行时那一行首行也在上下文里、也要花 token，漏掉它账就虚了。
-  const compressedTokens = deps.tokensOf(body);
+
+  const { noticeText, finalToolText, finalBytes, composed } = surface;
+  const compressedTokens =
+    deps.tokensOf(finalToolText) + (noticeText === "" ? 0 : deps.tokensOf(noticeText));
   safeRecordPipe(
     deps,
     () => ({
@@ -2131,24 +2202,26 @@ async function finishCompressed(
       compressedTokens,
       savedTokens: plan.originalTokens - compressedTokens,
       originalBytes,
-      compressedBytes,
+      compressedBytes: finalBytes,
       latencyMs,
     }),
     options.log,
   );
-  const rebuilt = reassemble(plan.extracted, body);
+  options.log?.(`[rtk] pipe ${plan.filter}: ${String(originalBytes)}B -> ${String(finalBytes)}B`);
+
+  const rebuilt = reassemble(plan.extracted, composed.body);
   let accepted: PostToolDecision | undefined;
   /* v8 ignore next —— `reassemble` 只会把 JSON 值原样传回或包一层 `{...value, stdout}`，
      而 `value` 来自一次成功的工具执行（`ToolExecutionSuccess.value` 的类型就是 `JsonValue`），
      所以失败分支不可达；留着它是为了让「拼回来不是 JSON」这件事有个明确的退路而不是硬转。 */
   if (isJson(rebuilt)) {
     accepted =
-      spilled === undefined
+      spill === undefined
         ? { kind: "accept", value: rebuilt }
         : {
             kind: "accept",
             value: rebuilt,
-            additionalContexts: [spillNotice(deps.messages, spilled)],
+            additionalContexts: [spillNotice(deps.messages, spill)],
           };
   }
   return accepted;
@@ -2159,20 +2232,49 @@ async function acceptCompressed(
   input: RenderInput & { readonly piped: string; readonly latencyMs: number },
 ): Promise<PostToolDecision | undefined> {
   const visible = visibleSurface(input.plan.extracted);
-  // 这一次判定是**最终判定**：护栏不因为「原文可能落得进 spill」而改变自己的结论——答案是
-  // 落库之后才知道的，替它先断言「取得到」就是把条件写在事实之前。所以它只看文本本身。
-  const guarded = guardCompressed({
+  const kept = keptOutputOf({
     filter: input.plan.filter,
     input: visible,
     output: input.piped,
+  });
+  // 分类护栏先只判断内容丢失与输出形态。收益阈值要等帽体、stderr、退出标记和可能的
+  // spill 附加消息确定后，在最终模型可见面上判定；因此这里关闭 low-gain 规则。
+  const guarded = guardCompressed({
+    filter: input.plan.filter,
+    input: visible,
+    output: kept,
     minGainRatio: input.options.minGainRatio(),
+    checkGain: false,
   });
   if (guarded.ok) {
-    input.options.log?.(
-      `[rtk] pipe ${input.plan.filter}: ${String(Buffer.byteLength(visible, "utf8"))}B -> ${String(Buffer.byteLength(guarded.output, "utf8"))}B`,
-    );
-    return finishCompressed({ ...input, visible, output: guarded.output });
+    return finishCompressed({ ...input, visible, output: kept });
   }
+  if (guarded.reason === "empty-output") {
+    return rejectCompressed(input, guarded.reason);
+  }
+  /* v8 ignore next 4 —— filterOf 只返回 PIPE_TABLE、window 或 hook，分类表已覆盖这些值；未分类是防御未来漏登记的分支。 */
+  if (guarded.reason === "unclassified") {
+    return rejectCompressed(input, guarded.reason);
+  }
+
+  // 旧顺序里 low-gain 位于伪造、hash、折叠等内容护栏之前。spill 提示和放宽首行只会增加
+  // 字节，因此在尝试落盘前先用不含这些附加行的帽体做一次收益判断；不达标时不再为恢复
+  // 内容而写 spill。真正通过这道预检后，可恢复内容违规仍会落盘并在最终消息齐备后复核。
+  const preliminary = measureFinalSurface({
+    deps: input.deps,
+    options: input.options,
+    plan: input.plan,
+    output: kept,
+    spill: undefined,
+    relaxed: false,
+  });
+  if (
+    kept !== "" &&
+    preliminary.finalBytes >= input.plan.originalBytes * input.options.minGainRatio()
+  ) {
+    return rejectCompressed(input, "low-gain");
+  }
+
   if (guarded.recoverable !== true) {
     return rejectCompressed(input, guarded.reason);
   }
@@ -2187,17 +2289,15 @@ async function acceptCompressed(
     );
     return rejectCompressed(input, guarded.reason);
   }
-  // 落库成功后取收尾之后的那一段（summary 类要折重复行、补 FAILURES 对账）。这里不再判
-  // 「会不会被拒」：能走到这一行，说明第一处违规是可被取回通道救回的那两条
-  // （`GUARD_RULES` 里带 `recoverable: true` 的 `lost-hash` / `folded-entries`）——其余各道的
-  // 结论与上面那次判定逐条相同，而原文此刻已经有了 locator。
+  // 落库成功后取收尾之后的那一段（summary 类要折重复行、补 FAILURES 对账）。内容分类已经
+  // 确定为可恢复的 lost-hash / folded-entries；最终收益仍在帽体、提示和附加消息齐备后判定。
   input.options.log?.(
     `[rtk] pipe ${input.plan.filter}: accepted with the original spilled (${spilled.locator})`,
   );
   return finishCompressed({
     ...input,
     visible,
-    output: keptOutputOf({ filter: input.plan.filter, input: visible, output: input.piped }),
+    output: kept,
     spilled,
     relaxed: true,
   });
@@ -2517,9 +2617,9 @@ const configSchema = Schema.object({
     .volatile(),
   /** 小于这个字节数不压：压了反而多出说明行。 */
   minBytes: Schema.natural().min(0).default(256).volatile(),
-  /** 压缩后必须小于输入的这一比例才采用。 */
+  /** 最终模型可见字节严格小于原始可见面乘以该比例时才采用。 */
   minGainRatio: Schema.number().min(0).max(1).default(0.95).volatile(),
-  /** 压缩结果的硬上限（字节）。 */
+  /** 工具结果正文与固定尾部的总字节上限；独立 spill 上下文消息不计入此帽。 */
   stdoutCapBytes: Schema.natural().min(1).default(64_000).volatile(),
   /**
    * 日志窗口保留的头部行数（`lib/output-window.ts`）。默认 50 = rtk `cap` method 的 `HEAD_LINES`。
@@ -2543,7 +2643,7 @@ const configSchema = Schema.object({
   pipeTimeoutMs: Schema.natural().min(1).default(3000),
   /** `rtk rewrite` 的超时。实测单次 spawn 20~50ms，2000ms 是给冷启动留的余量。 */
   rewriteTimeoutMs: Schema.natural().min(1).default(2000),
-  /** 改写结论缓存条数（key 含 cwd）。 */
+  /** 改写结论缓存条数（key 含 rtk 标识与 cwd）。 */
   rewriteCacheSize: Schema.natural().min(1).default(256),
   /** 诊断日志。默认 off：热路径上不打印。 */
   logFilterMode: Schema.union(["off", "on"]).default("off"),
@@ -2712,9 +2812,9 @@ export function prefixHealthReaderOf(
 /**
  * volatile 字段的兜底口径（`get()` 交回 `undefined` 时用哪个值）。
  *
- * 九处读面都过它，而不是各自写 `?? 字面量`：那些字面量里每一个都必须与 schema 的 `.default()`
- * 同值，散在九处就会「改了一处、八处照旧」——而这条偏差只在退化态（volatile 拿到空引用）
- * 出现，装出来永远看不见。集中成一处之后，两边的同源由测试直接钉。
+ * 所有读取点都经过它，而不是各自写 `?? 字面量`：那些字面量必须与 schema 的 `.default()`
+ * 保持同值；分散硬编码产生的偏差只在退化态（volatile 拿到空引用）出现，正常装配路径不易
+ * 暴露。集中处理后，两边的同源由测试直接钉住。
  */
 export function withDefault<TValue>(value: TValue | undefined, fallbackValue: TValue): TValue {
   return value ?? fallbackValue;
@@ -3105,6 +3205,7 @@ function apply(ctx: unknown, config: Config): void {
     {
       messages,
       rewriteCache,
+      binaryKey: () => rtkBinaryFingerprint(findOnPath("rtk"), probed),
       rewrittenCalls,
       insights: insights.sink,
       health: prefixMounted,

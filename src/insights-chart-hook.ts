@@ -4,8 +4,7 @@
 // 体积，而是**只有一份会跟着 ECharts 的生命周期改**：漏 dispose 的那一份会往 window 上多挂
 // 一个 resize 监听，而这只在切换页面许多次之后才看得出来。
 //
-// chunk 是异步来的（第一次真要画图才请求 `client.insights-echarts.js`），所以挂载要 await；
-// 期间容器是空的，但那一段只有几十毫秒，不做骨架屏。
+// 图表 chunk 在首次需要绘图时异步加载；加载期间不提供骨架屏，容器保持为空。
 //
 // 并发规则已经收进 `./insights-chart-lifecycle.ts`：同一容器同时最多一趟挂载，任何 await
 // 之后重新读最新意图，结果只报给仍然有效的那一屏。这个文件只做三件事：把 ref 上的真实节点
@@ -24,9 +23,8 @@ import { mountChartIn, mountPieIn, paletteOf, piePaletteOf } from "./insights-ch
 /**
  * 把主题色叠进规格。
  *
- * `colors` / `textColor` / `gridColor` 由调用方留空（它拿不到容器的计算样式），所以**每一条**
- * 下沉到 ECharts 的路径都要先过这一步。只在首次挂载时叠、更新时把原规格原样递下去，表现是
- * 切一次页签图表就从本包配色跳回 ECharts 自带调色板——实测就是这样丢掉线色的。
+ * `colors`、`textColor` 和 `gridColor` 由调用方留空；每次提交规格前都从容器计算样式补色，
+ * 避免更新路径沿用图表库默认配色。
  * @param node - 图表容器（取色从这里读）
  * @param spec - 调用方给的规格
  * @returns 叠好主题色的规格

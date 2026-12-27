@@ -1,8 +1,6 @@
-// lib/prefix-safety.ts 单测：四道结构性不变式 + PATH 上的可执行位探测。
-//
-// 覆盖率的硬点在这两处：`findOnPath` 的 win32 后缀分支与「同名但不可执行」那一档。
-// 前者在 POSIX 机器上永远走不到（所以 platform 以参数注入），后者真实 PATH 上造不出来
-// （用临时目录 0o644 夹具）。两处都不降低覆盖率目标、也不写 ignore 注释。
+// prefix-safety 测试覆盖复合命令、详情参数、递归与空命令等结构拒绝规则，
+// 以及不同平台的 PATH 候选和可执行文件判定。
+// win32 后缀分支通过 platform 参数注入；不可执行文件通过临时目录权限构造。
 import { describe, it } from "vitest";
 import assert from "node:assert/strict";
 import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -31,11 +29,7 @@ function makeBinDir(files: { name: string; mode: number }[]): string {
   return dir;
 }
 
-/**
- * 本文件加载时的宿主平台。
- *
- * 必须在任何运行期平台改动之前取：它记的是「真机是什么」，缺省可执行策略钉的正是前者。
- */
+/** 模块加载时的宿主平台；缺省可执行策略固定使用该值，不随后续测试修改 process.platform。 */
 const LOAD_TIME_PLATFORM: NodeJS.Platform = process.platform;
 
 /** 在临时 PATH 上跑一段断言，跑完（含抛错）把 PATH 还原。 */
@@ -51,11 +45,8 @@ function withPath<Result>(dir: string, run: () => Result): Result {
 
 describe("structuralReject 复合命令", () => {
   it("可逐段拆分的复合命令放行（交给 rtk 逐段改写，方向修正）", () => {
-    // 这一组在早期版本里是「全拒」。改判的理由是实测：rtk 自己就逐段改写
-    // （discover/registry.rs 的 rewrite_compound），`cd /tmp && cargo test` 的产物是
-    // `cd /tmp && rtk cargo test`——只有承载输出的那一段被换掉。多仓开发时模型几乎每条命令
-    // 都是这个形状，整条拒掉等于把最常见的一类命令排除在压缩面之外。
-    // 安全性由下游两道判据接住：rewrite-gate 逐段判 deny-table / vitest 门，rewrite-verify 逐段核对。
+    // 可拆分的复合命令逐段交给 rtk；承载输出的命令段被改写，其余段保持原样。
+    // 逐段 deny、版本与改写结果校验由 rewrite-gate 和 rewrite-verify 负责。
     assert.equal(structuralReject("cd /tmp && cargo test"), undefined);
     assert.equal(structuralReject("cargo test; echo done"), undefined);
     assert.equal(structuralReject("cargo test | tee log"), undefined);
@@ -107,8 +98,7 @@ describe("structuralReject 复合命令", () => {
 });
 
 describe("structuralReject 详情 flag", () => {
-  // 每一格都是实测中真实出现过、且被 rtk rewrite 照改不误的形态：`--reporter=json` 与
-  // `--tb=long` 的值直接跟在 `=` 后面（带空格的那种反而少见）。
+  // 这些参数会改变测试输出结构，属于结构拒绝范围；等号连接和空格分隔均纳入覆盖。
   const DETAIL_COMMANDS = [
     "cargo test -v",
     "cargo test -vv",
@@ -158,17 +148,14 @@ describe("pipeStructuralReject", () => {
     assert.equal(pipeStructuralReject("  rtk vitest run"), ALREADY_RTK);
   });
 
-  it("复合命令不拒：pipe 不执行命令，只看输出", () => {
-    // 这条是它与 `structuralReject` 的**唯一**差别，也是它存在的理由：把 `compound`
-    // 一并搬过来会让 `cd sub && cargo test`、`cargo test | tee log` 这类结果无法压缩，
-    // 而它们在结果侧完全安全。
+  it("复合命令不拒：pipe 不执行命令，只处理输出", () => {
+    // pipe 模式不启动原始命令，因此命令分隔和重定向不会改变待处理输出的来源。
     assert.equal(pipeStructuralReject("cd /tmp && cargo test"), undefined);
     assert.equal(pipeStructuralReject("cargo test | tee log"), undefined);
   });
 
   it("空命令不拒（交给 filter 查表判，这里不重复判）", () => {
-    // 与 `structuralReject` 的第二处差别：`empty-command` 在 pipe 层没有意义——空命令
-    // 命中不了任何 filter 行，天然不会压。少一条分支就少一次口径分叉。
+    // 空输出不会命中过滤器；pipe 层不维护独立的空命令拒绝原因。
     assert.equal(pipeStructuralReject(""), undefined);
     assert.equal(pipeStructuralReject("   "), undefined);
   });
@@ -180,7 +167,7 @@ describe("pipeStructuralReject", () => {
 });
 
 describe("findOnPath", () => {
-  it("找得到 node（本仓 CI 一定有）", () => {
+  it("能找到当前测试运行时 node", () => {
     assert.ok(findOnPath("node") !== undefined);
   });
 
@@ -215,16 +202,10 @@ describe("findOnPath", () => {
     assert.ok(path.isAbsolute(found));
   });
 
-  // 「可执行」的语义**按平台分叉**，所以这里把两条 policy 分别断言，而不是按宿主 OS 跳过：
-  //   · POSIX 看 mode 的执行位（`0o111`）——0o644 的文件不算；
-  //   · win32 的 NTFS 没有执行位这回事（`accessSync(X_OK)` 只判「存在且可读」），
-  //     那条平台的约定是「文件存在 + 扩展名对」。
-  // 早先这条按宿主 OS 做过平台门控（win32 上不收集）：判据本身在两台机器上都成立，门控只是
-  // 因为老实现把 `X_OK` 焊死了。改成注入 policy 之后，同一台机器能同时验两条。
+  // 可执行判定按平台区分：POSIX 检查执行位；win32 结合文件存在性、扩展名和 PATHEXT 候选。
+  // 通过显式注入策略，同一测试进程可覆盖两类语义。
   it("同名文件没有可执行位时跳过（posix 档看 mode 位）", () => {
-    // 第三个参数同样必须显式给：缺省的 `executable` 跟**宿主**走，在 windows runner 上它是
-    // 「存在即算」——那条 policy 会让本用例断言的正相变成 0o644 也被接受，于是同一条判据在
-    // 两台机器上给出相反答案。这里要验的是 POSIX 那条 policy，就把它交进去。
+    // 显式传入 POSIX 策略，避免当前宿主平台使测试覆盖到另一套文件系统语义。
     const dir = makeBinDir([{ name: "fakebin", mode: 0o644 }]);
     try {
       withPath(dir, () => {
@@ -236,9 +217,7 @@ describe("findOnPath", () => {
   });
 
   it("win32 档不看执行位：文件存在即可（NTFS 没有 POSIX 执行位）", () => {
-    // 注意第三个参数必须显式给：`findOnPath` 的 `executable` 缺省跟**宿主**走（这里仍会按
-    // POSIX 的 mode 位判），因为「目标平台怎么命名」与「我脚下这个文件系统怎么算可执行」
-    // 是两个问题。要验 win32 那条 policy，就得把它显式交进去——这也正是它可注入的理由。
+    // 显式传入 win32 策略；目标平台的候选命名与当前文件系统权限语义是两个独立参数。
     const dir = makeBinDir([{ name: "fakebin", mode: 0o644 }]);
     try {
       withPath(dir, () => {
@@ -253,8 +232,7 @@ describe("findOnPath", () => {
   });
 
   it("两条 policy 对不存在的路径都返回 false（statSync 抛错的兜底）", () => {
-    // Windows runner 上 POSIX 那条 policy 的 catch 从来不会被真实 PATH 走到：本用例把
-    // 「路径不存在」这一格直接交给两条 policy，让那一行在没有 POSIX 文件系统的机器上也执行。
+    // 路径不存在的兜底同时由两种平台策略执行，不依赖当前宿主的 PATH 或文件系统类型。
     const dir = mkdtempSync(path.join(tmpdir(), "rtk-missing-"));
     try {
       const missing = path.join(dir, "missing");
@@ -266,19 +244,11 @@ describe("findOnPath", () => {
   });
 
   it("缺省可执行策略钉在模块加载时的宿主上，不跟运行期改的平台值走", () => {
-    // 这一条钉的是真实缺陷（本轮修掉）：缺省值原先是 `executableOf(process.platform)`，
-    // 读的是**调用那一刻**的平台值。而 `process.platform` 是 configurable 的，测试里可能
-    // 把它换成另一档；若缺省跟着运行期读，可执行判定就会落到另一个文件系统的语义上
-    // （实测复现：伪造 win32 加载模块、再改成 linux，0644 文件返回 `undefined`）。
-    //
-    // 判据不能写成「必须等于 POSIX 那条」：在 win32 runner 上缺省策略本来就该是 win32 那条
-    // （存在即可），写成固定答案会让这条用例在 Windows 上因为错的原因红。所以期望值由
-    // **本文件加载时**的平台算出来——那一刻的值就是宿主真值。运行期再把平台值换掉，
-    // 缺省策略必须还是加载时那一条。
+    // 缺省策略在模块加载时绑定宿主平台。process.platform 可被测试修改，因此不能在每次
+    // findOnPath 调用时动态读取；期望值使用加载时平台生成，以兼容不同宿主 runner。
     const dir = makeBinDir([{ name: "fakebin", mode: 0o644 }]);
     const saved = process.platform;
-    // 换成**与加载时不同**的那一档：与加载时同值时，错实现和正实现会给出同一个答案，
-    // 这条用例就变成了空转（win32 模拟下实测过：只改成 win32 时突变体照样绿）。
+    // 运行期切换为与加载时不同的平台，确保缺省绑定行为与动态读取实现可区分。
     const runtime: NodeJS.Platform = LOAD_TIME_PLATFORM === "win32" ? "linux" : "win32";
     try {
       Object.defineProperty(process, "platform", { value: runtime, configurable: true });
@@ -298,11 +268,8 @@ describe("findOnPath", () => {
     }
   });
 
-  // 同名**目录**不算找到了二进制：`accessSync(X_OK)` 对目录也通过（目录的搜索位就是 X），
-  // 少了 `statSync().isFile()` 这一判，装配期门禁会误判「rtk 装好了」。后果是静默的——
-  // 遮蔽层照装，而每次改写 spawn 那个目录都拿 EACCES、fail-open 原样执行；`status().rtkPath`
-  // 报出伪路径，版本探测又探不到（`supported === null`），于是卡片既不报「没装」也不报
-  // 「版本过低」，看着一切正常而压缩从不生效。
+  // 同名目录不能作为可执行文件：X_OK 也允许目录通过，因此还必须检查 isFile。
+  // 缺少文件类型判断会产生错误的 rtkPath 和版本探测结果，并使改写失败回退难以被发现。
   it("同名目录不算（目录也能过 X_OK，必须再判 isFile）", () => {
     const dir = mkdtempSync(path.join(tmpdir(), "rtk-path-"));
     try {
@@ -320,7 +287,7 @@ describe("findOnPath", () => {
     const dir = makeBinDir([{ name: "fakebin", mode: 0o755 }]);
     try {
       // makeBinDir 写的 `fakebin` 是文件，占的正是同一个候选名；目录档另造一份在别的目录里，
-      // 前一个目录里是目录、后一个目录里是文件。
+      // 前一个 PATH 目录中是同名目录，后一个目录中是可执行文件。
       const shadowDir = mkdtempSync(path.join(tmpdir(), "rtk-path-dir-"));
       try {
         mkdirSync(path.join(shadowDir, "fakebin"), { recursive: true });

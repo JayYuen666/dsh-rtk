@@ -4,14 +4,9 @@
  * 本模块**不 spawn**：读取版本号的动作由调用方注入（`probeRtkVersion`），
  * 这样单测不必起子进程，装配层也能自己决定用 `ctx.subprocess` 还是别的通道。
  *
- * 版本门**是**运行期门禁，不只是设置卡的状态行：`supported === false` 时两层都停手
- * （前缀层在 `execute` 里、pipe 层在 `decide` 里各判一次，逐次现读），这与 README 的
- * 「below that it reports the version it found and does nothing」是同一句话。
- *
- * 早先这里写的是「版本门只用于设置卡，不是改写门禁」——那依赖「rtk 自己会对不认识的
- * 子命令回 rc=1，改写自然落空」，而实测不成立：rtk 0.9.x 收到 `rewrite` 时 rc=1 确实
- * 让遮蔽层放弃改写，但 `pipe` 通道仍会把输出喂给一个它不认识的 filter，于是「什么都不做」
- * 变成「做了一半」。停手必须在插件这一侧。
+ * 版本门是运行期门禁，不只是设置卡状态：`supported === false` 时，prefix 改写和 pipe 压缩
+ * 都会停止，避免旧版 rtk 缺少当前依赖的子命令、过滤器或账本字段时只完成部分处理。
+ * 每次执行时重新读取当前版本判定，使运行期间的二进制替换或探测结果变化能够生效。
  */
 
 import { versionAtLeast as sharedVersionAtLeast } from "@jayyuen66/dsh-plugin-shared/tool";
@@ -34,9 +29,8 @@ export function formatRtkVersion(version: RtkVersion): string {
  * 1.4.0 的账本 schema 是 5（`ParseFailuresProject`，含 `parse_failures.project_path`），
  * 并继续提供 `recall_events`。低于 1.4.0 时两层保持停手，而不是带着未验证行为工作。
  *
- * 三段拆开写、字符串由 {@link formatRtkVersion} 生成，两者**不可能不同源**：把下限
- * 写成字符串再由代码 parse 回来，那条 parse 失败的分支在真实运行中永远走不到
- * （字面量就是对的），只会逼出 ignore 注释或降低覆盖率目标。
+ * 下限以三个数值分量声明，展示字符串由 `formatRtkVersion` 生成，避免字符串解析失败分支和
+ * 两份版本常量不一致。
  */
 const MIN_SUPPORTED: RtkVersion = { major: 1, minor: 4, patch: 0 };
 
@@ -52,14 +46,7 @@ const VERSION_RE = /(?<major>\d+)\.(?<minor>\d+)\.(?<patch>\d+)/u;
 // 而真实版本号的三段不可能接近这个量级。
 const MAX_COMPONENT = 999_999;
 
-/**
- * 把 `exec` 交回的可选捕获组折成三段数字；缺组或溢出时 undefined。
- *
- * 单出口写法（先算候选再判有效）不是为了短，而是 `consistent-return` 在这个工作区按
- * `treatUndefinedAsUnspecified: true` 生效：一旦函数里出现 `return undefined;`，整条函数
- * 就被判成「有的分支返回值、有的不返回」。兄弟仓同一个形状的纯函数（`sessionHeaderCwd`、
- * `problem` 那几处）也都是单出口。
- */
+/** 把版本输出中的捕获组转换为三段数字；缺少分量或数值超出安全整数范围时返回 undefined。 */
 function componentsOf(raw: string): RtkVersion | undefined {
   const parts = VERSION_RE.exec(raw)?.groups;
   const candidate =
@@ -95,6 +82,14 @@ export interface RtkProbe {
   supported: boolean;
 }
 
+/** 改写缓存使用的二进制标识；探测未完成或路径缺失时保留空段，避免与旧版本结果混用。 */
+export function rtkBinaryFingerprint(
+  rtkPath: string | undefined,
+  probe: { readonly raw: string } | undefined,
+): string {
+  return `${rtkPath ?? ""}\u0000${probe?.raw ?? ""}`;
+}
+
 /**
  * 装配期探测。三种失败一律 undefined，且**都不抛**：装配路径上一个探测失败不该
  * 让插件起不来。`supported: false` 与 `undefined` 的差别是「读到了但太旧」与
@@ -103,8 +98,7 @@ export interface RtkProbe {
 export async function probeRtkVersion(
   readVersion: () => Promise<string | undefined>,
 ): Promise<RtkProbe | undefined> {
-  // 单出口：`let` + try/catch 里赋值，与兄弟仓 routing.ts 的 `let problem` 同一形状。
-  // try 块内 `return` 会让 consistent-return 判成「有的分支返回值、有的不返回」。
+  // 探测异常与无法解析的版本都按未探测到处理；外层统一返回，避免探测失败影响插件装配。
   let raw: string | undefined;
   try {
     raw = await readVersion();

@@ -1,12 +1,6 @@
-// test/integration/host-stack.ts —— 台架只**脚本化进程执行**这一条边界，其余全真。
-//
-// 早先这一层用手搓的假 ctx + 手搓 exec/result，问题在它只复述了本包已经相信的宿主契约：
-// 收据形状、post-execute 的调用位置、工具注册归属全由夹具自己写死，于是「遮蔽体在真流水线里
-// 拿得到吗」「插件交回的 value 还能过 tool-bash 的 output schema 吗」这两类问题在桩里恒真。
-// 现在：真 Cordis Context + 真 SystemPrompt + 真 ToolRuntime + 真 tool-executor-native +
-// 真 dsh-tool-bash；agent 走 dsh-scope 造的真作用域；工具调用走 ctx.tools.execute 整条流水线。
-// 唯一替身是 ShellExecutor（进程执行本来就是允许脚本化的边界，见上游 docs/testing.md），
-// 它把用例给的 legacy 回执映射成官方 ShellRunResult，并记下真 tool-bash 递进来的命令原文。
+// 集成测试台架只脚本化进程执行边界，其余使用真实 Cordis、SystemPrompt、ToolRuntime、
+// 原生执行器、tool-bash 和 agent 作用域；工具调用经过 ctx.tools.execute 完整流水线。
+// ShellExecutor 将测试回执转换为 ShellRunResult，并记录 tool-bash 传入的命令。
 import { spawn } from "node:child_process";
 import { chmodSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
@@ -101,6 +95,7 @@ const FAKE_RTK_SCRIPT = [
 ].join("\n");
 
 const AGENT_CREATED = "agent/created";
+const POST_EXECUTE_EVENT = "tools/post-execute";
 
 /** 模块级「当前那份假 rtk」：startPrefixHost 不显式给 subprocess 时就复用它。 */
 let activeFakeRtk: FakeRtk | undefined;
@@ -114,8 +109,7 @@ export function installFakeRtk(
   (cleanups as string[]).push(dir);
   writeFileSync(path.join(dir, "rtk"), FAKE_RTK_SCRIPT, "utf8");
   if (process.platform !== "win32") {
-    // POSIX 的门禁看执行位；没有 shebang + 0755 时 `findOnPath` 会漏掉这份夹具，
-    // 测试于是偷偷依赖机器上真正的 rtk——判据跟着跑测环境走，而不是跟着夹具。
+    // POSIX 探测要求可执行位和 shebang；缺少时夹具可能无法被找到，测试会依赖外部 rtk。
     chmodSync(path.join(dir, "rtk"), 0o755);
   }
   writeFileSync(path.join(dir, "plan.json"), JSON.stringify({ replies, counter: 0 }), "utf8");
@@ -289,7 +283,7 @@ export const RTK_TEST_MODE_ENV = "DSH_RTK_TEST_MODE";
 
 export type RtkTestMode = "real" | "fake" | "auto";
 
-/** 读开关。缺省与非法值一律按 `auto`（本地装了就真跑、没装就跳过；CI 显式安装 rtk 并以 `real` 跑）。 */
+/** 读取测试模式；缺省或非法值按 auto 处理，real 模式要求 PATH 上存在 rtk。 */
 export function rtkTestMode(env: NodeJS.ProcessEnv = process.env): RtkTestMode {
   const raw = (env[RTK_TEST_MODE_ENV] ?? "").trim().toLowerCase();
   return raw === "real" || raw === "fake" ? raw : "auto";
@@ -298,9 +292,7 @@ export function rtkTestMode(env: NodeJS.ProcessEnv = process.env): RtkTestMode {
 /**
  * 本机 PATH 上那支真 rtk 的自述版本；没有就 undefined（探针自己就起一次真进程）。
  *
- * `error` 必须接住：二进制缺席时只监听 `close` 会让 ENOENT 变成未捕获的 error 事件，
- * 而探针若在模块顶层 await，vitest 收集阶段会静默挂死。超时是第二道保险：PATH 上
- * 若有一支会卡住的 `rtk`，探针也不能把整个文件拖到 hookTimeout。
+ * 同时监听 error、close 和超时，避免二进制缺失或无响应时探针悬挂并阻塞测试收集。
  */
 export async function probeRealRtk(): Promise<string | undefined> {
   const { promise, resolve } = Promise.withResolvers<string | undefined>();
@@ -434,17 +426,14 @@ interface ScriptedOutcome {
 }
 
 /**
- * 真真 read 的 ShellExecutor：进程执行是本层唯一允许脚本化的边界。
+ * 脚本化 ShellExecutor 用于模拟进程执行边界。
  *
- * 它所在的装配是真的（tool-bash 用官方的 OneOf 收据 schema、真流水线做 schema 校验与渲染），
- * 于是插件交回的 value 一旦偏离官方形状就会当场变 isError，而不是被夹具悄悄接受。
+ * tool-bash 的参数和输出仍经过真实流水线校验与渲染；插件返回值不符合官方形状时会产生错误结果。
  */
 export class ScriptedShell extends ShellExecutor {
   public readonly received: string[] = [];
   /**
-   * 用普通字段而不是 `#private`：宿主交来的是 cordis 的服务代理，方法体里的 `this` 是那层
-   * 代理——读私有成员会当场抛 `Cannot read private member … from an object whose class did not
-   * declare it`，真流水线里第一次改写就整条变 isError（实测）。公开字段经代理转发，行为不变。
+   * 使用公开字段保存回调；Cordis 服务代理转发方法调用时，私有字段的类身份可能不一致。
    */
   public readonly replyOf: (command: string) => unknown;
   public readonly observed: ((command: string) => void) | undefined;
@@ -582,7 +571,7 @@ async function withSessionCwd<Result>(
   }
 }
 
-/** 还没有 registry 被 include 进来时查不到任何工具；带注释空体，避开 no-useless-undefined。 */
+/** 根 registry 尚未 include 其他源时返回空结果；保留空函数体以满足测试类型和 lint 规则。 */
 const noTool = (): undefined => {
   /* 空 root：include 之前没有可读的条目 */
 };
@@ -643,15 +632,13 @@ interface ShellRig {
 }
 
 /**
- * 起重最小真装配：SystemPrompt → ToolRuntime → 原生执行器 → shellEnv → 脚本化 shell → 真 tool-bash。
+ * 装配 tool-bash 所需的最小真实服务集合。
  *
- * 这套顺序来自官方 `packages/core/tools/tests/tools.spec.ts` 的最小组合；少挂任何一位，
- * tool-bash 的 apply 就会在 `ctx.shell` / `ctx.shellEnv` 上取空。
+ * 缺少 shell、shellEnv 或会话投影等依赖时，tool-bash 或 SystemPrompt 无法完成初始化。
  */
 async function mountShellRig(options: ShellRigOptions): Promise<ShellRig> {
   const root = new CordisContext();
-  // SystemPrompt 在 alpha.2 声明 `sessionProjections` 注入；投影注册表未在位时 fiber 保持
-  // PENDING，`ctx.systemPrompt` 根本不会构造。台架不验投影行为，只提供最小注册面。
+  // 提供 SystemPrompt 初始化所需的会话投影注册面；投影本身的行为由宿主测试覆盖。
   root.provide("sessionProjections", {
     register: (): (() => void) => () => {
       void 0;
@@ -702,7 +689,7 @@ async function mountShellRig(options: ShellRigOptions): Promise<ShellRig> {
   return { root, inner, shell: shell as unknown as { readonly received: string[] } };
 }
 
-/** startPrefixHost 的开关（语义见各字段注释；与旧夹具逐条对齐）。 */
+/** startPrefixHost 的配置项；各字段语义见对应 JSDoc。 */
 interface PrefixHostOverrides {
   /** 插件自身的 options；与本层开关重名时后者优先（supported / forms）。 */
   readonly options?: Partial<PrefixOptions> | undefined;
@@ -765,10 +752,8 @@ export interface PrefixHost {
 }
 
 /**
- * 真装配下的 prefix 台架：真 ctx + 真 tool-bash，agent 是真 dsh-scope 作用域。
- *
- * 与旧夹具的差别全在「谁定义契约」：旧版自己造 tools.get 与 exec/result，本版让
- * `ctx.tools.execute` 走完整流水线，插件看到的 exec/result 由宿主产出。
+ * prefix 集成台架使用真实上下文、tool-bash 和 agent 作用域；工具调用经过
+ * ctx.tools.execute 完整流水线，exec 与执行结果由宿主提供。
  */
 export async function startPrefixHost(overrides: PrefixHostOverrides = {}): Promise<PrefixHost> {
   const subprocess = overrides.subprocess ?? activeFakeRtk?.subprocess ?? fakeSubprocess();
@@ -878,15 +863,13 @@ export async function startPrefixHost(overrides: PrefixHostOverrides = {}): Prom
       if (overrides.pwsh === null) {
         return getTool("__rtk:no-pwsh", scope);
       }
-      // 顺序与 bash 那一支相反：真 registry 里装上的遮蔽体优先，没有再落回用例给的基线。
-      // 否则「装完自检」永远读到基线，遮蔽层会被判成没装上。
+      // 已注册的遮蔽工具优先于测试基线；否则装载自检会把基线误判为未安装遮蔽层。
       return getTool(name, scope) ?? overrides.pwsh;
     }
     if (name !== "bash") {
       return getTool(name, scope);
     }
-    // 「这个 profile 没有 bash」的两种形状（显式 null、只在 agent 作用域注册）都靠查一个
-    // 不存在的名字表达：返回字面量 undefined 会让 consistent-return 把整条函数读成无返回值。
+    // 显式 null 和仅在 agent 作用域注册两种缺失形态，都通过不存在的工具名查询表达。
     if (overrides.bash === null || (overrides.bashNeedsScope === true && scope === undefined)) {
       return getTool("__rtk:no-bash", scope);
     }
@@ -938,11 +921,9 @@ export async function startPrefixHost(overrides: PrefixHostOverrides = {}): Prom
     ) as never,
     {} as never,
   ) as unknown as { dispose: () => Promise<void> } & PromiseLike<unknown>;
-  // 等装载完成：插件体（installPrefixShadow）是在 inject 满足之后才跑的，不等就会读到
-  // 一个还没挂好监听器的 ctx，「装没装」这类判据也就变成时序问题。
+  // 等待依赖注入和插件装配完成，避免在监听器注册前读取装配状态。
   await prefixFiber;
-  // 装配期补装（`readLiveAgents` 那一路）不经过 `withAgent`，所以这里按「agent 视图里的 bash
-  // 已经不是装配前那份」反推一份注册账：真 registry 不会告诉我们谁被注册了。
+  // 装配期为已有 agent 补装遮蔽层时不经过 withAgent，因此通过工具引用变化记录注册结果。
   for (const listed of liveAgents) {
     if (isRecord(listed) && typeof listed["id"] === "string") {
       const { id } = listed;
@@ -1015,13 +996,12 @@ export async function startPrefixHost(overrides: PrefixHostOverrides = {}): Prom
     });
     let resolved = toolsGet(toolName, agent);
     if (resolved === before && before === baselineOf(toolName)) {
-      // cordis 的事件本轮已进 waterfall 链，但监听器可能因为门禁没注册；直调那份补一刀，
-      // 这样「该装却没装」只会表现为「没有工具体」，不会静默变成「原生 bash 也能跑」。
+      // 事件派发后若门禁仍未允许注册，直接调用 agent 创建监听作为测试兜底；
+      // 未完成遮蔽时应表现为工具缺失，而不是继续执行原生 bash。
       agentCreated?.({ agent });
       resolved = toolsGet(toolName, agent);
     }
-    // 判据是「这一格看到的已经不是装配前那份原生 bash」。让路那条用例把遮蔽体本身当
-    // `baseline` 传进来，于是这里仍判成「没注册」——与插件自己的让路分支同一口径。
+    // 以装配前工具引用为基线判断遮蔽是否生效；插件让路时也会保留同一引用。
     if (resolved === undefined || resolved === baselineOf(toolName)) {
       throw new Error("遮蔽层没有注册任何工具体");
     }
@@ -1029,8 +1009,7 @@ export async function startPrefixHost(overrides: PrefixHostOverrides = {}): Prom
     if (!registrations.some((entry) => entry.agentId === id)) {
       registrations.push({ agentId: id, definition: tool });
     }
-    // 返回一份**字段齐全**的视图（name/description/parameters/output 逐字段来自宿主注册的那份）：
-    // 用例要拿它验「继承而不是手抄」，而执行仍走真流水线。
+    // 返回宿主注册工具的完整字段视图；执行入口仍经过真实工具流水线。
     return {
       ...tool,
       execute: (args: unknown, exec: unknown): Promise<unknown> =>
@@ -1109,7 +1088,7 @@ export interface PipeHostOptions {
   readonly minBytes?: () => number;
   readonly minGainRatio?: () => number;
   readonly stdoutCapBytes?: () => number;
-  /** pipe/hook 子进程的期限。缺省 300ms：假回执的测试用它保持秒级；真 rtk 回路必须放宽。 */
+  /** pipe/hook 子进程超时；脚本化回执使用较短超时，真实 CLI 回路需要更长时间。 */
   readonly pipeTimeoutMs?: number;
   readonly windowHeadLines?: () => number;
   readonly windowTailLines?: () => number;
@@ -1141,12 +1120,26 @@ export interface PipeRunOverrides {
   readonly bareString?: boolean;
 }
 
+export type PipeInvokeOverrides = PipeRunOverrides & {
+  readonly execOverrides?: Record<string, unknown>;
+};
+
 export interface PipeHost {
   run: (
     value: unknown,
     over?: PipeRunOverrides,
   ) => Promise<{
     readonly decision: unknown;
+    readonly stdin: string;
+    readonly piped: number;
+    readonly cwd: string;
+  }>;
+  invokePostExecute: (
+    value: unknown,
+    over?: PipeInvokeOverrides,
+  ) => Promise<{
+    readonly decision: unknown;
+    readonly exec: unknown;
     readonly stdin: string;
     readonly piped: number;
     readonly cwd: string;
@@ -1225,10 +1218,13 @@ export function startPipeHost(options: PipeHostOptions = {}): PipeHost {
   let stdin = "";
   let piped = 0;
   let spawnCwd = "";
+  let pluginPostExecute:
+    | ((exec: unknown, result: unknown, next: () => Promise<unknown>) => Promise<unknown>)
+    | undefined;
   let hookStdout = "";
   let hookCalls = 0;
   let hookEnv: Record<string, string | undefined> = {};
-  /** 记账盒：包在任何子进程面外面，把「谁被调了几次、喂了什么」这两件事全记下来。 */
+  /** 记录 pipe/hook 调用次数、标准输入、cwd 和子进程参数。 */
   const observed = (inner2: SubprocessFace): SubprocessFace => ({
     spawn(spec): never {
       const isHook = spec.argv[1] === "hook";
@@ -1304,7 +1300,7 @@ export function startPipeHost(options: PipeHostOptions = {}): PipeHost {
     },
     insights: pipeInsights,
   };
-  // 真工具脚本：每次调用按 run 刚设的那一格交回 value；失败支靠 throw 造出 isError 结果。
+  // 测试工具按当前脚本返回结果；抛出异常用于构造工具错误结果。
   const script: { value: unknown; fail: boolean } = { value: undefined, fail: false };
   const defineFixture = (name: string): Record<string, unknown> => ({
     name,
@@ -1334,7 +1330,7 @@ export function startPipeHost(options: PipeHostOptions = {}): PipeHost {
     executeTool = (input: unknown): Promise<unknown> => rig.execute(input);
     disposeRig = (): Promise<void> => rig.dispose();
     // 观察者必须在插件之前注册：waterfall 先注册者在外层，才能看到插件最终交回的那一份。
-    rig.inner.on("tools/post-execute", (async (
+    rig.inner.on(POST_EXECUTE_EVENT, (async (
       exec: unknown,
       _result: unknown,
       next: () => Promise<unknown>,
@@ -1359,6 +1355,9 @@ export function startPipeHost(options: PipeHostOptions = {}): PipeHost {
         workingDirectory: { ensure: (): Promise<string> => Promise.resolve(process.cwd()) },
         get: (name: string): unknown => (name === "spillStore" ? spillStore : undefined),
         on: (name: never, listener: never): void => {
+          if (name === POST_EXECUTE_EVENT && pluginPostExecute === undefined) {
+            pluginPostExecute = listener as typeof pluginPostExecute;
+          }
           rig.inner.on(name, listener);
         },
       } as unknown as HostContext,
@@ -1383,7 +1382,7 @@ export function startPipeHost(options: PipeHostOptions = {}): PipeHost {
       },
       deps,
     );
-    rig.inner.on("tools/post-execute", (async (
+    rig.inner.on(POST_EXECUTE_EVENT, (async (
       _exec: unknown,
       _result: unknown,
       next: () => Promise<unknown>,
@@ -1394,19 +1393,14 @@ export function startPipeHost(options: PipeHostOptions = {}): PipeHost {
       return downstreamNext();
     }) as never);
   })();
-  const run = async (
+  const prepareExecution = (
     value: unknown,
     over: PipeRunOverrides = {},
-  ): Promise<{
-    readonly decision: unknown;
-    readonly stdin: string;
-    readonly piped: number;
-    readonly cwd: string;
-  }> => {
-    await ready;
-    if (executeTool === undefined) {
-      throw new Error("真流水线未装配完成");
-    }
+  ): {
+    readonly callId: string;
+    readonly execAgent: Record<string, unknown> | undefined;
+    readonly args: unknown;
+  } => {
     const bare = over.bareString === true && typeof value === "string";
     const base = bare ? {} : asReceipt(value);
     const original = isRecord(base["stdout"]) ? base["stdout"] : {};
@@ -1423,20 +1417,35 @@ export function startPipeHost(options: PipeHostOptions = {}): PipeHost {
       over.agent === null
         ? undefined
         : ((over.agent as Record<string, unknown> | undefined) ?? { id: "s1" });
-    // `over.cwd` 造的是「会话头里有 cwd」这一态：没有 agent 身份时交出去的也只是一份
-    // 带 `session.header.cwd` 的对象（不带 id），插件那两级兜底才会退到第二级——真宿主里
-    // 也会有这种只有会话头的 exec（例如派发方自己没把 agent 挂上来）。
+    // 构造仅有 session.header.cwd、没有 agent id 的执行上下文，覆盖工作目录的会话头回退路径。
     const execAgent: Record<string, unknown> | undefined =
       over.cwd === undefined ? agent : { ...agent, session: { header: { cwd: over.cwd } } };
     captured = undefined;
     capturedCallId = over.callId ?? "call-x";
     downstreamNext = over.next;
-    const args = over.args === null ? {} : (over.args ?? { command: over.command ?? "cargo test" });
+    const args: unknown =
+      over.args === null ? {} : (over.args ?? { command: over.command ?? "cargo test" });
+    return { callId: capturedCallId, execAgent, args };
+  };
+  const run = async (
+    value: unknown,
+    over: PipeRunOverrides = {},
+  ): Promise<{
+    readonly decision: unknown;
+    readonly stdin: string;
+    readonly piped: number;
+    readonly cwd: string;
+  }> => {
+    await ready;
+    if (executeTool === undefined) {
+      throw new Error("真流水线未装配完成");
+    }
+    const { callId, execAgent, args } = prepareExecution(value, over);
     await executeTool({
       calls: [
         {
           type: "tool-call",
-          id: capturedCallId,
+          id: callId,
           name: over.name ?? "bash",
           arguments: JSON.stringify(args),
         },
@@ -1446,8 +1455,40 @@ export function startPipeHost(options: PipeHostOptions = {}): PipeHost {
     });
     return { decision: captured, stdin, piped, cwd: spawnCwd };
   };
+  const invokePostExecute = async (
+    value: unknown,
+    over: PipeInvokeOverrides = {},
+  ): Promise<{
+    readonly decision: unknown;
+    readonly exec: unknown;
+    readonly stdin: string;
+    readonly piped: number;
+    readonly cwd: string;
+  }> => {
+    await ready;
+    if (pluginPostExecute === undefined) {
+      throw new Error("post-execute 监听器未装配完成");
+    }
+    const { callId, execAgent, args } = prepareExecution(value, over);
+    stdin = "";
+    piped = 0;
+    const exec = {
+      callId,
+      name: over.name ?? "bash",
+      arguments: args,
+      signal: new AbortController().signal,
+      ...(execAgent === undefined ? {} : { agent: execAgent }),
+      ...over.execOverrides,
+    };
+    const toolResult = { isError: false, value: script.value };
+    const decision = await pluginPostExecute(exec, toolResult, async () => ({
+      kind: "accept" as const,
+    }));
+    return { decision, exec, stdin, piped, cwd: spawnCwd };
+  };
   return {
     run,
+    invokePostExecute,
     rewrittenCalls,
     pipeRecords,
     hookCalls: (): number => hookCalls,

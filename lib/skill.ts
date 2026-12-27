@@ -1,25 +1,13 @@
-// lib/skill.ts —— 把完整的使用口径注册成一枚**虚拟 skill**（rc.2 的 `ctx.skills.register()`）。
+// 将完整使用口径注册为虚拟 skill。
 //
-// 为什么要有这一层：口径全文（`messages.usageText`）讲的是「两档压缩各做什么、什么一律不碰、
-// 被省掉的原文去哪取回、想让某条命令原样输出时怎么办」，中文版约 3.4KB。整段常驻 systemPrompt
-// 等于每个会话、每一轮都背一遍；而其中**每一步都要用到的**只有三条：读文件不压、被压掉的原文
-// 取回得到、要精确判断时用 `rtk bypass`。所以拆成两份：
-//   · systemPrompt 只留摘要（`messages.usageSummary`）＋一句指路（`messages.skillPointer`）；
-//   · 全文注册成 skill `rtk`，模型按名加载（`skill({ name: "rtk" })`）。
+// 常驻 systemPrompt 只保留每轮都需要的摘要和加载指引；完整的压缩规则、取回方式和绕开方法
+// 注册为名为 `rtk` 的 skill，由模型在需要时按名加载，避免把长文本放入每轮上下文。
 //
-// 与 dsh-zvec-grep / dsh-scrapling 同构，注册动作本身收在 shared：
-// `@jayyuen66/dsh-plugin-shared/tool` 的 `registerSkill(ctx, spec)` 承担「取可选服务 →
-// 判形状 → register → 回布尔」的全过程（含「正文为空不注册」与「撤销权交给调用方 fiber」）。
-// 本文件只剩本仓自己的两样：skill 名，与把三份文本收成 spec 的那一层。
+// 注册动作复用 shared 的 `registerSkill`：它负责获取可选 skill 服务、校验入参、执行注册和
+// 处理生命周期。本模块只保留 skill 名称以及文案到注册参数的转换。
 //
-// 服务是**可选**的：`@deepseek-ai/dsh-skill` 未装载（精简 profile）时注册只回 false，
-// systemPrompt 那段摘要照旧生效——摘要本身已经把「不照做会误判」的三条写全了，skill 是
-// 细节的载体而不是唯一入口。所以 `skills` **不进 inject 依赖表**：进了就把「有 skill 服务」
-// 变成插件的硬性前提，而 profile 里它本来是可选的。
-//
-// 名字用 kebab-case（宿主 `isSkillName` 的语法）。这里取 `rtk` 而不是 `dsh-rtk`：模型看到的是
-// 工具名与插件名的混合目录，`rtk` 与命令前缀 `rtk `、与洞察页那栏「rtk 统计」同名，最省一次
-// 心智映射。
+// skill 服务是可选的；服务未装载或正文为空时注册失败，但常驻摘要仍然生效，因此 skill 不进入
+// 硬性 inject 依赖。名称使用 kebab-case，并与 rtk 命令前缀及界面中的“rtk 统计”保持同一概念。
 import { registerSkill, type SkillRegistryContext } from "@jayyuen66/dsh-plugin-shared/tool";
 
 /** skill 名：kebab-case，也是模型用 skill 工具加载时的入参。 */
@@ -32,10 +20,8 @@ export const SKILL_NAME = "rtk";
 export const USAGE_SECTION = "rtk-usage";
 
 /**
- * 常驻摘要段的 order：紧跟 grep 工具说明（1500）与三个兄弟插件的规则段
- * （zvec-grep 1550 / ocr-review 1555 / lesson-loop 1560）之后、jobs 工具说明（1600）之前。
- * 取 1565 是因为 1561~1599 之间还没有人占——顺序在这里只影响模型读到的段落先后，
- * 撞车不会报错只会按 name 去重，所以「占一个空档」比「抢一个语义位」更稳妥。
+ * 常驻摘要段的固定展示顺序。段顺序只影响模型读取多个 systemPrompt 片段的先后；
+ * 命名空间去重由宿主按段名处理，具体相邻段和保留区间以宿主当前注册面为准。
  */
 export const USAGE_ORDER = 1565;
 

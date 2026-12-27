@@ -121,9 +121,8 @@ function chartSpecOf(
     kind: mode,
     labels: chartLabelsOf(series, state.granularity),
     countAxisName: labels.count,
-    // 柱子画**改写/压缩成功次数**，和 KPI 第一格同一个口径；设计稿标题就叫
-    // 「改写次数与节省率」。取 savedTokens 会让 prefix 形态整天空白，取 attempts
-    // 则柱子和 KPI 对不上（尝试次数不等于改写成次数）。
+    // 柱值使用成功次数，与 KPI 的次数口径一致；savedTokens 在无节省时可能为 0，
+    // attempts 包含未成功的尝试，不能替代成功次数。
     bar: {
       name: labels.bar,
       values: series.map((point) => point.compressed),
@@ -136,8 +135,7 @@ function chartSpecOf(
     gridColor: "",
     tooltipBg: "",
     tooltipText: "",
-    // 洞察页主图按设计稿 D 用 220px 标准档（设置卡才是 162px 紧凑档）：
-    // 折线、柱与三档以上的刻线都放得下。
+    // 洞察页主图使用标准尺寸和刻度密度；设置卡使用紧凑档。
     compact: false,
   };
 }
@@ -173,15 +171,10 @@ function Picker<Value extends string | number>(props: {
 }
 
 /**
- * 数字滚动只在本页**第一次**挂载时播一次。
+ * 数字滚动只在本页第一次挂载时播放。
  *
- * 每回一次请求都从头数一遍很吵：切页签、换窗口、点刷新都会重发请求，读者会以为数字在抖。
- * 模块级的这一位在整个页面生命周期里只翻一次；`useRef` 的初值保证同一次挂载内六格读到的是
- * 同一个答案，`useEffect` 在绘制之后才把它置位（不在渲染期写外部状态）。
- *
- * 这里刻意**不用 state**：一旦在 effect 里 `setAnimate(false)`，属性与 animation 会随那次
- * 重渲染一起消失，动画刚起就断在中间（真机实测 KPI 一格都没动过）。要的是「这一次挂载全程
- * 带这个属性」，播不播由 CSS 的 `animation` 自己决定——同一个元素上它只跑一次。
+ * 切换页签、窗口或刷新都会重新请求；动画只在首次挂载播放，避免数据更新时重复滚动。
+ * 模块级标记控制播放次数，`useRef` 保留同一次挂载的初始值，effect 在绘制后更新标记。
  */
 let countupPlayed = false;
 
@@ -200,8 +193,7 @@ function KpiRow(props: { readonly t: Translate; readonly response: InsightsRespo
   const rows = kpiRowsOf(response.totals, response.form);
   // 涨跌标注：窗口内最后一桶对前一桶（口径见 kpiDeltaOf）。四种格各对到自己的序列字段，
   // 序列不足两桶/前置为 0/持平时 kpiDeltaOf 缺省，那几格不显示标注。
-  // 胶囊里只放箭头与百分比（设计稿 `.k-delta` 的样表就是 `↑ 12%`）；「较前一日」这类
-  // 基线说明会说满 78px 宽的一格并折成两行——那是布局事故，不是更清楚的说明。
+  // 涨跌胶囊只显示箭头和百分比。
   const DELTA_FIELD_OF: Record<string, "compressed" | "savedTokens"> = {
     rewrites: "compressed",
     saved: "savedTokens",
@@ -228,7 +220,6 @@ function KpiRow(props: { readonly t: Translate; readonly response: InsightsRespo
   return createElement("section", { className: `${BLOCK} rtkc-card` }, cells);
 }
 
-/** 图 + 一句「为什么只有柱子」。数据为空时画画不出东西，直接给一句话。 */
 /** 圆形 spinner：轨道 + 约三分之一圆弧，圆头端点。用 SVG 而不是 border，避免小尺寸下
  * 只剩一段斜弧、看着不圆。 */
 function ChartSpinner(): ReactNode {
@@ -324,8 +315,7 @@ function ChartBlock(props: {
     ),
     legend,
   );
-  // 空窗口由 `InsightsPage` 整页接管（它连图都不挂），所以这里不需要再判一次——原先那个
-  // `empty` 分支永远走不到，`chartEmpty` 也就从来没有出现过。
+  // 空窗口由 `InsightsPage` 整页接管，图表块不会处理无数据状态。
   const chartAria = t(form === "prefix" ? "chartAriaPrefix" : "chartAriaPipe");
   const chart = createElement("div", {
     className: "rtkc-chart",
@@ -346,9 +336,7 @@ function ChartBlock(props: {
     ),
     // 原因不写死英文：`loadFailed` 的模板在 `ui-messages` 里，`{reason}` 也翻译过。
     failed ? createElement("p", { className: NOTE }, failedText) : null,
-    // 退成柱子时那句说明用页脚那种灰色小字：它回答的是「比率去哪了」，属于图的注释，
-    // 不是一块需要先读的告警。设计稿 D 的卡片里图后没有警示块，卡片的节奏由 220px 图与
-    // 卡头一行图例承担。
+    // 柱状图下方的说明用于解释折线未绘制的原因，并指出节省率的其他查看位置。
     spec.kind === "bars" ? createElement(Callout, { tone: "warn" }, t("chartSparseNote")) : null,
   );
 }
@@ -364,9 +352,7 @@ function whenTextOf(line: ReturnType<typeof lastEventLineOf>, t: Translate): str
   return t(line.when === "today" ? "whenToday" : "whenYesterday");
 }
 
-/** 「最近一次」：最近一条 + 一句说明，裸条形态（设计稿 .why：左边框染色 + 淡底，
- *  不再包一层带标题的卡片——标题缩成条内的语气标签，卡片少一层，节奏也少一拍）。
- *  标题与模板都按形态分（见 `recentTitleKeyOf`）。 */
+/** 最近一次记录使用左侧状态色和弱化标题；标题与正文模板按改写或压缩形态区分。 */
 function WhyBlock(props: {
   readonly t: Translate;
   readonly response: InsightsResponse;
@@ -415,8 +401,7 @@ function WhyBlock(props: {
   );
 }
 
-/** 整页空窗口那一句：不摊六格 0 与三张空表。那堆 0 读起来像「插件坏了」，
- *  而它真正说的是「这段时间没有这一类活动」——换窗口或跑几条命令即可。 */
+/** 空窗口使用统一空态，避免把没有活动显示成统计失败；prefix 形态仍展示最近失败明细。 */
 function EmptyWindow(props: { readonly t: Translate; readonly state: ViewState }): ReactNode {
   const { t, state } = props;
   const form = state.form === "prefix" ? t("tabPrefix") : t("tabPipe");
@@ -449,7 +434,7 @@ function TablesBlock(props: {
       rows: response.commands,
       datasetKey,
     }),
-    // 设计稿 D 把「构成与排名」作为独立一组：图负责构成/排名，details 表负责精确值。
+    // 构成与排名作为独立区域：图形展示分布和排名，展开的明细表提供精确值。
     createElement(
       "div",
       { className: "rtkc-groupHead" },
@@ -491,17 +476,14 @@ function Footnote(props: {
   const { t, response, state } = props;
   const start = dataStartOf(response);
   const parts = [
-    // 设计稿 `.footnote` 的样句是「数据自 2026-10-28 起」；未知时只留「数据自 还没有数据」，
-    // 不给未知值补一个「起」字。
+    // 起始日期未知时不追加日期后缀，避免拼出缺少日期的句子。
     start === ""
       ? `${t("dataStartLabel")} ${t("dataStartUnknown")}`
       : `${t("dataStartLabel")} ${start} ${t("dataStartSuffix")}`,
     t("windowRange", { days: String(state.rangeDays) }),
     t(granularityKeyOf(state.granularity)),
   ];
-  // 不可用的原因由 service 给**码**、这里按界面语言翻译（见 `AvailabilityReason`）。
-  // 第一版 service 直接拼中文，en 界面就在页脚蹦一段中文，而页脚正是解释「为什么是 0」的
-  // 那一行——读不懂它，读者只能把 0 当结论。
+  // 可用性原因由服务端返回原因码，客户端按当前语言翻译；不同语言不共享服务端拼接的句子。
   for (const reason of response.availability.reasons) {
     parts.push(t(AVAILABILITY_KEYS[reason]));
   }
@@ -528,7 +510,7 @@ function PageHeader(props: {
   readonly onRefresh: () => void;
 }): ReactNode {
   const { t, busy, updatedAt, onRefresh } = props;
-  // 38px 徽标 + 两行标题（主标题/副标题）：整页唯一的标题区，数字页从这里建立层级。
+  // 页头由图标、主标题和副标题组成，用于建立页面层级。
   const badge = createElement(
     "span",
     { className: "rtkc-page-badge", "aria-hidden": true },
@@ -708,8 +690,7 @@ export function InsightsPage(props: {
     createElement(
       "div",
       { className: "rtkc-page", "data-panel": PANEL_ID },
-      // 内容列限宽居中（设计稿 860px）：滚动容器仍然吃满面板宽（滚动条贴面板右缘），
-      // 列宽与节奏都由这一层管。
+      // 内容列限宽居中；滚动容器保持完整面板宽度，滚动条位于面板右缘，具体宽度由样式控制。
       createElement(
         "div",
         { className: "rtkc-column" },
@@ -732,8 +713,7 @@ export function InsightsPage(props: {
   if (response === undefined) {
     return shell(createElement("p", { className: `${NOTE} rtkc-card` }, t("loadingLabel")));
   }
-  // 整个窗口一次调用都没有：不摊六格 0 与三张空表。那堆 0 读起来像「插件坏了」，
-  // 而它真正说的是「这段时间没有这一类活动」——换窗口或跑几条命令即可。
+  // 整个窗口没有对应活动时显示统一空态；prefix 形态仍可展示最近失败明细。
   if (isEmptyWindow(response.totals)) {
     return shell(
       createElement(EmptyWindow, { t, state: contentState }),

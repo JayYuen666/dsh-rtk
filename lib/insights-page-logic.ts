@@ -36,7 +36,7 @@ const DAY_KEY = /^\d{4}-\d{2}-\d{2}$/u;
 
 /** 左侧栏入口与 `main` 面板共用的 id。图标按同一个值对上，改一处必须两处一起改。 */
 export const PANEL_ID = "rtk";
-/** 侧栏里的位次：宿主已占 0/10，插件管理器 0，本页排 20。 */
+/** 本页在侧栏中的排序值；宿主与其他插件的位次由各自注册值决定。 */
 export const PANEL_ORDER = 20;
 
 /** 三个窗口与三种粒度：与 `InsightsRequestSchema` 的枚举逐字相同，类型也从这里推。 */
@@ -162,9 +162,9 @@ export function savingsValuesOf(series: readonly SeriesPoint[]): readonly number
 /**
  * KPI 的文案键。
  *
- * 中间三项**按形态分叉**：改写形态的「尝试」是「问过 rtk 能不能改」，压缩形态的「尝试」是
- * 「命中了 filter」；两者的覆盖率分母也不同（前者除以 bash 调用，后者除以命中数分母仍是
- * bash 调用，但分子是压成的次数）。共用一句话会把两个不同的比率说成同一个指标。
+ * 触发率的尝试口径按形态分叉：prefix 为进入改写流程的调用，pipe 为命中 filter 并写入事件的
+ * 候选；两者都以 bash 调用数为分母。覆盖率以成功数除以 bash 调用数，成功率以成功数除以
+ * 尝试数。共用一句说明会把不同比率混成同一个指标。
  */
 export type KpiLabelKey =
   | "kpiRewriteCount"
@@ -208,8 +208,8 @@ export interface KpiRow {
 /**
  * 把总量摊成 KPI 行。
  *
- * 分母为 0 时覆盖率给 `0%` 而不是 `—`：那是「一次都没试过」，不是「不知道」。六格两种形态
- * 一一对齐，唯中间三格的文案与语义按形态换（见 `KpiLabelKey`）。
+ * 分母为 0 时覆盖率给 `0%` 而不是 `—`：那是「一次都没试过」，不是「不知道」。
+ * 两种形态的 KPI 行一一对应，触发率、耗时和跳过说明按形态区分（见 `KpiLabelKey`）。
  */
 /** 把格式化串拆成「数值 + 小号单位」：设计稿 `.k-value small` 只给单位降一档。 */
 type KpiCell = Pick<KpiRow, "value" | "unit">;
@@ -226,7 +226,7 @@ function kpiDurationCell(raw: string): KpiCell {
 }
 
 /**
- * 洞察页 KPI 六格：改写/压缩次数、触发率、节省 token、节省率、平均耗时、跳过次数。
+ * 洞察页 KPI 行：改写/压缩次数、触发率、节省 token、节省率、平均耗时、跳过次数。
  * @param totals - 窗口内总量
  * @param form - prefix 或 pipe，只影响第一格的词与耗时说明
  * @returns 六项按设计稿顺序排列
@@ -323,8 +323,8 @@ export function kpiDeltaLabelKeyOf(
 /**
  * 设置卡里一格形态摘要。
  *
- * 与洞察页的 `kpiRowsOf` 分开写而不是复用：那一份摊的是**窗口总量**（六格），这一份摊的是
- * **今日单形态**（三格）。硬把两者塞进一个函数，就得在里面判「这次是哪种上下文」，而它输出
+ * 与洞察页的 `kpiRowsOf` 分开写而不是复用：前者摊窗口总量，后者摊今日单形态数据。
+ * 硬把两者塞进一个函数，就得在里面判「这次是哪种上下文」，而它输出
  * 的格数、标签与是否显示空态全都跟着上下文变——那种函数的每个分支都要单独验一遍。
  *
  * `idle` 这一位是承重的：今天没动作时组件渲染一句「今天还没有记录」，而不是三格 0。三格 0
@@ -386,7 +386,7 @@ export function cardKpiRowsOf(today: {
       savings: formatPct(clampPctOf(value.savingsPct)),
       meterPct: meterPctOf(value.savingsPct),
       // `attempts` 也要看：改写失败、压缩被护栏拦下时 `commands` 与 `savedTokens` 都是 0，
-      // 但这一形态**确实动过**。只看前两位会把「今天试了 8 次都没成」显示成「今天还没有记录」。
+      // 但这一形态确实有尝试记录；只看成功数会把有尝试的日期显示成没有使用。
       idle: value.commands === 0 && value.savedTokens === 0 && value.attempts === 0,
     };
   });
@@ -485,7 +485,7 @@ function formatFailureLocations(
 /**
  * 页脚的 rtk 自账对账行。
  *
- * 五条判据，每条都对应一个真实会误导读者的情形：
+ * 展示条件分别对应会误导读者的情形：
  *  - **只有 prefix 形态问**：另外两档的分子分母来自插件自己的表，而「`rtk gain` 排除超限行」
  *    说的是 `commands` 表，与那一屏无关。混在一起等于让两个口径互相解释。
  *  - **账本不可用时不问**：读不到账本时这几个位恒 0，印「解析失败 0 次」是把「没读到」说成
@@ -713,8 +713,8 @@ export function recentTitleKeyOf(form: InsightsForm): "recentTitlePrefix" | "rec
 /**
  * 建议区的一行：`messageKey` 是要翻译的模板，`values` 是它的参数。
  *
- * **这里不产出句子**：service 只给参数（`Suggestion.params`），模板与界面语言都在客户端。
- * 第一版 service 直接拼中文，en 宿主切到建议区就是一整块中文——而它连回退的余地都没有。
+ * **这里不产出句子**：service 只给参数（`Suggestion.params`），模板与界面语言都在客户端，
+ * 避免服务端固定单一语言，使其他语言宿主缺少翻译和回退能力。
  */
 export interface SuggestionLine {
   readonly key: string;
@@ -789,8 +789,8 @@ export function suggestionLinesOf(suggestions: readonly Suggestion[]): readonly 
  * 延迟：平均，压缩形态再加最大。
  *
  * 改写形态只报平均：日表只留 `latency_ms_sum` 与 `latency_count`，服务端把 `latencyMaxMs`
- * 恒置 0（见 `prefixTotalsOf`）。写出来就是「平均 42 ms / 最大 0 ms」——那个 0 不是「很快」，
- * 是「没量」。宁可少一格，不报一个会被读成极限值的假数。
+ * 置为未测量值（见 `prefixTotalsOf`）。若同时展示最大耗时，0 会被误读成“耗时极短”，
+ * 因此该形态只显示已有平均值。
  */
 export function latencyLineOf(totals: Totals, form: InsightsForm): string {
   return form === "prefix"
@@ -820,8 +820,8 @@ export function latencyLabelKeyOf(form: InsightsForm): "latencyLabelPrefix" | "l
 /**
  * 一次窗口内根本没有任何调用时的判据。
  *
- * `bashCalls === 0` 且没有节省：这时 KPI 六格全是 0、图是空的、三张表全空——把这一堆 0 摊在
- * 屏幕上，读它的人分不清「rtk 一次都没被调用」与「插件坏了」。整页换成一句话说明。
+ * `bashCalls === 0` 且没有节省：此时 KPI、图表和明细表均为空或零值；把这些状态同时摊在
+ * 屏幕上，会让用户分不清是没有调用还是插件异常。整页换成一句话说明。
  */
 export function isEmptyWindow(totals: Totals): boolean {
   return totals.bashCalls === 0 && totals.attempts === 0 && totals.savedTokens === 0;
@@ -858,8 +858,7 @@ export function cellsOf(
   form: InsightsForm,
 ): CellValues {
   return {
-    // 次数是**计数**，不是 token 量：`formatTokens` 会把它写成 `1.0k`，读的人会以为那是
-    // 1000 上下的一位近似值，而这一列本来精确到个位（真机上曾出现 `10` 与 `1.0k` 混排）。
+    // 次数是精确计数，不是 token 量；不能使用带 k/M 缩写的 token 格式化，否则个位精度会被近似值掩盖。
     commands: String(row.commands),
     saved: formatTokens(row.savedTokens),
     savings: formatPct(row.savingsPct),

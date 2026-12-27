@@ -88,7 +88,7 @@ describe("commandFamilyOf", () => {
   });
 
   it("工具自己的取值 flag 与 +toolchain 不吞掉子命令", () => {
-    // P1-1：`cargo +nightly test` 过去折成 `cargo`，于是这条命令在账本里与 `cargo build` 混一族。
+    // 工具链参数不属于子命令；`cargo +nightly test` 应保留为 cargo test 家族。
     assert.equal(commandFamilyOf("cargo +nightly test"), CARGO_TEST);
     assert.equal(commandFamilyOf("cargo +stable build"), "cargo build");
     assert.equal(commandFamilyOf("git -C /tmp log"), "git log");
@@ -157,7 +157,7 @@ describe("rewrittenFamilies", () => {
     assert.deepEqual(rewrittenFamilies(`echo $(${CARGO_TEST})`, `rtk echo $(${CARGO_TEST})`), []);
   });
 
-  it("包装器在中间时也算被改写（P1-4）", () => {
+  it("透明包装器位于命令中间时仍识别改写后的家族", () => {
     assert.deepEqual(rewrittenFamilies("env FOO=1 cargo test", "env FOO=1 rtk cargo test"), [
       CARGO_TEST,
     ]);

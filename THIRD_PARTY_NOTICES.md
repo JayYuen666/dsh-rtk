@@ -5,11 +5,10 @@ linked, or redistributed here** — nothing from rtk's sources is copied into `h
 or any other file in this package. The plugin only spawns the `rtk` binary the user installed and
 consumes its stdout.
 
-The one rtk **artwork** file this package does ship is the project logo used as the settings-page
-navigation icon (`icon.svg`, and the same bytes inlined into `client.js` as a data URI so the icon
-renders without a filesystem read). It is unmodified rtk artwork: only its colour is applied at
-render time, through a CSS mask — the shape and alpha channel are the upstream ones. See
-[rtk artwork](#rtk-artwork) below.
+The rtk **artwork** used by this package has two forms: `icon.svg` is the vector mark published as
+the package icon, and `src/rtk-icon.ts` embeds the source raster as a data URI for the
+settings-page navigation icon. The navigation icon is rendered through a CSS mask, so the host
+theme supplies its foreground colour. See [rtk artwork](#rtk-artwork) below.
 
 ## rtk (Rust Token Killer)
 
@@ -28,9 +27,10 @@ render time, through a CSS mask — the shape and alpha channel are the upstream
 - Source: the rtk brand mark published at <https://www.rtk-ai.app/brand/> (512×512 PNG with alpha,
   15,524 bytes, sha256 `ef65a14dcafce1479844828f264c01a59c3fe4dfd944736a8c7d475dadfc4463`).
 - License: the same **Apache-2.0** terms as the rtk repository above.
-- How it is used: as the settings-page navigation icon. The published PNG is embedded verbatim —
-  in `icon.svg` (a one-element SVG wrapper) and in `client.js` (a data URI used as a CSS mask so
-  the mark takes the theme's foreground colour). No pixel, path, or alpha value is altered.
+- How it is used: as the settings-page navigation icon. The 15,524-byte PNG is embedded in
+  `src/rtk-icon.ts` and bundled into the client artifact as a data URI; the client uses it as a
+  CSS mask so the mark takes the theme's foreground colour. `icon.svg` is a separate vector
+  representation used as the package icon.
 - Trademarks: Apache-2.0 §6 grants no trademark rights. The mark identifies the rtk project whose
   CLI this plugin drives; it is not used to endorse or rebrand this plugin. If the rtk maintainers
   object to the usage, the icon will be replaced.
@@ -39,7 +39,7 @@ render time, through a CSS mask — the shape and alpha channel are the upstream
 
 | Package | License | Why it is here |
 | --- | --- | --- |
-| `@jayyuen66/dsh-plugin-shared`（catalog，伞根 ^0.3.8） | MIT | Shared build layer and settings-card primitives. The card components are supplied by the shared client row, externalized as `@jayyuen66/dsh-plugin-shared/client`; `react` and `zod` stay external to the host module table. |
+| `@jayyuen66/dsh-plugin-shared`（catalog，伞根 ^0.3.10） | MIT | Shared build layer and settings-card primitives. The card components are supplied by the shared client row, externalized as `@jayyuen66/dsh-plugin-shared/client`; `react` and `zod` stay external to the host module table. |
 | `zod` | MIT | Strict codecs for the settings card and the statistics records. Externalized in `client.js`; the host supplies the single instance. |
 
 ## Apache ECharts

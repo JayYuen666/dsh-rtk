@@ -1,11 +1,9 @@
 /**
  * 复合命令的分段器：纯字符串逻辑，**不碰 node 内置模块**。
  *
- * 为什么单独一个模块：`lib/prefix-safety.ts` 要 `node:fs` / `node:path` 才能判可执行位，
- * 而客户端也要拆段——`lib/command-filter.ts` 的 `filterOf` 现在要跳过静默设置段，它被
- * `src/client-entry.ts` 拖着进 client 产物。从 `prefix-safety.ts` 取会让 `node:fs` 成为
- * client 产物的外置依赖，构建期那道人名登记门会当场拦下（实测：`client.js` 里有未登记的
- * 外置 require `node:fs`）。拆出来之后两边各取所需，产物里那条边就消失了。
+ * 为什么单独一个模块：`lib/prefix-safety.ts` 依赖 `node:fs` / `node:path` 判断可执行位，
+ * 而客户端也要拆段；从该模块取拆段逻辑会把 Node 内置模块带入 client 产物。拆成纯字符串
+ * 模块后，宿主与客户端各取所需，构建期外置依赖检查也能保持通过。
  *
  * 分隔符记原样文本的理由、以及哪四类构造不能拆，见下方 `CommandSegment` / `splitCommand` 的注释。
  */
@@ -39,7 +37,7 @@ const DIGIT = /\d/u;
 const WORD_TAIL = /[\s&|;<>]/u;
 
 /**
- * `#` 只有在**词首**才是注释起点：`echo a#b` 里它是普通字符（实测 bash 打印 `a#b`）。
+ * `#` 只有在**词首**才是注释起点：`echo a#b` 中的 `#` 是普通字符。
  *
  * 词首 = 行首，或前一个字符是空白 / 分隔符 / 括号。
  */
@@ -90,14 +88,13 @@ function skipQuoted(command: string, start: number): number | undefined {
  * `undefined` 表示这是**真重定向**（`>file` / `>>file` / `&>file` / `>&2log` / `2>&1x`），
  * 拆分必须整条放弃：重定向会写盘，而下一段读到的还是被压过的内容，副作用与数据流一起变。
  *
- * 目标位必须是**完整的纯数字词**——`>&` 里那个词只要是 `2log` / `1x` 这类非纯数字，
- * bash 就把它当文件名（实测 `echo hi >&2log` 真的建出了 3 字节的 `2log`，`2>&1x` 报
- * 「有歧义的重定向」）。只看第一位数字就会把这两条当成 fd 复制放过去。
+ * 目标位必须是**完整的纯数字词**；`2log`、`1x` 这类非纯数字词会被 shell 当作文件名或
+ * 触发重定向语法错误，不能按 fd 复制处理。只看第一位数字会误放行写盘重定向。
  */
 function skipFdCopy(command: string, index: number): number | undefined {
   const after = command.charAt(index + 1);
   const digit = command.charAt(index + 2);
-  // 词尾：结束、空白，或下一个 shell 元字符（实测 `echo hi 2>&1|head` 是「复制 fd 再管道」）。
+  // 词尾：结束、空白，或下一个 shell 元字符；例如 `2>&1|head` 是复制 fd 后接管道。
   const tail = command.charAt(index + 3);
   const wholeWord = tail === "" || WORD_TAIL.test(tail);
   return after === "&" && DIGIT.test(digit) && wholeWord ? index + 3 : undefined;
@@ -150,7 +147,7 @@ function advance(command: string, index: number): number | undefined {
     // 之外会静默截断，调用方拿到的段数就与 shell 看到的不是一回事。
     next = index + 1 >= command.length ? undefined : index + 2;
   } else if (isCommentStart(command, index)) {
-    // 实测 `bash -c 'echo ok # note; more'` 只打印 `ok`：`; more` 在注释里，不是第二段命令。
+    // 词首 `#` 后的内容到行尾均为注释，`;` 不会开启新的命令段。
     // 切出来会让统计与 filter 判据都对着一个不存在的命令做决定。
     next = undefined;
   } else if (char === "`" || char === "<" || (char === "$" && command.charAt(index + 1) === "(")) {
@@ -177,14 +174,11 @@ function advance(command: string, index: number): number | undefined {
  *   · shell 注释（词首的 `#` 到行尾）——那一段根本不属于命令，边界归 shell 词法器；
  *   · 末尾孤立的 `\`——命令还没写完，段边界无从判断。
  *
- * **允许 fd 复制**（`2>&1` / `>&2`）：目标词是纯数字，它只把 stderr 并到 stdout，不写文件，
- * rtk 对它也照常改写（实测 `cargo test 2>&1` → `rtk cargo test 2>&1`）。这与「重定向」是两件事，
- * 不能一并拒——但**判据必须看整个目标词**，只看第一位数字就会把 `>&2log` 放进来。
+ * **允许 fd 复制**（`2>&1` / `>&2`）：目标词是纯数字时，它只合并文件描述符，不写文件；
+ * 这与写盘重定向是两件事，不能一并拒绝。判据必须看完整目标词，否则会把 `>&2log` 误放行。
  *
- * 为什么值得拆：rtk 自己**就是逐段改写的**（`discover/registry.rs` 的 `rewrite_compound`），
- * 实测 `cd /tmp && cargo test` → `cd /tmp && rtk cargo test`——只有承载输出的那一段被换掉，
- * `cd` 原样留在前面。模型在多仓开发时几乎每条命令都是这个形状，整条拒掉等于把最常见的一类
- * 命令排除在压缩面之外（本插件早期版本正是如此）。
+ * 复合命令通常只有承载输出的段需要改写，`cd` 等设置段应保留原样；因此拆分后逐段处理，
+ * 比整条命令保守拒绝更能覆盖常见的复合命令。
  */
 export function splitCommand(command: string): readonly CommandSegment[] | undefined {
   const segments: CommandSegment[] = [];

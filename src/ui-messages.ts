@@ -52,7 +52,7 @@ export interface UiMessages {
   readonly denyLabel: string;
   readonly denyHint: string;
   readonly filtersLabel: string;
-  /** `{filters}` 是表里全部 filter 名的去重名单（不是默认三项）。 */
+  /** `{filters}` 是全部可选 filter 名的去重名单，不是默认启用集合。 */
   readonly filtersHint: string;
   readonly minBytesLabel: string;
   readonly minBytesHint: string;
@@ -156,11 +156,7 @@ export interface UiMessages {
   readonly barCompressed: string;
   readonly chartEmpty: string;
   /**
-   * 有节省的桶少于 3 个时那句说明：只在退柱时出现。
-   *
-   * 它必须**同时回答两个问题**：为什么没有折线，以及「节省率去哪了」。第一版只说了前半句，
-   * 于是在真实数据上（有节省的天只有 1~2 天）读者看到柱子却没有比率，第一反应是「比率没画出来」。
-   * 改文案的人不要把它缩回成一句「只画柱子」。
+   * 有节省的桶少于 3 个时的说明：解释折线不绘制的原因，并指明节省率仍可在 KPI 和明细表中查看。
    */
   readonly chartSparseNote: string;
   /** 「最近一次」那一块的标题：两种形态问的不是同一个问题。 */
@@ -197,7 +193,7 @@ export interface UiMessages {
   readonly dataStartUnknown: string;
   /** 「数据自 YYYY-MM-DD 起」的尾字；英文不需要，留空串。 */
   readonly dataStartSuffix: string;
-  /** 页脚窗口说明（{days} 为窗口天数）：设计稿写「窗口最近 14 天」。 */
+  /** 页脚窗口说明（{days} 为当前选择的窗口天数）。 */
   readonly windowRange: string;
   /** 可用性正常时的原因码说明；异常时改由 availability 原因码逐条给出。 */
   readonly availabilityOk: string;
@@ -214,7 +210,7 @@ export interface UiMessages {
   readonly tableCommands: string;
   readonly tableWorkdirs: string;
   readonly tableReasons: string;
-  /** 明细区第二组（构成 + 排名）的分组标题，设计稿 D 写作「构成与排名：图 + 全量表」。 */
+  /** 明细区构成与排名部分的分组标题。 */
   readonly compositionTitle: string;
   readonly colName: string;
   readonly colFamily: string;
@@ -316,7 +312,7 @@ export const UI_MESSAGES: MessagesCatalog<UiMessages> = {
     resetStats: "清零统计",
     resetConfirmTitle: "清零统计？",
     resetConfirmDescription:
-      "会清掉 dsh 自己的账本（$DSH_HOME/rtk/history.db）里 commands 等 rtk 自己的表的全部记录，以及插件写在同一文件里的 dsh_* 统计表。这里只影响 dsh 会话的统计，你在自己终端里跑的 rtk 与它的全局账本不受影响；此操作不可撤销。",
+      "会清掉 dsh 账本 $DSH_HOME/rtk/history.db 中 commands 等 rtk 表的全部记录、插件写在同一文件里的 dsh_* 统计表，以及 $DSH_HOME/rtk/recall.db 中的取回统计计数（recall_stats、tee_reads 和 recalled 标记）；已保存的取回正文会保留。这里只影响 dsh 会话的统计，你在自己终端里跑的 rtk 与它的全局账本不受影响；此操作不可撤销。",
     resetConfirmAcknowledge: "我知道这会清掉 dsh 会话的全部统计，且不可撤销",
     resetConfirmAction: "清零",
     resetCancel: "取消",
@@ -344,9 +340,9 @@ export const UI_MESSAGES: MessagesCatalog<UiMessages> = {
     minBytesLabel: "最小输入字节",
     minBytesHint: "小于它的输出不压（压了反而多出说明行）。",
     minGainLabel: "最小节省比例",
-    minGainHint: "0~1。压缩后必须小于输入的这一比例才采用，否则原样。",
+    minGainHint: "0~1。最终可见字节必须严格低于原始可见面的该比例；恰好等于阈值不采用。",
     stdoutCapLabel: "输出上限字节",
-    stdoutCapHint: "压缩结果的硬上限，超出按字节截尾。",
+    stdoutCapHint: "工具结果正文与固定尾部的字节上限；固定尾部无法完整保留时放弃本次压缩。",
     windowHeadLabel: "日志保留头行数",
     windowHeadHint:
       "只对日志类输出（cat 日志文件 / tail / journalctl / docker logs / ps）生效，读源码不动。默认 50 行，与 rtk 的 cap 同值。",
@@ -399,12 +395,12 @@ export const UI_MESSAGES: MessagesCatalog<UiMessages> = {
     kpiRewriteCount: "改写次数",
     kpiCompressedCount: "压缩次数",
     kpiTrigger: "触发率",
-    kpiTriggerHint: "命中 / 拦截检查",
+    kpiTriggerHint: "改写尝试或 filter 候选 / 全部 bash 调用",
     kpiAverageLatency: "平均耗时",
     kpiLatencyHintPrefix: "改写相关命令",
     kpiLatencyHintPipe: "压缩相关命令",
     kpiSkipped: "跳过次数",
-    kpiSkippedHint: "低于阈值不改写",
+    kpiSkippedHint: "计入跳过原因的候选；改写失败、超时和校验拒绝另计",
     kpiSaved: "节省 token",
     kpiSavings: "节省率",
     rangeLabel: "时间范围",
@@ -550,7 +546,7 @@ export const UI_MESSAGES: MessagesCatalog<UiMessages> = {
     resetStats: "Reset stats",
     resetConfirmTitle: "Reset the statistics?",
     resetConfirmDescription:
-      "This deletes every row from rtk's own tables in dsh's ledger ($DSH_HOME/rtk/history.db — commands and its siblings), plus the dsh_* tables the plugin keeps in the same file. Only dsh sessions are affected: the rtk you run in your own terminal and its global ledger are untouched. There is no undo.",
+      "This deletes every row from rtk's tracking tables in dsh's ledger ($DSH_HOME/rtk/history.db — commands and its siblings), the dsh_* tables the plugin keeps in the same file, and recall counters in $DSH_HOME/rtk/recall.db (recall_stats, tee_reads, and recalled flags). Stored retrieval blobs are kept. Only dsh sessions are affected: the rtk you run in your own terminal and its global ledger are untouched unless the same database paths are configured. There is no undo.",
     resetConfirmAcknowledge: "I understand this clears all dsh session statistics, with no undo",
     resetConfirmAction: "Reset",
     resetCancel: "Cancel",
@@ -580,9 +576,10 @@ export const UI_MESSAGES: MessagesCatalog<UiMessages> = {
     minBytesHint: "Output smaller than this is left alone (compressing it adds lines).",
     minGainLabel: "Minimum gain ratio",
     minGainHint:
-      "0-1. The compressed result must be below this fraction of the input, else the original is kept.",
+      "0-1. Final visible bytes must be strictly below this fraction of the original visible surface; equality is rejected.",
     stdoutCapLabel: "Output cap bytes",
-    stdoutCapHint: "Hard cap on the compressed result; overflow is trimmed from the tail by bytes.",
+    stdoutCapHint:
+      "Byte cap for the tool result body and its fixed tail; compression is rejected when the fixed tail cannot be retained.",
     windowHeadLabel: "Log head lines kept",
     windowHeadHint:
       "Applies to log-shaped output only (cat of a log file / tail / journalctl / docker logs / ps); reading source files is never touched. Default 50, the same value rtk's cap uses.",
@@ -637,12 +634,13 @@ export const UI_MESSAGES: MessagesCatalog<UiMessages> = {
     kpiRewriteCount: "Rewrite count",
     kpiCompressedCount: "Compression count",
     kpiTrigger: "Trigger rate",
-    kpiTriggerHint: "hits / guard checks",
+    kpiTriggerHint: "rewrite attempts or filter candidates / all bash calls",
     kpiAverageLatency: "Avg latency",
     kpiLatencyHintPrefix: "rewrite-related commands",
     kpiLatencyHintPipe: "compression-related commands",
     kpiSkipped: "Skipped",
-    kpiSkippedHint: "below threshold",
+    kpiSkippedHint:
+      "candidates counted with a skip reason; rewrite failures, timeouts, and verification rejects are separate",
     kpiSaved: "Tokens saved",
     kpiSavings: "Savings",
     rangeLabel: "Time range",

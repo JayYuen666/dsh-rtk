@@ -18,9 +18,6 @@ const PIPED = "cargo test: 1 passed";
 /** 一段像 cargo test 的原始输出：带结构标记、带 marker、尾巴有日志行可压。 */
 const RAW = `running 1 test\ntest result: ok. 1 passed; 0 failed\n${"log line\n".repeat(40)}[exit code: 0]`;
 
-/** 同一个回执的「太短」版本：够短、但形态仍然像 cargo test。 */
-const SHORT_RAW = "running 1 test\ntest result: ok.[exit code: 0]";
-
 /** 像 cargo test 但形态预检过不去的一段（没有任何 cargo 结构标记）。 */
 const SHAPELESS_RAW = `random text\n${"log line\n".repeat(40)}[exit code: 0]`;
 
@@ -59,8 +56,7 @@ function onlySkipReason(records: readonly PipeRecord[]): string {
 
 describe("b 形态的统计埋点", () => {
   it("超过 10MB 的候选在定价之前就被拒：原因为 too-large", async () => {
-    // 上界这一条只能靠真造一段超大输出来走到：它是「先判长度、再算可见面与 token」那一步的
-    // 唯一出口，而这一步的收益是**不为注定被扔掉的输出做完整定价**。
+    // 超大输出在长度检查阶段拒绝，避免为不会接受的结果执行后续可见面和 token 计算。
     const huge = `running 1 test\n${"log line\n".repeat(1_250_000)}[exit code: 0]`;
     const host = startPipeHost({ pipe: { exitCode: 0, stdout: PIPED } });
     const out = await host.run(huge);
@@ -80,7 +76,7 @@ describe("b 形态的统计埋点", () => {
     assert.equal(success.kind, KIND_SUCCESS);
     assert.equal(success.filter, "cargo-test");
     assert.equal(success.commandFamily, CARGO_FAMILY);
-    // 原始量按**可见面**（正文 + marker）算：那是模型压缩前实际读到的那一段。
+    // 原始量按模型可见面计算，包含 stdout 正文、宿主截断提示、stderr 段和 marker；本夹具只含正文与 marker。
     assert.equal(success.originalBytes, Buffer.byteLength(RAW, "utf8"));
     assert.equal(success.originalTokens, Math.ceil(Buffer.byteLength(RAW, "utf8") / 4));
     assert.ok(success.compressedBytes < success.originalBytes);
@@ -93,8 +89,7 @@ describe("b 形态的统计埋点", () => {
   it("命中的 filter 没启用时记 potential，跳过原因是 no-filter", async () => {
     const host = startPipeHost({ pipe: { exitCode: 0, stdout: PIPED } });
     const out = await host.run(SHAPELESS_RAW, { command: DISABLED_FILTER_COMMAND });
-    // potential 走的是另一条记录支（它只写 potential_filters 表），所以这里两条记录的用户不同：
-    // 一条潜在机会 + 一条「这次没压」。
+    // potential 与实际跳过使用不同记录类型：前者记录潜在过滤器机会，后者记录本次未压缩原因。
     assert.deepEqual(
       host.pipeRecords.map((record) => record.kind),
       [KIND_BASH_CALL, KIND_POTENTIAL, KIND_SKIP],
@@ -103,7 +98,7 @@ describe("b 形态的统计埋点", () => {
     assert.ok(potential.kind === KIND_POTENTIAL);
     assert.equal(potential.filter, "git-status");
     assert.equal(potential.matches, 1);
-    // 潜在机会的日期必须是**本地日**（面板按本地日分桶，UTC 日会让东八区的跨零点数据错一天）。
+    // 日期按本地时区分桶，避免跨时区零点时把记录归入错误的自然日。
     assert.match(potential.day, /^\d{4}-\d{2}-\d{2}$/u);
     assert.equal(onlySkipReason(host.pipeRecords), "no-filter");
     assert.equal(out.piped, 0);
@@ -116,8 +111,7 @@ describe("b 形态的统计埋点", () => {
       minBytes: () => 1,
       spillStore: spillStub(),
     });
-    // 太短：把阈值抬到比这条还高。
-    await host.run(SHORT_RAW);
+    // 使用独立的高阈值宿主验证太短分支，避免短输出的附加消息收益影响其他跳过原因。
     const shortHost = startPipeHost({
       pipe: { exitCode: 0, stdout: PIPED },
       minBytes: () => 10_000,
@@ -187,8 +181,7 @@ describe("b 形态的统计埋点", () => {
     await blocked.run(RAW, {
       next: () => ({ kind: "block", feedback: [{ type: "text", text: "no" }] }),
     });
-    // 「被拦」与「被替换」是两件事：前者说明有条规则不让它跑，后者说明有人在改结果。
-    // 折成同一个 reason 之后，跳过原因榜会把被拦的次数算进被替换里。
+    // 下游阻止和下游替换是不同结果，分别记录原因，避免跳过统计混淆。
     assert.equal(onlySkipReason(blocked.pipeRecords), "downstream-block");
 
     const errored = startPipeHost({ pipe: { exitCode: 0, stdout: PIPED } });
@@ -197,8 +190,7 @@ describe("b 形态的统计埋点", () => {
 
     const otherTool = startPipeHost({ pipe: { exitCode: 0, stdout: PIPED } });
     await otherTool.run(RAW, { name: "read" });
-    // 非 shell 工具**一条都不记**：它既不加分母，也不该在「跳过原因」里占一行——那不是
-    // 读者能改的东西（早先记成 `not-shell` 的结果是「最近一次压缩」显示成一句无意义的跳过）。
+    // 非 shell 工具不进入压缩分母和跳过原因榜；其结果不受本插件的 shell 输出规则处理。
     assert.deepEqual(otherTool.pipeRecords, []);
     blocked.dispose();
     downstream.dispose();
@@ -235,7 +227,7 @@ describe("b 形态的统计埋点", () => {
       },
     });
     const out = await host.run(RAW);
-    // 压缩本身是成功的：埋点是旁路，不该把「帮忙」变成「毁掉这次调用」。
+    // 统计记录属于旁路；写入失败不能改变压缩决策和工具返回。
     assert.equal((out.decision as { kind?: unknown }).kind, "accept");
     assert.equal(out.piped, 1);
     host.dispose();
@@ -246,7 +238,7 @@ describe("b 形态的统计埋点", () => {
     const out = await host.run(RAW);
     assert.deepEqual(out.decision, { kind: "accept" });
     assert.equal(onlySkipReason(host.pipeRecords), "pipe-internal");
-    // 分母已经记过（它在抛错之前落），所以断言恰是「分母 + 内部异常」两条。
+    // bash-call 在监听器异常前记录，因此结果包含调用分母和内部异常两类事件。
     assert.deepEqual(
       host.pipeRecords.map((record) => record.kind),
       [KIND_BASH_CALL, KIND_SKIP],

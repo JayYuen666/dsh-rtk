@@ -1,5 +1,5 @@
-// 图表入口的加载/挂载契约：失败不留缓存、取消不碰共享加载、半句柄也要回收。
-// 这里用假 loader 直接驱动，不碰 require.async 与真正的 ECharts。
+// 图表加载和挂载契约：加载失败不缓存成功状态，取消请求不触发挂载，不完整句柄也需要释放。
+// 测试使用假 loader，不依赖 require.async 或真实 ECharts。
 import { afterEach, describe, expect, it, vi } from "vitest";
 
 import {

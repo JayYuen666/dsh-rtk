@@ -4,6 +4,27 @@ All notable changes to this package are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.2.13
+
+### 宿主 `0.4.0-rc.1` 与 rtk 1.4.0 契约修复
+
+#### Changed
+
+- **宿主线前移到 `0.4.0-rc.1`。** `engines.dsh`、dsh 家族 peer 与精确 devDependencies 统一到 `0.4.0-rc.1`，`@deepseek-ai/cordis` 到 `4.3.0`；锁文件、两份 README 与 `THIRD_PARTY_NOTICES.md` 同步。
+- **重写缓存与在途执行按二进制标识区分。** `lib/rewrite.ts` 的缓存键加入二进制指纹（路径 + `--version` 输出），并把同键并发调用合并到共享子进程。
+- **洞察统计的取回事件按当前项目过滤。** `lib/rtk-ledger.ts` 的 `readRecallEvents` 复用项目路径谓词，`recall_events` 在项目范围下只统计当前项目及其子目录；`README.md` / `README.zh-CN.md` 同步说明 `commands`、`parse_failures`、`recall_events` 均按项目过滤，插件自有 `dsh_*` 日聚合表无项目维度。
+- **设置卡保存路径与非 volatile 字段跟随 rc.1 设置形态。** `host.ts`、`lib/card-logic.ts`、`lib/rtk-version.ts` 与客户端入口同步宿主契约和版本探测文案。
+- **pipe 收益判定改为最终模型可见面口径。** 截断输出仍按完整 spill 文本处理，但接受条件改为最终帽体 stdout、宿主截断提示、stderr、退出标记和独立 `additionalContexts` 取回消息的总字节低于原始可见尾部乘以 `minGainRatio`；成功事件的 `compressedBytes`、`compressedTokens` 同步包含这些最终可见组件。阈值默认值和严格边界不变，恰好达到阈值仍记 `guard:low-gain`。
+- **宿主截断提示与 stderr 进入固定尾部预算。** 前台 bash 回执中的 `[output truncated; full output: ...]` 会随 stdout 正文拆出并原样回填；stderr、退出标记和宿主提示超过 stdout 帽或无法与插件提示共同入帽时按 `cap-overflow` 放弃，不再为压缩正文截断这些固定信息。
+- **设置卡和文档口径对齐当前实现。** 收益阈值说明改为最终可见字节严格小于原始可见面；输出帽说明包含宿主提示、stderr 和退出标记等固定尾部；KPI 说明区分 prefix 改写尝试、pipe filter 候选、闸门跳过及独立失败计数。项目范围文档区分项目响应的 `working-directory-unavailable` 与可用性字段的 `projectScopeUnavailable`。
+
+#### Fixed
+
+- **spill 上下文计入最终收益与 token 记账。** 成功压缩生成的独立取回消息此前不进入收益比较和 `compressedBytes`、`compressedTokens`；现在它作为单独模型消息计入最终面，spill 失败、写入失败或缺少取回 locator 时仍按原有失败关闭语义拒绝。
+- **清空统计未重置 rtk 1.4.0 的 recall 计数。** tracking 库清理成功后，插件现在按 `rtk gain --reset` 的顺序重置存在的 `recall.db`：清空 `recall_stats`、`tee_reads`，把 `recall.recalled` 归零；`recall` 正文行保留。旧库缺少对应表或列时跳过，recall 重置失败只记录警告，不回滚已提交的 tracking 清理。
+- **并发改写中首个等待者取消会中止共享子进程。** 每个等待者只监听自己的 abort；仅当最后一个等待者离开才中止共享进程，已 abort 的调用在进入合并前直接返回超时结果。
+- **`test/rewrite.test.ts`、`test/rtk-ledger.test.ts`、`test/card-logic.test.ts`、`test/client-dom.test.ts`、`test/rtk-version.test.ts` 补充并发取消、项目过滤、recall 重置与宿主版本断言。**
+
 ## 0.2.12
 
 ### 宿主 `0.4.0-alpha.1`、rtk `1.4.0` 与拒绝审批

@@ -131,7 +131,7 @@ describe("zeroFillSeries：补桶", () => {
     );
   });
 
-  it("service 交回整天键、页面要周粒度时再归一次（跨版本不出现同周四根柱）", () => {
+  it("service 交回整天键、页面要周粒度时再归一次（同一周不重复生成柱子）", () => {
     const filled = zeroFillSeries(
       [
         point(WEEK_MONDAY, { savedTokens: 100 }),
@@ -151,9 +151,7 @@ describe("zeroFillSeries：补桶", () => {
   });
 
   it("给了数据起始日就只补到那一天所在的桶为止（更早的「没有数据」不画成 0）", () => {
-    // 窗口从 10-17 起，而账本 10-28 才有第一条：10-17 那一周与 10-19 那一周都该消失。
-    // 留着它们会让读者看到「两根 0 高度的柱 + 一条从 0% 起跳的折线」，也就是把
-    // 「这段时间没有数据」读成「那段时间一次都没省下」。
+    // 数据起始日之前没有记录；保留这些空桶会把“尚无数据”呈现为“已有统计但节省为零”。
     const filled = zeroFillSeries([], 30, "week", NOW, "2026-10-28");
     assert.deepEqual(
       filled.map((row) => row.key),
@@ -173,7 +171,7 @@ describe("zeroFillSeries：补桶", () => {
     assert.equal(filled.length, 7);
   });
 
-  it("起始日不是 YYYY-MM-DD 时当没给：截断的串不该悄悄把整段窗口裁没了", () => {
+  it("起始日不是 YYYY-MM-DD 时按未提供处理，避免非法日期裁掉整个窗口", () => {
     const filled = zeroFillSeries([], 7, "day", NOW, "2026-10-28T04:00:00.000Z");
     assert.equal(filled.length, 7, "RFC3339 由调用方先折成本地日，这里只认日键");
   });
@@ -296,7 +294,7 @@ describe("格式化", () => {
 });
 
 describe("桶标签", () => {
-  it("月粒度保留年份，日与周只给 MM-DD（轴上没有跨年跨度）", () => {
+  it("月粒度保留年份，日与周使用 MM-DD 标签", () => {
     assert.equal(bucketLabel(MONTH, "month"), MONTH);
     assert.equal(bucketLabel(TODAY, "day"), "11-15");
     assert.equal(bucketLabel(WEEK_MONDAY, "week"), "11-09");

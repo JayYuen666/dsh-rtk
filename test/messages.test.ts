@@ -1,21 +1,18 @@
-// lib/messages.ts 单测：两语字典的键集同源、关键文案点名了出路、以及一条**不许有**的键。
-//
-// 「没有 retrievalHint 键」这条是设计约束的守门人：全文提示只能来自宿主 SpillRef.retrievalHint，
-// 插件自己拼路径正是 v3.4 那个硬错（拿 ref.path 拼，宿主根本没有那个字段）。
+// messages 测试覆盖中英文键集一致性、关键占位符、长度限制和不应由插件维护的提示键。
+// 全文取回提示由宿主 SpillRef.retrievalHint 提供，插件不拼接不存在的宿主字段。
 import { describe, it } from "vitest";
 import assert from "node:assert/strict";
 import { messagesFor } from "@jayyuen66/dsh-plugin-shared/tool";
 import { MESSAGES } from "../lib/messages.ts";
 
-// 写死的期望键集，**不从 MESSAGES 自己取键**：从被测对象推期望值，删掉一个键两边一起少，
-// 这条断言永远绿。表里只留真的从宿主发出去了的键——卡片文案归 src/ui-messages.ts。
+// 期望键集独立维护，不从 MESSAGES 派生；卡片文案由 src/ui-messages.ts 管理。
 const KEYS = [
   "cargoTestWarnHint",
   "spillSummary",
   "spillLocation",
   "spillRelaxed",
   "spillCapped",
-  // 常驻摘要 + skill 全文三件（0.2.2 起）：摘要每轮都进 systemPrompt，全文注册成 skill `rtk`。
+  // 常驻摘要每轮进入 systemPrompt；skill 正文注册为 rtk 技能。
   "usageSummary",
   "skillDescription",
   "skillPointer",

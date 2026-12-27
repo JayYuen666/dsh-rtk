@@ -115,9 +115,7 @@ function chartModuleOf(loaded: unknown): LoadedChartModule | undefined {
 /**
  * 建一个图表模块加载器。
  *
- * **只缓存成功**。第一版连失败也缓存，于是一条 404 会让图表在整个会话里再也画不出来——而
- * 它可能只是那次请求抢在宿主模块表就绪之前，或者用户重载页面之后 chunk 已经在了。失败后
- * 清掉缓存，下一次挂载再试一趟；每趟失败都留一行诊断（否则「图一直不出来」没有任何线索）。
+ * 只缓存成功加载结果；失败时清除本次加载状态，使后续挂载可以重新尝试。每次失败保留诊断日志。
  *
  * `load` 由入口用字面量 `require.async("./client.insights-echarts.js")` 提供；工厂本身
  * 不认识宿主，测试可以用假函数直接驱动。
@@ -134,8 +132,7 @@ export function createChartLoader(load: () => Promise<unknown>): ChartLoader {
     try {
       const module = chartModuleOf(await load());
       if (module === undefined) {
-        // chunk 到了、导出面却不认识：入口与 chunk 版本错配。这一条也该说出来，它和 404 的
-        // 修法完全不同（一个是打包漏件，一个是重装）。
+        // chunk 已加载但导出面不匹配，与网络加载失败的处理和诊断不同。
         warn("[rtk] chart chunk loaded but does not export mountChart (version mismatch?)");
       }
       result = module;

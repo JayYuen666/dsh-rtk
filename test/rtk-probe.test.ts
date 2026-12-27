@@ -1,8 +1,7 @@
-// test/rtk-probe.test.ts —— `readRtkVersion` 的回执归一。
+// test/rtk-probe.test.ts 覆盖 readRtkVersion 的回执归一。
 //
-// 它只服务设置卡的 readiness 行（「解析到的二进制 + 版本」），不参与任何门禁；因此这里测的是
-// 「探测失败不该让装配失败」这条契约：超时、非零退出、被信号杀、spawn 抛错、空回执，全部给
-// `undefined` 而不是抛。子进程面整个桩掉，不 spawn 真的 rtk。
+// 版本探测只用于设置卡的就绪状态，不参与门禁。超时、非零退出、信号终止、进程启动失败和
+// 空输出均归一为 undefined，不向装配流程抛出异常。
 import { describe, it } from "vitest";
 import assert from "node:assert/strict";
 
@@ -76,7 +75,7 @@ describe("readRtkVersion", () => {
     assert.equal(await readRtkVersion(hostWith(subprocess)), "rtk 1.2.0");
   });
 
-  it("rc=0 但回执是空白时 undefined（探到个空串不算探到版本）", async () => {
+  it("rc=0 但回执是空白时 undefined（仅空白的输出不构成版本号）", async () => {
     const subprocess = probeSubprocess({ exitCode: 0, stdout: "   \n" });
     assert.equal(await readRtkVersion(hostWith(subprocess)), undefined);
   });

@@ -1,7 +1,7 @@
 // test/integration/real-rtk.test.ts —— 真实 rtk CLI 回路。
 //
-// 这条回路的价值：前面的夹具再真，rtk 那一腿仍是按用例写死的回执。这里让插件真的 spawn
-// 本机那支 `rtk`，用**它自己的输出**验证协议（rewrite 的 rc=3 也算改写、pipe 的过滤结果被采用）。
+// 真实 CLI 回路使用本机 rtk 进程验证退出码、改写命令、pipe 输出和 hook 配置装载；
+// 固定夹具只能覆盖预设回执，不能替代真实命令协议。
 // 开关 `DSH_RTK_TEST_MODE`：fake = 一律跳过，real = 必须有真 rtk（缺了当场红），
 // 缺省 auto = 装了就跑、没装就跳过。探针放在 beforeAll 里：缺件只会跳过或判红，不会在
 // 收集阶段挂住整个 vitest 进程（见 probeRealRtk 的注释）。
@@ -33,8 +33,34 @@ const COMPOUND = "cd /tmp && cargo test";
 const ALREADY_RTK = "rtk cargo test";
 const PASSTHROUGH = "echo hi";
 const REWRITTEN_RECORD = "prefix-rewritten";
-const CARGO_FAILURE_LOG =
-  "   Compiling sample v0.1.0\n    Finished `test` profile [unoptimized + debuginfo] target(s) in 0.71s\n     Running unittests src/lib.rs\n\nrunning 2 tests\ntest tests::ok ... ok\ntest tests::bad ... FAILED\n\nfailures:\n\n---- tests::bad stdout ----\n\nthread 'tests::bad' panicked at src/lib.rs:8:16:\nassertion `left == right` failed: sum must match\n  left: 4\n right: 5\nnote: run with `RUST_BACKTRACE=1` environment variable to display a backtrace\n\n\nfailures:\n    tests::bad\n\ntest result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s\n\nerror: test failed, to rerun pass `--lib`";
+// 真实 cargo 输出里可能夹着大量进度日志；失败摘要本身只有几百字节，不制造足够的可压缩量，
+// 插件补对账、spill 附加消息和取回提示后可能达不到收益线。这里保留重复日志来验证成功路径。
+const CARGO_PROGRESS_NOISE = "log line\n".repeat(100);
+const CARGO_FAILURE_LOG = `   Compiling sample v0.1.0
+    Finished \`test\` profile [unoptimized + debuginfo] target(s) in 0.71s
+${CARGO_PROGRESS_NOISE}     Running unittests src/lib.rs
+
+running 2 tests
+test tests::ok ... ok
+test tests::bad ... FAILED
+
+failures:
+
+---- tests::bad stdout ----
+
+thread 'tests::bad' panicked at src/lib.rs:8:16:
+assertion \`left == right\` failed: sum must match
+  left: 4
+ right: 5
+note: run with \`RUST_BACKTRACE=1\` environment variable to display a backtrace
+
+
+failures:
+    tests::bad
+
+test result: FAILED. 1 passed; 1 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.00s
+
+error: test failed, to rerun pass \`--lib\``;
 const RAW = `running 1 test\ntest result: ok. 1 passed; 0 failed\n${"log line\n".repeat(40)}[exit code: 0]`;
 
 const exec = (): Record<string, unknown> => ({
@@ -246,9 +272,8 @@ describe("真实 rtk CLI 回路", () => {
     }
   });
 
-  // P0-2：插件写出的 pipeline.toml 是一份**发给 rtk 的契约**，不是内部配置。这里不问插件自己
-  // 读得懂不懂，直接让 rtk 的 loader 判：`rtk pipeline validate` 回 0 且点名 rtk:posthook，
-  // 才说明清理链真的会挂上去（装载失败时 rtk 静默回 rtk:default、`rtk hook` 仍回 0）。
+  // 生成的 pipeline.toml 是交给 rtk loader 的配置。通过真实 validate 命令确认配置可装载，
+  // 并检查输出包含预期的 posthook 名称。
   it("生成的 pipeline.toml 能被真 rtk 装载（validate 回 pipeline: ok）", async () => {
     const sandbox = mkdtempSync(path.join(tmpdir(), "rtk-real-validate-"));
     cleanups.push(sandbox);

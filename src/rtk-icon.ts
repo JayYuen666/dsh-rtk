@@ -1,17 +1,11 @@
-// 设置页导航图标用的官方 rtk 标记（512×512 PNG，白线稿 + alpha）。
+// 设置页导航图标使用 rtk 官方 PNG 标记。渲染时通过 CSS mask 读取 alpha，并用 currentColor
+// 适配深浅色主题，使图标与宿主导航文字同色。
 //
-// 为什么是官方原图而不是自绘：用户 m27803 明确否决了矢量化/剪影那一版（「压缩之后太丑啦」），
-// 要求「直接使用 rtk 官方的」。这里内联的就是官方资产的**原始字节**（字节数、sha256 记在
-// 下方注释里），像素一个都不改；渲染时用 CSS `mask` 取它的 alpha、用 `currentColor` 上色，
-// 于是深色主题是白标记、浅色主题是深标记，跟宿主导航行同色。
+// 来源与许可：rtk 官方品牌资源（https://www.rtk-ai.app/brand/box-logo-white.webp 的同款标记），
+// rtk 以 Apache-2.0 发布；本文件只内联位图，不包含 rtk 代码，许可声明见
+// `THIRD_PARTY_NOTICES.md`。
 //
-// 来源与许可：rtk 官方品牌资源（https://www.rtk-ai.app/brand/box-logo-white.webp 的同款标记，
-// 用户提供的 512×512 PNG 版本），rtk 以 Apache-2.0 发布。本文件只内联这张位图，不包含 rtk
-// 的任何代码；声明见 `THIRD_PARTY_NOTICES.md`。
-//
-// 原始文件：15,524 字节，sha256 ef65a14dcafce1479844828f264c01a59c3fe4dfd944736a8c7d475dadfc4463
-//
-// 为什么拆成数组再 join：data URI 里不能有换行，而单行 20 KB 的字面量会让 diff 变成一堵墙。
+// 拆成数组再 join 是为了避免 data URI 单行字面量过长。
 const LOGO_BASE64: string = [
   "iVBORw0KGgoAAAANSUhEUgAAAgAAAAIABAMAAAAGVsnJAAAAGFBMVEUAAADMzc3s7e34+Pj7+/v8/Pz9/f39/f1u2fpmAAAA",
   "CHRSTlMAAg07caXS/EEimBkAADwzSURBVHja7V3Lf9PG2p5Rkq5n1MJaMhC2LgfI1h8UsjUJ1FtwoN7j27//zXubeUdWQlKi",

@@ -1,19 +1,17 @@
 /**
  * 压缩结果的护栏：压完之后再过一道判据，防止「压是压了、信息没了」。
  *
- * 四道通用（空输出 / 收益不足 / 伪造成功 / 类别已登记）+ 两道分类专属（vcs 查 hash 守恒、
- * listing 查折叠）+ summary 的相邻重复行折叠。
+ * 通用规则包括空输出、收益不足和伪造成功；分类专属规则包括 vcs 的 hash 守恒检查与
+ * listing 的折叠检查。summary 的相邻重复行折叠和失败计数说明属于收尾处理。
  *
- * 收益一律按 **UTF-8 字节**算（`Buffer.byteLength`）：模型可见面里混着中文测试名与 emoji，
- * 用 `String.length` 会把 300 个汉字当成 300 字节，让明显没压下来的结果通过 `minGainRatio`。
- * 这一点有实测依据：`rtk pipe -f vitest` 把失败的断言原文整段吃掉时，压缩率判据是放行的。
+ * 字节比较统一使用 UTF-8 字节（`Buffer.byteLength`）：模型可见面包含中文测试名与 emoji，
+ * `String.length` 会把多个 UTF-8 字节按一个字符计算，使收益判断失真。最终收益门在帽体、
+ * 固定尾部和独立 spill 消息确定后执行；分类护栏可通过 `checkGain: false` 提前跳过收益规则。
  *
- * **设计教训（别再走回去）**：上一版用「负面词不得从有变无」做判据（原文出现 `error`/`Traceback`
- * 就必须在压缩结果里也出现），同一批夹具里误拒了 **6 例有价值的压缩**——cargo-test 失败、
- * pytest 失败、vitest 失败全被拒。原因是测试/lint 过滤器的设计目标就是把细节压掉、只留失败清单，
- * 按词表判必然全灭。正确判据是「原文有 N 个失败，压缩后仍能看出 ≥N 个失败」（看计数与结构），
- * 不是「每个 error 词都要在」。这条错误的成本是「6 例本可接受的压缩被拒而测试仍然显示正常」，
- * 所以每类护栏都必须有独立夹具与写死的期望值，且逐类定型——不要用一个词表兜所有类别。
+ * **设计教训（别再走回去）**：按负面词是否保留判断压缩是否成功，会误拒 cargo-test、pytest、
+ * vitest 等失败输出的有效压缩。测试/lint 过滤器的目标是压掉细节、只留失败清单，按词表判断
+ * 必然把合法压缩判成信息丢失。正确判据是比较失败计数与结构，而不是要求每个 `error` 词都保留。
+ * 每类护栏都需要独立夹具和写死的期望值，逐类定型；不要用一个词表兜所有类别。
  */
 import { classOf } from "./filter-class.ts";
 import type { FilterClass } from "./filter-class.ts";
@@ -30,8 +28,8 @@ export type GuardResult =
 
 /**
  * 「成功宣告」词表。输出里出现它们、而输入里含失败标记 —— 就是伪造成功。
- * prettier 是已知的伪造成功案例（原始输出有违例、rtk 却回 `All files formatted correctly`）。
- * 它现在留在 `PIPE_TABLE` 里（rtk 1.2.1 的 `pipe -f` 名单要求对齐），**这一条就是它的安全网**：
+ * prettier 的违例输出可能伴随成功文案；该规则是这类输出的安全网。
+ * 它保留在 `PIPE_TABLE` 中，**这一条就是它的安全网**：
  * 违例输出里带 warn / issues found，于是整段压缩被判 `fabricated-success` 拒绝；输入本来就
  * 没有失败标记时压缩才放行。同一张表也兜其它工具的这一类缺陷。
  */
@@ -99,7 +97,7 @@ const HASH_RE = /\b[0-9a-f]{7,40}\b/gu;
  * 行数塌缩判据的适用范围。
  *
  * `grep` / `rg` **刻意不在其中**：grep 的输出是 `[file] path (N):` 头 + 缩进的命中行，
- * 行数常比输入**多**（实测 300 行输入 → 421 行输出），套行数判据会把每一次 grep 都判成丢弃。
+ * 行数可能因文件名、行号和上下文而增加，套行数判据会误判 grep 输出丢失。
  * 它们只靠上面的标记正则。
  *
  * `fd` 也不在：`rtk pipe` 只认 `find` 这个名字（`filterOf` 把 fd 归到 find），写在这里也匹配不到。
@@ -127,15 +125,9 @@ function hashSet(text: string): ReadonlySet<string> {
 /**
  * rtk 的 `FAILURES (N):` 题头，N 是**输出行数**而不是失败测试数。
  *
- * 依据在 rtk 自己的解析器（`src/cmds/rust/cargo_cmd.rs` 的 `parse_cargo_failures`）：进入
- * `failures:` 段之后，每遇到 `---- xxx stdout ----` 就开一个新条目，**后续每个非空行又各自
- * 算一个条目**，只有空行才收尾。于是一个失败块（头部 + `panicked at` + 断言 + left/right）
- * 被切成 2~3 条，题头数字因此大于失败数。
- *
- * 实测（本仓 15 失败夹具）：原文 15 个 `---- ` 块，`rtk pipe -f cargo-test` 打出
- * `FAILURES (31):`；40 失败夹具打出 `(81)`。模型把 31 读成「31 个测试失败」是这行唯一
- * 有害的读法，所以在它后面补一句对账——**改数字不行**：我们并不知道 rtk 那条解析路径
- * 每一步的意图，改了就变成「插件编了一个它没验证过的数」。
+ * rtk 的 cargo 失败解析会把失败块内的多个非空行计入题头计数，因此题头数字可能大于实际
+ * 失败测试数。模型若把该数字读成失败测试总数，会误判测试结果；插件不替 rtk 改写计数，
+ * 只在能够从原始失败块对账时补充说明。
  */
 const FAILURES_HEADER = /^FAILURES \((?<count>\d+)\):$/mu;
 
@@ -181,7 +173,7 @@ function collapseAdjacentDuplicates(text: string): string {
   return kept.join("\n");
 }
 
-/** 输出是否带折叠标记（十二族里任一条命中）。 */
+/** 输出是否带折叠标记（任一折叠模式命中）。 */
 function hasFoldMark(output: string): boolean {
   return output.split("\n").some((line) => LISTING_COLLAPSE.some((mark) => mark.test(line)));
 }
@@ -265,15 +257,19 @@ const GUARD_RULES: readonly GuardRule[] = [
 ];
 
 /** 第一个被违反的判据；全部通过时 undefined。 */
-function firstViolation(now: GuardInput, filterClass: FilterClass): GuardRule | undefined {
-  return GUARD_RULES.find((rule) => rule.violated(now, filterClass));
+function firstViolation(
+  now: GuardInput,
+  filterClass: FilterClass,
+  rules: readonly GuardRule[],
+): GuardRule | undefined {
+  return rules.find((rule) => rule.violated(now, filterClass));
 }
 
 /**
  * 通过之后真正要交出去的那一段：summary 类做两步收尾，其余类原样。
  *
  * 单独导出是给「放宽放行」那条路用的：那一支已经知道判定会通过（能走到那儿，说明第一处
- * 违规是可被取回通道救回的那两条，而其余五道的结论与第一次判定时逐条相同），若再返回一个
+ * 违规是可被取回通道救回的分类规则，而其余规则的结论与第一次判定时逐条相同），若再返回一个
  * 联合类型，调用点就得写一个**永远走不到**的兜底分支——那既没人测得到，也说不清它想兜什么。
  */
 export function keptOutputOf(options: {
@@ -287,7 +283,7 @@ export function keptOutputOf(options: {
 }
 
 /**
- * 六道判据，任一不通过即拒绝；全通过时按类别决定收尾处理。
+ * 执行分类护栏；规则命中或分类缺失时拒绝，全部通过后按类别决定收尾处理。
  *
  * summary 类的收尾有两步：先折相邻重复行（rtk 会把 `test result:` 重复打），再给
  * `FAILURES (N):` 补一句对账（那个 N 是输出行数，不是失败测试数，见 `clarifyFailureCount`）。
@@ -305,9 +301,19 @@ export function guardCompressed(options: {
   readonly input: string;
   readonly output: string;
   readonly minGainRatio: number;
+  /**
+   * 是否执行收益阈值。结果层会在帽体、stderr、退出标记和 spill 附加消息都确定后，
+   * 用最终模型可见面单独判定；分类护栏仍先在这里执行。
+   */
+  readonly checkGain?: boolean;
 }): GuardResult {
   const filterClass = classOf(options.filter);
-  const violated = filterClass === undefined ? undefined : firstViolation(options, filterClass);
+  const rules =
+    options.checkGain === false
+      ? GUARD_RULES.filter((rule) => rule.reason !== "low-gain")
+      : GUARD_RULES;
+  const violated =
+    filterClass === undefined ? undefined : firstViolation(options, filterClass, rules);
   const keep = keptOutputOf(options);
   if (filterClass === undefined) {
     return { ok: false, reason: "unclassified" };

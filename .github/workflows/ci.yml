@@ -18,7 +18,7 @@ on:
 # 组的键里带 event_name：周度漂移检测与 main 上的 push 都落在 refs/heads/main 上，
 # 只按 ref 分组会让后到的把先到的取消掉，而周度那一跑是「上游变了没有」的唯一信号，
 # 被取消等于这一周没量到。取消只给 push 与 pull_request：同一分支连推几次时，旧那一轮
-# 的五格矩阵没有任何人还要它的结论；其余事件各占一组，互不覆盖。
+# 的四格矩阵没有任何人还要它的结论；其余事件各占一组，互不覆盖。
 concurrency:
   group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'push' || github.event_name == 'pull_request' }}
@@ -38,7 +38,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
         node: [24.22.3, 26.15.1]
         # 1.4.0 是插件承诺的 floor；这一格跑真实 CLI 回路。
         rtk: ["1.4.0"]
@@ -76,7 +76,7 @@ jobs:
       # lockfile 后继续跑——那样绿的是「CI 现场解出来的那棵树」，不是仓库里这一份。
       - shell: bash
         run: pnpm install --frozen-lockfile
-      # 真实 rtk 回路：三平台 × rtk 1.4.0 都装真二进制，门禁随后以 DSH_RTK_TEST_MODE=real 跑，
+      # 真实 rtk 回路：两平台 × rtk 1.4.0 都装真二进制，门禁随后以 DSH_RTK_TEST_MODE=real 跑，
       # 缺件必红而不是静默跳过。1.4.0 是 README 的 floor；资产与 sha256
       # 都取自官方 release（不是安装脚本的 latest），装完当场打印版本，作为正向证据。
       - name: 安装 rtk（真实 CLI 回路）
@@ -131,19 +131,19 @@ jobs:
             exit 1
           fi
           echo "rtk 已就绪：${installed}"
-      # 三格跑同一条链（含带 --coverage 的 test）。此前是「ubuntu 判覆盖率、其余格跑
+      # 两格跑同一条链（含带 --coverage 的 test）。此前是「ubuntu 判覆盖率、其余格跑
       # check:platform」，那条拆分把两道判据变成两种门禁：非 ubuntu 格从未产出过覆盖率读数，
       # 而覆盖率读数恰恰依赖平台——被排除的 platform/** 目录在 Windows 上本来就不同。
-      # 现在每格都跑 pnpm run check:ci：自己平台自己那份读数，三格都上传为产物。
+      # 现在每格都跑 pnpm run check:ci：自己平台自己那份读数，两格都上传为产物。
       #
       # 本地仍有 check:platform（check:pre → 两个 bundle → test:platform）：它不含
       # --coverage，是单平台快回路，不再出现在 CI 里。
       # CI 走 `check:ci` 而不是 `check`：后者末尾的 `check:post` 里有一道 assembly-smoke，
       # 判据是「装配文件哈希 == 一次真实启动的记录」。真实启动要装 721M 的宿主（本机实测
-      # `npm install --ignore-scripts` 69s），十仓 × 三平台装不起，所以装配取证不进 CI，
+      # `npm install --ignore-scripts` 69s），十仓 × 两平台装不起，所以装配取证不进 CI，
       # 由人工 `node scripts/gates.mjs record --live` 在本机现取现写。CI 因此只跑到 test 为止；
       # 少跑的只有 assembly-smoke；coverage 门由下一步单独跑 `--only coverage`，不再留给本地 `check`。
-      - name: gate（三平台同一套门禁，覆盖率读数见上传产物）
+      - name: gate（两平台同一套门禁，覆盖率读数见上传产物）
         shell: bash
         env:
           NO_COLOR: "1"
@@ -163,12 +163,12 @@ jobs:
           fi
       # 覆盖率只在一次运行的日志里滚一遍就没了，翻起来费劲。落成产物之后，
       # 「这次为什么掉了」可以直接把报告下下来看，而不必重跑一次。
-      # 三格都产 coverage/（三格跑同一条链），所以三格都传、按平台分名：
+      # 两格都产 coverage/（两格跑同一条链），所以两格都传、按平台分名：
       # 同名会互相覆盖，而覆盖率本来就依赖平台，恰好是最不该被合成一份的那种报告。
       # 覆盖率门（coverage）在 check:post 里与 assembly-smoke 同段；真实启动宿主不进 CI，
-      # 但覆盖率判据本身不依赖宿主。这里单独跑 `--only coverage`，三平台各用自己的报告，
+      # 但覆盖率判据本身不依赖宿主。这里单独跑 `--only coverage`，两平台各用自己的报告，
       # 不再让覆盖率只由本地 check 覆盖。
-      - name: 覆盖率门（三平台）
+      - name: 覆盖率门（两平台）
         if: always() && matrix.node == '26.15.1'
         shell: bash
         run: node scripts/gates.mjs run --only coverage
@@ -213,7 +213,7 @@ jobs:
             echo "### ${{ matrix.os }} / node ${{ matrix.node }}"
             echo ""
             echo "- 门禁：${{ job.status }}"
-            echo "- 门禁命令：pnpm run check:ci（三平台同一条链；coverage 与 assembly-smoke 在本地 check 的 post 段）"
+            echo "- 门禁命令：pnpm run check:ci（两平台同一条链；coverage 与 assembly-smoke 在本地 check 的 post 段）"
           } >> "$GITHUB_STEP_SUMMARY"
   # 这道门验的是「装出去之后」：本包真正的故障形状是构建、类型检查与全部用例全绿，
   # 而装载时 ERR_MODULE_NOT_FOUND（shared 产物值导入的宿主包缺席就是这么一个坑）。

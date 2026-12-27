@@ -92,9 +92,7 @@ export async function loadLegacyAccumulator(
   try {
     return domain.table(SUMMARY_KEY).get(SUMMARY_KEY) ?? null;
   } finally {
-    // `close()` 自己失败**不能盖掉**读表抛出的那个错：原始异常说明的是真正的问题（后端坏了），
-    // 而「名字没还回去」只是它的副作用。第一版把 `await domain.close()` 裸放在 finally 里，
-    // 于是读表炸了之后调用方看到的是 `close` 的错误，根本原因就此丢失。
+    // 关闭存储域失败不能覆盖读取或迁移阶段的原始异常；关闭错误仅作为资源释放失败处理。
     try {
       await domain.close();
     } catch {

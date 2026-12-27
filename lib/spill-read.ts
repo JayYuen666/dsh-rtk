@@ -8,8 +8,8 @@
  *
  * 任何一步不成立都返回 `undefined`（调用方按「拿不到全文」原样放行）。
  *
- * `isRecord` 用 shared 的（非 null 对象且非数组），不自带一份：本包原本两处各抄过一遍，
- * 抄的那版还把数组算成记录。
+ * 对象判断复用 shared 的 `isRecord`，统一排除 null、数组和原始值，避免各调用点使用不同的
+ * 记录类型判定。
  */
 import { isRecord } from "@jayyuen66/dsh-plugin-shared/tool";
 

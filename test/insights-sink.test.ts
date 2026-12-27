@@ -1,8 +1,5 @@
-// test/insights-sink.test.ts —— 延迟打开的统计 sink。
-//
-// 这一层的存在理由只有三条（见 `lib/insights-sink.ts` 的文件头）：库可能打不开、打开是异步的、
-// record 不能拖慢工具调用。三条都是**失败形态**，正常路径反而没什么可断言的——所以这里全部
-// 用注入的假 `open`，逐条把失败分支走出来。
+// insights-sink 测试覆盖延迟打开、异步初始化和记录失败隔离。
+// 正常写入路径由存储层测试覆盖；本文件使用注入的假 open 遍历失败分支。
 import assert from "node:assert/strict";
 import path from "node:path";
 import { describe, it } from "vitest";
@@ -81,8 +78,7 @@ function emptySnapshot(): Snapshot {
 /**
  * 会记账的假 store。
  *
- * 只实现这一层用得上的那几位：`InsightsStore` 另外十几个读面在这条路径上是死代码，
- * 造全了反而要把二十多个方法一字排开——用 `Pick` 收窄，让类型检查盯住的就是这个最小面。
+ * 只实现当前 sink 路径使用的写入和关闭方法；通过 Pick 收窄类型面。
  */
 function recorderOf(seen: Snapshot): InsightsStore {
   const recorder: Pick<InsightsStore, "recordPrefix" | "recordPipe" | "recordPotential" | "close"> =
@@ -150,7 +146,7 @@ function recordAll(insights: DeferredInsights): void {
 }
 
 describe("createDeferredInsights", () => {
-  it("开库之前来的 record 一律丢（半份数据比空窗口更难解释）", () => {
+  it("开库完成前到达的记录不写入，且不把丢弃当作存储故障", () => {
     const { options, seen } = makeHarness(neverOpens);
     const insights = createDeferredInsights(options);
     // 还没 load：三条 record 都不该到任何地方，也不该抛。
@@ -197,7 +193,7 @@ describe("createDeferredInsights", () => {
     let attempts = 0;
     const { options, seen } = makeHarness((box) => () => {
       attempts += 1;
-      // 头两次拖不动（宿主刚起、文件被占），第三次才成功。
+      // 前两次返回不可用，第三次成功，用于验证打开失败不会缓存。
       return Promise.resolve(attempts < 3 ? undefined : recorderOf(box));
     });
     const insights = createDeferredInsights(options);
@@ -273,9 +269,7 @@ describe("createDeferredInsights", () => {
     // 承重件是**类型**：默认值若与 `typeof openInsightsStore` 不兼容，tsc 先红；
     // 运行时只要求「给了不存在的路径也不抛」——那是 fail-open 的判据。
     //
-    // 路径的父级是一个普通文件（`unbuildableDir()`），不是 `/dev/null`：后者在 Windows 上
-    // 只是一个普通路径段，`mkdir -p` 会把它建出来，于是这条用例在 windows CI 上走的是
-    // **成功**路径（`effects` 拿到 `rtk: insights store` 而不是空）。
+    // 父路径包含普通文件时，各平台都无法把该路径创建为目录；该用例验证打开失败后的降级。
     const effects: string[] = [];
     const warns: string[] = [];
     const insights = createDeferredInsights({

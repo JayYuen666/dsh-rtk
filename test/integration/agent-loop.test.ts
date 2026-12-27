@@ -1,10 +1,5 @@
-// test/integration/agent-loop.test.ts —— L2：真 AgentLoop 下的遮蔽层装配。
-//
-// 为什么还要这一层：test/integration/host-stack.ts 已经把「真 Cordis + 真 ToolRuntime +
-// 真 tool-bash」请进来了，但 agent/created 这个入口是**夹具自己派发**的——于是
-// 「插件在真宿主里到底会不会给新建 agent 装上遮蔽」仍然只有桩在回答。这一层用官方
-// agent-loop-testkit 建真 AgentLoop、真 SessionStore、真作用域，模型只有剧本，
-// 一次真实回合走完 tool-bash → 遮蔽层 → post-execute 整条链。
+// 真实 AgentLoop 集成测试：使用官方测试夹具创建 AgentLoop、SessionStore 和作用域，
+// 模型按脚本返回，覆盖新建 agent 后 tool-bash、遮蔽层与 post-execute 的完整调用链。
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -47,7 +42,7 @@ const BASH_ARGS = { command: CARGO_TEST, description: "run the unit tests" };
 /** 真 shell 回执：成功的一小段 cargo 输出。 */
 const SHELL_STDOUT = "test result: ok. 1 passed; 0 failed\n[exit code: 0]";
 
-/** 官方 chunk 形状的调用剧本（照 danger-guard 的 callChunks：一次响应收尾一次）。 */
+/** 按宿主流式事件结构构造一次工具调用响应。 */
 function toolCallReply(callId: string, name: string, args: Record<string, unknown>): StreamChunk[] {
   const id = callId as ToolCallId;
   const argumentsJson = JSON.stringify(args);
@@ -106,7 +101,7 @@ class ScriptedModel extends LlmAdapter {
 
 /** 发起一个回合并等它 idle（官方判据就是 agent/status，不自建轮询）。 */
 async function runTurn(ctx: Context, agent: Agent, prompt: string): Promise<void> {
-  // 先订阅再 followup：反过来的话快回合可能在订阅之前就 idle 掉。
+  // 先订阅状态事件再发起回合，避免快速完成时错过 idle 状态。
   // oxlint-disable-next-line promise/avoid-new -- 事件不是 promise，宿主没有可复用的等待原语
   const idle = new Promise<void>((resolve, reject) => {
     const off = ctx.on("agent/status", ({ agent: candidate, status }) => {

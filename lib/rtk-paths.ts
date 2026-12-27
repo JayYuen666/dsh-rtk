@@ -5,14 +5,12 @@
  * `@deepseek-ai/dsh-home-paths` 的 `resolveDshHome()`：宿主怎么认自己的家目录，插件就怎么认，
  * 两边不会各算一份（显式配置 > `$DSH_HOME` > `~/.dsh`，空白串当未设）。
  *
- * **为什么不共用 rtk 的全局账本**：`history.db` 那张 `commands` 表里躺的是用户在自己终端里跑的
- * 全部 rtk 命令，而本页的其余数字（bash 调用、尝试改写、覆盖率）只有 dsh 会话知道。两者混在
- * 一屏上会出现「改写成功 0 次、却省了 1.7M token」这种自相矛盾的读数——用户看到的第一个反应
- * 是「这些数据到底采没采到」。所以账本按 dsh 的边界切：rtk 只被允许写进我们指定的那个文件。
+ * 不共用 rtk 全局账本的原因是统计边界不同：用户终端中的 rtk 命令与 dsh 会话内的 bash 调用、
+ * 改写尝试和覆盖率来自不同执行上下文。将 dsh 会话的账本隔离在 `$DSH_HOME/rtk/history.db`，
+ * 可避免把两类数据混成同一个口径。
  *
- * 切边界的机制是 `RTK_DB_PATH`：它是 rtk 自己的第一优先（`src/core/tracking.rs:2001` 的
- * `get_db_path()`），所以「改写出来的 `rtk <cmd>` 往哪记账」由本模块注入的那一段决定。
- * 代价明写：`rtk gain` 因此看不到 dsh 的调用，两边的数字不再相加——这是刻意的。
+ * `RTK_DB_PATH` 用于指定 rtk 记账数据库；本模块为 dsh 会话中实际执行的 rtk 命令注入该路径。
+ * 因此插件页面不统计用户终端中的 rtk 调用，这是刻意的会话边界。
  */
 import { mkdirSync, realpathSync, writeFileSync } from "node:fs";
 import path from "node:path";
@@ -25,12 +23,7 @@ import { splitCommand } from "./command-segments.ts";
 /** 本插件账本的文件名。与 rtk 的 `HISTORY_DB` 同名，因为它就是同一个程序写的同一个 schema。 */
 const HISTORY_DB = "history.db";
 
-/**
- * rtk 的 recall 库文件名（`src/core/retriever.rs` 的 `RECALL_DB`）。
- *
- * 与 `history.db` 同目录：两个都是 rtk 的库、都由本插件按 dsh 的边界切，分开放只会让「哪份
- * 数据属于 dsh」这件事多一个要记的地方。
- */
+/** rtk recall 库文件名；与 history.db 同目录，便于统一管理 dsh 会话的数据边界。 */
 const RECALL_DB = "recall.db";
 
 /** dsh 家里放 rtk 账本的子目录（`$DSH_HOME/rtk/`）。 */
@@ -39,9 +32,9 @@ const LEDGER_DIR = "rtk";
 /**
  * `rtk recall` 子命令名（后接空白或结束，避免把 `recallx` 当成 recall）。
  *
- * `rtk` 的全局选项只在子命令前生效：`-v` / `-vv` / `--verbose` / `--skip-env` 与选项终止符
- * `--` 都可以排在 `recall` 前面（实测 `rtk -v recall` 可用）。这里按词表跳过去，不把
- * `rtk -v recall` 误判成“不是 recall”。
+ * rtk 全局选项可位于子命令前；`-v`、`-vv`、`--verbose`、`--skip-env` 和选项终止符 `--`
+ * 都可能出现在 `recall` 之前。解析时跳过这些前置 token，避免把带全局选项的 recall 调用
+ * 误判为其他子命令。
  */
 const RECALL_SUBCOMMAND = /^(?:(?:-v+|--verbose|--skip-env|--)\s+)*recall(?:\s|$)/u;
 
@@ -61,12 +54,8 @@ export interface RtkPaths {
    */
   readonly historyDb: string;
   /**
-   * `recall.db`：rtk 把被折叠的中段存在这里，输出尾巴留 `[+N hidden: rtk recall <hash>]`。
-   *
-   * 它是**取回通道**而不是统计面，落在这里只为一个理由：不指向它时 rtk 会写进用户的全局
-   * recall 库（实测：干净 `HOME` 下跑一次 `rtk ls -la` 就会建出
-   * `~/Library/Application Support/rtk/recall.db` 并写一行）。与 `history.db` 同一条口径——
-   * 插件碰过的每一份 rtk 数据都落在 dsh 家里。
+   * `recall.db`：rtk 保存被折叠中段的取回数据库，输出中可能出现 `[+N hidden: rtk recall <hash>]`。
+   * 它属于取回通道而非统计聚合；显式指定到 dsh 数据目录，可避免 rtk 使用用户级默认数据位置。
    */
   readonly recallDb: string;
 }
@@ -86,13 +75,12 @@ export function resolveLedgerPaths(
 }
 
 /**
- * 折成物理路径（解开符号链接）。
+ * 解析符号链接得到物理路径。
  *
- * 沙箱的 `registerWritableRoot` 拿 `realpathSync` 的结果与传入原文比，两者不等就抛
- * `SANDBOX_INVALID_ROOT`（真机现场：`/tmp` 是 `/private/tmp` 的链接）。这里折一次，让上层拿到的
- * 就是物理路径；解析不出来（目录还不存在）时原样返回，交给登记那一层兜底。
+ * 沙箱登记可写根时会比较路径的物理形式；在临时目录等路径存在符号链接的系统上，传入路径和
+ * realpath 结果可能不同。目录尚不存在或解析失败时返回原路径，由沙箱登记层处理。
  * @param dir - 候选目录
- * @returns 物理路径
+ * @returns 物理路径；无法解析时返回原路径
  */
 export function physicalDirOf(dir: string): string {
   try {
@@ -115,12 +103,9 @@ function shellQuote(value: string): string {
  * 实测在干净 `HOME` 下跑一次 `rtk ls -la`（目录 300 个文件）就会建出
  * `~/Library/Application Support/rtk/recall.db` 并写一行，而那正是本插件要走的那条路径。
  *
- * **只改承载改写的那些段**：复合命令里前面那段（`cd x && rtk git status`）原样留着——往
- * `cd` 前面插一个环境变量赋值会把它变成别的东西（`VAR=x cd y` 在 shell 里其实还成立，但
- * 我们的契约是「分隔符与其它段逐字不动」，见 `lib/prefix-safety.ts` 的 `CommandSegment`）。
- *
- * 拆不开的复合命令（引号不配对、真重定向等）整条原样返回：那种情况下我们连「哪一段是 rtk」
- * 都认不准，宁可不注入让它落回全局库，也不动一条看不清的命令。
+ * 只给识别为 rtk 执行入口的命令段注入环境变量，其他段、分隔符和原始文本保持不变。
+ * 复合命令无法安全拆分（例如引号不配对或包含真实重定向）时整条原样返回，避免在无法确认
+ * 命令结构时改变 shell 语义。
  * @param command - `rtk rewrite` 交出来的命令
  * @param paths - 两个库路径；`historyDb` 为空串表示本次装配不碰账本（两个都不注入）
  * @returns 要真正执行的命令
@@ -210,13 +195,11 @@ export interface HookPaths {
   /** pipeline 配置目录（`RTK_CONFIG_DIR`）。里面只有本包生成的那一份 `pipeline.toml`。 */
   readonly configDir: string;
   /**
-   * 子进程的 `HOME` / `USERPROFILE`（Windows 上还有 `APPDATA` / `LOCALAPPDATA`）。
+   * 子进程的 HOME、USERPROFILE 以及 Windows 的 APPDATA、LOCALAPPDATA。
    *
-   * **必须单独给它一个**：`rtk hook` 把 pipeline 状态写到 `user_dirs::data()`（macOS 是
-   * `~/Library/Application Support/rtk/`），而那份状态文件的一次干净加载会**删掉**用户
-   * 全局的同名文件——实测：干净 `HOME` 下跑一次，用户那份「我的 pipeline 有错」的诊断就没了。
-   * 指到这里之后实测 macOS 用户全局目录一个字节不变。Windows 上 rtk 走 Known Folder API，
-   * 这四个变量**可能**不被读取，隔离效果尚未在 Windows 真机验证过。
+   * rtk hook 可能读写平台用户数据目录；将这些变量指向插件管理的目录，可避免其状态或日志
+   * 影响用户全局 rtk 数据。Windows 的已知文件夹解析是否完全受这些环境变量控制尚未验证，
+   * 因此不能把该隔离描述为所有 Windows 版本上的绝对保证。
    */
   readonly home: string;
   /**
@@ -243,10 +226,8 @@ export function resolveHookPaths(
 /**
  * 写好 pipeline 配置并交回可用的配置目录。
  *
- * 每次装配都重写：那份文件是本包的产物（第一行就写明「改动会被覆盖」），留着旧版本只会让
- * 用户在升级之后继续跑上一条链。父目录建不出来时回 `undefined`——调用方据此**不启用**这条
- * 路径（实测 `RTK_CONFIG_DIR` 指到不存在的目录时 `rtk hook` 回 0 字节，看着像「没收益」，
- * 其实是配置根本没读到）。
+ * 每次装配都重新生成配置；该文件由插件维护，手动修改会被下一次装配覆盖。目录创建或文件写入
+ * 失败时返回 `undefined`，调用方据此不启用 hook 配置路径，而不是把配置缺失误报为压缩无收益。
  * @param paths - 三处位置
  * @param toml - 配置正文（`lib/rtk-hook.ts` 的 `pipelineToml()`）
  * @returns 建好并写好的配置目录，或 `undefined`
@@ -267,20 +248,15 @@ export function prepareHookConfig(paths: HookPaths, toml: string): string | unde
 /**
  * 抹掉两个 DB 变量，交给 `rtk rewrite` 的子进程。
  *
- * **为什么改写那一路要抹**：`rtk rewrite` 只求改写、不碰任何库（实测 `RTK_DB_PATH` 指到不存在的
- * 目录也照常回 rc=3 与改写串）。把父进程里可能存在的 `RTK_DB_PATH` 带进去，等于让「改写出来
- * 是什么」取决于一个本插件解释不了的环境——抹掉之后 rewrite 的行为只由命令与 rtk 版本决定。
- * （真正执行的那条命令由 `withRtkLedgerEnv` 自己注入，不靠继承。）
+ * 改写阶段不继承父 shell 中的数据库路径变量；实际记账路径由执行阶段的 `withRtkLedgerEnv`
+ * 按命令段注入。这样改写结果不受调用方残留的 `RTK_DB_PATH` 影响。
  *
- * 值用 `undefined` 而不是删键：宿主的 env 会与父进程合并，只删键抹不掉 shell 里已有的同名变量，
- * 值为 `undefined` 才是 tombstone（`deepEqual` 也把它算作一项，测试据此钉住形状）。
+ * 环境值使用 `undefined` 作为 tombstone，而不是仅从对象中删键；宿主合并父进程环境时，
+ * 显式覆盖为 `undefined` 才能清除继承值。
  *
- * `DSH_RTK_DB_PATH` 一并抹：那是本插件早期版本用过的变量名，用户按旧 README 手动导出过，
- * 我们不再读它，也不该让它流进任何子进程。
- *
- * `RTK_RECALL_DB` 也抹：插件自己那两条子进程（`rtk rewrite` / `rtk pipe`）都带
- * `RTK_RECALL=0`（见 `lib/cli.ts` 的两个 ENV 表），本来就不碰 recall 库；抹掉这一个是为了
- * 让「父 shell 里有人导出过它」不至于改变它们的行为——与 `RTK_DB_PATH` 同一条理由。
+ * `DSH_RTK_DB_PATH` 是已废弃的旧变量名；继续清除可避免旧版本配置或用户手动导出的值影响
+ * 当前子进程。`RTK_RECALL_DB` 同样清除，因为 rewrite 和 pipe 调用通过 `RTK_RECALL=0`
+ * 关闭 recall 写入，残留路径不应改变这些调用的行为。
  * @param env - 装配层造的 env
  * @returns 抹过的副本（入参不被写）
  */

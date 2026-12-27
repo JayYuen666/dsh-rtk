@@ -1,5 +1,5 @@
-// ECharts chunk 的失败清理单测：只关心「初始化/装配失败后有没有留下实例」。
-// `echarts/core` 用假实现替换，图表本身的渲染不在单测里。
+// ECharts chunk 失败清理测试：覆盖初始化、配置和资源释放路径。
+// echarts/core 使用假实现，不验证实际渲染效果。
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { Mock } from "vitest";
 

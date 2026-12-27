@@ -56,8 +56,7 @@ describe("结构判据", () => {
   });
 
   it("复合命令：有一段能改就整条交出去（不能改的段由还原步骤收回原文）", () => {
-    // 口径（2026-11 用户裁定）：默认形态 = rtk 支持什么就改写什么。`rtk rewrite` 对
-    // `git diff` / `git log` / `ls` / `find` / `grep` 全都回 rc=3（实测），所以它们都该改。
+    // 默认口径：这些命令族属于允许前缀改写的范围；本用例用 gate 返回 undefined 固定该口径。
     assert.equal(gate(`${CD_PREFIX}git diff`), undefined);
     assert.equal(gate(`${CD_PREFIX}git log`), undefined);
     assert.equal(gate(`${CD_PREFIX}cargo clippy`), undefined);
@@ -95,9 +94,8 @@ describe("用户拒绝前缀", () => {
 
 describe("内建拒绝表（只留结论会变错的那条）", () => {
   it("rtk 支持的命令一律放行：输出变短是缩略该做的事", () => {
-    // 这一组是**口径断言**，不是「这些命令安全」的直觉。依据是实测：`rtk rewrite` 对下面
-    // 每一条都回 rc=3（= 支持改写），所以拒绝改写的唯一正确理由只能是「改写让结论变错」。
-    // 上一版这里曾有九条、前八条的依据是「输出会变短」，那是把插件的目标判反了。
+    // 这些命令属于允许改写的统计和日志场景。输出变短是压缩目标，不构成拒绝理由；
+    // 只有改写可能改变命令语义、结论或必要参数时才进入结构、用户或内建拒绝表。
     const SUPPORTED = [
       "git log --oneline -20",
       "git log -p",
@@ -156,7 +154,7 @@ describe("内建拒绝表（只留结论会变错的那条）", () => {
 });
 
 describe("vitest 5 命令", () => {
-  it("rtk 1.4.0 已支持 Vitest 5，插件不再按主版本跳过", () => {
+  it("当前 rtk 支持下限为 1.4.0，Vitest 命令不按主版本跳过", () => {
     assert.equal(gate(VITEST_RUN), undefined);
     assert.equal(gate("npx vitest run"), undefined);
     assert.equal(gate("pnpm test"), undefined);
@@ -182,8 +180,7 @@ describe("resolveWorkdir", () => {
   });
 
   it("header 缺席落 process.cwd", async () => {
-    // ensure 一律给「没有值」：用查表未命中表达空输出（`async () => undefined` 会被
-    // unicorn/no-useless-undefined 判成多余字面量，而这里要表达的是「服务没有给 cwd」）。
+    // 用 Map 未命中表示工作目录服务没有返回值，同时避开无意义的 undefined 字面量。
     const none = new Map<string, string>();
     const miss = async (): Promise<string | undefined> => none.get("absent");
     assert.equal(await resolveWorkdir({}, miss), process.cwd());
@@ -193,9 +190,7 @@ describe("resolveWorkdir", () => {
   });
 
   it("中间层形状不对也落 process.cwd（session 不是对象）", async () => {
-    // 三种脏形状各一条：session 是 null、session 是字符串、header 是 null。
-    // 它们走的是 headerCwd 里逐层 typeof 判空的那几个分支——真实宿主上不会出现，
-    // 但遮蔽层拿到的是 `unknown`，任何一层都可能不是对象。
+    // 覆盖 session、header 和 agent 为非对象或空值的脏输入；运行时输入类型是 unknown。
     const none = new Map<string, string>();
     const miss = async (): Promise<string | undefined> => none.get("absent");
     assert.equal(await resolveWorkdir({ agent: { session: null } }, miss), process.cwd());
@@ -226,21 +221,13 @@ describe("resolveWorkdir", () => {
 
   it("模型传相对 workdir 时拼在会话 cwd 之后", async () => {
     const fromModel = await resolveWorkdir(headerExec(HEADER_CWD), fromEnsure, "sub/dir");
-    // 只有**中间那一个**分隔符是插件补的：`sub/dir` 里的 `/` 是模型写的原文，原样带走。
-    // 这条断言在 POSIX 上与「两个分隔符都被替换」同形（`/` 恰好等于 sep），所以它自己证明不了
-    // 这一位；下一条用例用双斜杠把两个实现分开，那条在哪个平台都咬得住。
+    // 相对路径中的原始分隔符保持不变；双斜杠用例用于区分字符串拼接与路径规范化。
     assert.equal(fromModel, `/from/ensure${path.sep}sub/dir`);
   });
 
   it("相对 workdir 是原样追加，不做分隔符归一化", async () => {
-    // 判据：宿主 `resolveWorkdir` 只有一句 `${sessionCwd}${sep}${modelWorkdir}`（`dsh-tool-bash`
-    // 的 `resolveWorkdir` 实现），插件算出的 cwd 必须与宿主真拿去起进程的那个字符串**逐字节**相同，
-    // 否则 `rtk rewrite` 会按另一个目录读取规则与账本。`path.join` / `path.resolve`
-    // 会把 `sub//dir` 折成 `sub/dir`，于是「看起来等价、实际换了目录」。
-    //
-    // 双斜杠与尾分隔符在**任何平台**上都把「原样追加」与「归一化」分开，所以这条用例不需要
-    // 依靠 Windows 的 `path.sep === "\\"` 才红——而 `test/prefix-integration.test.ts` 那一处
-    // 断言两次写错都没被本地发现，原因正是它只在 Windows 上红。
+    // 插件拼接的工作目录必须与宿主进程实际使用的字符串一致。path.join 和 path.resolve
+    // 会规范化重复分隔符，因此使用双斜杠和尾分隔符固定原样追加语义。
     const withDouble = await resolveWorkdir(headerExec(HEADER_CWD), fromEnsure, "sub//dir");
     assert.equal(withDouble, `/from/ensure${path.sep}sub//dir`);
     const withTrailing = await resolveWorkdir(headerExec(HEADER_CWD), fromEnsure, "sub/");

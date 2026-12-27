@@ -1,23 +1,15 @@
-// 插件自己的双语常量。全文提示不在这里：那是宿主给的 SpillRef.retrievalHint，
-// 插件只负责把它原样转交，不自己拼路径（v3.4 用 ref.path 拼过一次，那是硬错 1）。
+// 插件自己的双语常量。全文定位由宿主的 SpillRef 与 retrievalHint 提供；本模块只补充路径、
+// 字节预算和取回方式，不自行构造宿主的定位格式。
 //
-// 查表**不在这里**：`messagesFor(catalog, locale)` 与 `MessagesCatalog` 由
-// `@jayyuen66/dsh-plugin-shared/tool` 提供，语言归一（`en-US` → `en`、非法值回退
-// 默认语言）也在那边。本文件只声明键集与文案——抄一份二分派发会漏掉主标签归一，
-// 宿主哪天加第三门语言时还会静默取不到文案而编译通过。
+// 查表和语言归一由 `@jayyuen66/dsh-plugin-shared/tool` 提供。本文件只声明键集与文案，
+// 避免在插件内复制语言回退逻辑。
 import type { MessagesCatalog } from "@jayyuen66/dsh-plugin-shared/tool";
 
 /**
- * 本插件的消息键集。值域锁在 string 上由 `MessagesCatalog` 的同构映射保证。
+ * 本插件的消息键集。值域由 `MessagesCatalog` 的同构映射约束。
  *
- * **键集只留真的从宿主发出去了的那几句**。之前这里还躺着一对 `notInstalled` / `versionTooOld`
- * 与一句 `cardStatsNote`，生产代码零消费（只有测试把它当存在性断言比对）：前者与卡片字典
- * `src/ui-messages.ts` 里的 `rtkMissingHint` / `rtkTooOldHint` 是同一件事的两份原文，改一处
- * 不会让另一处跟动；后者是卡片内说明文字的服务端影子rix，永远不会被渲染。死键不是「将来可能用」，
- * 它是一份会跟真文案分叉、且没人维护错的那一份。
- *
- * 卡片上要说话时，文案归 `src/ui-messages.ts`（它有语言偏好、有占位符校验、有真宿主渲染回路）；
- * 这里只留**宿主发出的**消息——它们与模型的 `UserMessage` 一路走，不经过卡片。
+ * 键集只保留宿主运行时实际发送的消息。设置卡文案集中在 `src/ui-messages.ts`，
+ * 包括语言偏好、占位符校验和宿主渲染；本模块只提供与模型 `UserMessage` 一起发送的文本。
  */
 export interface Messages {
   cargoTestWarnHint: string;
@@ -30,11 +22,10 @@ export interface Messages {
   /** 全文已存为 spill 时附在 `additionalContexts` 里的摘要（官方 `form: "notice"` 的 summary，≤120 字）。 */
   spillSummary: string;
   /**
-   * 那条 notice 的**正文**：必须写出宿主给的 locator。
+   * 那条 notice 的正文必须写出宿主提供的定位路径。
    *
-   * `SpillRef.retrievalHint` 是一句固定指引，不含路径（实测装出来的 `dsh-spill-local`：
-   * `"Use read with offset/limit, or grep this path to search within it."`）。只把它当正文发出去，
-   * 模型看到的是「去读那个路径」却没有任何路径 —— 取回通道等于不存在。
+   * `SpillRef.retrievalHint` 是宿主生成的检索指引；`spillLocation` 同时插入 `{path}`，
+   * 避免模型只看到通用读取提示而缺少实际文件位置。
    */
   spillLocation: string;
   /**
@@ -47,11 +38,10 @@ export interface Messages {
    */
   spillRelaxed: string;
   /**
-   * 压缩体超过 stdoutCapBytes、只能保留尾部时写在压缩体首行的那一句。
+   * 正文可用预算不足、正文被截短时写在压缩体首行的提示。
    *
-   * 与 spillRelaxed 分开：那一句讲「护栏放行了一次有损压缩」，这一句讲「帽切掉了尾部之外的
-   * 前半段」。两件事可以同时发生；更重要的是，帽截断原先没有任何正文提示，模型会把半行当成
-   * 完整一行读。
+   * 与 spillRelaxed 分开：那一句讲护栏放行了一次有损压缩，这一句讲正文受到字节预算限制。
+   * 帽截断需要正文提示，避免模型把截短后的半行当成完整输出。
    */
   spillCapped: string;
   /**
@@ -68,11 +58,7 @@ export interface Messages {
   usageText: string;
 }
 
-/**
- * 口径全文里两张表共用的分隔行。提成常量是因为它在一份文档里出现四次（两语 × 两张表），
- * `sonarjs(no-duplicate-string)` 会把它算成四处重复——而这四处的值**必须**逐字相同，
- * 各写一遍反而是四份会分叉的副本。
- */
+/** 中英文技能文本中的表格分隔行；使用同一常量保持 Markdown 结构一致。 */
 const TABLE_RULE = "| --- | --- | --- |";
 
 export const MESSAGES: MessagesCatalog<Messages> = {
@@ -120,12 +106,12 @@ export const MESSAGES: MessagesCatalog<Messages> = {
       "",
       "| 档 | 触发 | 做什么 |",
       TABLE_RULE,
-      "| `rtk` | 命令命中 rtk 的 filter 表（cargo test / pytest / tsc / git log / git diff / git status / grep / find / vitest 五类之外的那些） | `rtk pipe -f <filter>` 按该工具的格式压 |",
+      "| `rtk` | 命令命中 rtk 的 filter 表（例如 cargo test、pytest、tsc、git log、git diff、git status、grep、find、vitest） | `rtk pipe -f <filter>` 按该工具的格式压 |",
       "| `strip` | `vitest run`、`pnpm test`、`npm test`、`yarn test` | 本包在内存里删掉 `✓` 通过行，失败块逐字保留；不 spawn rtk |",
       "| `hook` | 没有命中 filter 表的长输出，且不是阅读材料 | `rtk hook claude` 的清理链：清 ANSI、折进度帧、把连续 ≥3 行相同折成一行 + `[xN]` |",
       "| `window` | **日志类目标** | 留头 50 + 尾 200 行，中段折成 `[+N lines omitted]` |",
       "",
-      "`hook` 与 `window` 串联：先清理再切窗（实测 792 行构建日志 32,550 B → 9,228 B，只切窗 10,366 B）。链判无收益（rtk 回 0 字节）时窗口兜底。",
+      "`hook` 与 `window` 串联：先清理再切窗；清理链没有带来足够收益时，由窗口处理仍过长的输出。",
       "",
       "## 三、什么一律不碰",
       "",
@@ -217,7 +203,7 @@ export const MESSAGES: MessagesCatalog<Messages> = {
       "| `hook` | long output that matched no filter and is not reading material | the `rtk hook claude` cleanup chain: ANSI out, progress frames folded, runs of ≥3 identical lines folded to one + `[xN]` |",
       "| `window` | **log-shaped targets** | keep the first 50 and last 200 lines, the middle becomes `[+N lines omitted]` |",
       "",
-      "`hook` and `window` chain: clean first, then window (measured on a 792-line build log: 32,550 B → 9,228 B, against 10,366 B for the window alone). When the chain finds no gain (rtk emits zero bytes) the window is the fallback.",
+      "`hook` and `window` chain: clean first, then window. If the cleanup chain does not produce enough gain, the window handles output that remains too long.",
       "",
       "## 3. What is never touched",
       "",
@@ -226,7 +212,7 @@ export const MESSAGES: MessagesCatalog<Messages> = {
       "- Untouched: `cat src/app.ts`, `cat notes.txt`, `cat README.md`, `head -1000 lib/guard.ts`, `less docs/DETAIL.zh.md`, `cat package.json`.",
       "- Compressed: `cat build.log`, `tail -100 app.log`, `cat events.jsonl`, `journalctl`, `dmesg`, `docker logs`, `kubectl logs`, `ps`.",
       "",
-      "Log extension whitelist: `.log` / `.out` / `.err` / `.jsonl` / `.ndjson` / `.trace` / `.dump` (compression suffixes such as `.gz` and rotation numbers stack). `.txt` and `.md` are **not** on it — the `.txt` files in a real ledger are reports and prose meant to be read.",
+      "Log extension whitelist: `.log` / `.out` / `.err` / `.jsonl` / `.ndjson` / `.trace` / `.dump` (compression suffixes such as `.gz` and rotation numbers stack). `.txt` and `.md` are **not** on it because these files may be reports or prose meant to be read.",
       "",
       "Source code is never compressed no matter how long: that rule is hard and independent of how much it would save. Reading code with its middle cut out costs far more than reading a few thousand extra tokens.",
       "",

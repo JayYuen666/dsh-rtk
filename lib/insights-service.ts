@@ -489,9 +489,8 @@ function latencyOf(values: readonly number[]): { readonly avg: number; readonly 
   if (samples.length === 0) {
     return { avg: 0, max: 0 };
   }
-  // **不要写 `Math.max(...samples)`**：展开一个长度不受控的数组会先把它铺成实参列表，
-  // 十几万个样本就够 V8 抛 `RangeError: Maximum call stack size exceeded`——而这个函数在
-  // 每条 Remote 读面上都会跑。循环一遍没有这个上限。
+  // 不要用 `Math.max(...samples)`：样本数组长度不受控，展开成参数列表可能触发调用栈上限；
+  // 该函数位于 Remote 读面的热路径，应使用循环维护最大值。
   let max = 0;
   for (const sample of samples) {
     if (sample > max) {
@@ -615,16 +614,13 @@ function prefixSeriesOf(
 function prefixCommandRows(rows: readonly LedgerCommandRow[]): CommandRow[] {
   const groups = new Map<string, EventGroup>();
   for (const row of rows) {
-    // `original_cmd` 是**被改写的那一段**，不是整条命令行：实测 `cd x && rtk git diff &&
-    // rtk cargo test` 在 rtk 的 `commands` 表里落成两行（`git diff` 与 `cargo test`），
-    // `cd x` 那一段没有行。所以直接折家族就是「按被替换的段统计」，不需要再拆一次命令；
-    // 反过来拿整条命令折会得到 `cd`，那是从没被改写过的段。
+    // `original_cmd` 对应被改写的命令段，而不是复合命令中未改写的设置段，因此按该段归并家族；
+    // 对整条复合命令取首词会把未改写的 `cd` 等前缀误算成被统计的命令。
     const family = commandFamilyOf(row.original_cmd);
     const group = groups.get(family) ?? emptyGroup();
     group.commands += row.commands;
-    // 账本里只有**写成了**的命令（`commands` 表由 rtk 在跑完之后写），所以这里每一行都既是
-    // 尝试也是成功。第一版把三者都设成 `commands` 看着无害，但它让这一行的 `successPct`
-    // 恒等于 100%——那是在声称「这类命令每次都改写成功」，而失败的尝试根本没有行。
+    // rtk 账本只记录实际写入的命令行；失败尝试不会出现在这里。因此账本中的成功数、尝试数和
+    // 命令数保持同源，不能据此还原全部 prefix 尝试或失败率。
     group.attempts = group.commands;
     group.compressed = group.commands;
     group.originalTokens += row.input;
@@ -650,9 +646,8 @@ function prefixCommandRows(rows: readonly LedgerCommandRow[]): CommandRow[] {
 
 /** 账本里的工作目录行（字段名不同，转一次）。
  *
- * 节省率的分母是**这个目录自己的** input，不是全库 input 总和。第一版用的是全库总和，于是
- * 每个目录的「节省率」都只是自己那份节省占全库的比例——真机上最忙的那个目录 26 次省了
- * 50k，却显示 37.8%，而没有量过 input 的目录也会有个大于 0 的百分比。 */
+ * 节省率的分母必须是该目录自己的 input；使用全库 input 总和会把目录节省占比误当成目录内节省率，
+ * 也会让缺少 input 测量值的目录产生无依据的百分比。 */
 function prefixWorkdirRows(
   rows: readonly LedgerWorkdirRow[],
   displayPath: (path: string) => string,
@@ -675,9 +670,8 @@ function pipeFilterSuggestions(
   for (const [name, group] of groups) {
     const savingsPct = pct(group.savedTokens, group.originalTokens);
     if (group.attempts >= MIN_SAMPLES && savingsPct < LOW_YIELD_PCT) {
-      // 两个数分开写：`attempts` 含被护栏拦下与跳过的事件，真正产出压缩体的是 `compressed`。
-      // 只报前者时，「命中 5 条全被 low-gain 拒了」会被写成「压了 5 次只省 0%」——那是两种
-      // 完全不同的处境（前者该调门槛或关掉，后者说明压缩根本没发生）。
+      // `attempts` 包含被护栏拒绝和跳过的候选事件，`compressed` 才是成功产出压缩体的数量。
+      // 只展示候选数会把“命中后被拒绝”误描述成“已压缩但没有收益”，二者的处理方向不同。
       suggestions.push({
         kind: "low-yield-filter",
         key: name,
@@ -712,10 +706,8 @@ function potentialSuggestions(
   enabled: readonly string[],
 ): Suggestion[] {
   const enabledSet = new Set(enabled);
-  // **先按 filter 合并再出建议**：`dsh_potential_filters` 的主键是 `(day, filter)`，30 天窗口
-  // 里同一个 filter 会有多行。第一版逐行 map，于是同一件事被报成好几条建议（界面上重复出现、
-  // React 的 key 也重复），而且每条都只说自己那一天的数字——读者会以为是「某一天命中 3 次」，
-  // 实际是「30 天一共 9 次」。合并之后条数正确、数字也是窗口内的总量。
+  // 同一 filter 在窗口内按天存储，必须先合并累计匹配数，再生成一条建议；否则会重复展示，
+  // 且单行计数不能代表整个建议窗口的命中总量。
   const totals = new Map<string, number>();
   for (const row of rows) {
     totals.set(row.filter, (totals.get(row.filter) ?? 0) + row.matches);
@@ -1108,8 +1100,8 @@ const OVERVIEW_REQUEST: ResolvedInsightsRequest = {
 /**
  * 把 store 的读面折成「失败即空」。
  *
- * 为什么折在这一层而不是在每个 `store?.read*()` 调用点包 try/catch：读面有十来处，包漏一处
- * 就等于没有，而漏掉的那一处恰恰最可能先抛（`prepare` 在库被别的连接锁住或文件损坏时就抛）。
+ * 为什么折在这一层而不是在每个读调用点分别包 try/catch：读面较多，遗漏的调用可能在数据库
+ * 被占用或文件损坏时直接抛出；集中包装可让所有读面共享降级行为。
  * 折在这里，所有调用点共享同一个承诺——读不出来给空，不把异常抛给 Remote 调用方；至于
  * 「为什么空」，`availability` 已经说过了，这里只补一行为什么读不出来。
  * @param store - 打开的 store

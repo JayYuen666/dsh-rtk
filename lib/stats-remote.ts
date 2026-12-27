@@ -64,10 +64,8 @@ export class RtkStatsService extends TypertRemoteService {
   /**
    * Insights 页的一份回执（按形态、窗口、粒度）。
    *
-   * 入参**在这里再解析一次**：网关的 strict codec 校验的是「线上那一层的形状」，而这是个
-   * 公开端点——一个手写的客户端（或旧版卡片）完全可以发来 `rangeDays: 100000`。服务层按
-   * 24 个月去零填充，那会是一次很长的循环；`form` 传成别的词则直接落进 `prefix` 分支。
-   * 解析失败按坏请求返回，而不是让下游替上游兜。
+   * 请求在进入聚合服务前由 `InsightsRequestSchema` 校验；非法的形态、窗口天数、粒度或范围
+   * 按坏请求处理，避免异常参数进入时间桶生成和数据库查询。
    */
   // oxlint-disable-next-line eslint/new-cap -- 同上
   @Remote("insights")

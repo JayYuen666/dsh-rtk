@@ -4,9 +4,7 @@
 // 这个文件**只有类型**：两侧各自独立构建（入口一趟、chunk 一趟），类型导入会被擦掉，
 // 所以它既不进任何一个产物，也不会让入口被迫 import ECharts。
 //
-// 为什么要把「画什么」和「怎么画」拆开：ECharts 与我们无关的那部分体积（约 500 KB）
-// 只在真的要画图时才该下载。于是入口只负责把数据摊成这三个数组，chunk 负责把它们
-// 变成坐标系——两边靠这张契约对齐，而不是靠一个共享的运行时模块。
+// 图表绘制实现体积较大，因此延迟加载；入口只负责整理数据契约，图表 chunk 负责坐标系和图形渲染。
 
 /** 图表的三种形态。`bars` 只有柱；`combo` 是柱 + 折线（双 Y 轴）。 */
 export type ChartKind = "bars" | "combo";
@@ -29,7 +27,7 @@ export interface ChartSpec {
   readonly labels: readonly string[];
   /** 柱序列；`combo` 下是第一根柱。 */
   readonly bar: ChartSeries;
-  /** 左轴名（设计稿 renderMain 的「次数」）；由入口按界面语言给，chunk 不写死中文。 */
+  /** 左轴名称；由入口按当前界面语言传入，图表实现不写死具体语言。 */
   readonly countAxisName: string;
   /** `combo` 的折线序列；`bars` 下不传。 */
   readonly line?: ChartSeries;
@@ -41,13 +39,7 @@ export interface ChartSpec {
   /** tooltip 底色与文字色（跟随主题；深浅两套，由入口从计算样式取）。 */
   readonly tooltipBg: string;
   readonly tooltipText: string;
-  /**
-   * 紧凑档：设置卡里那张 132px 高的两柱图用。
-   *
-   * 为什么需要这一位：同一套 option 在 220px 的洞察页上正好（六条刻线各占一行），
-   * 在 132px 里六条标签会叠成一团墨。紧凑档把刻度降到三档、外框收紧，
-   * 柱子的高度差还看得出来，而精确数值本来就在上面两格 KPI 里。
-   */
+  /** 紧凑档用于设置卡中的小型图表，减少刻度密度和边距；精确数值由 KPI 提供。 */
   readonly compact?: boolean;
 }
 
@@ -57,18 +49,18 @@ export interface PieSlice {
   readonly value: number;
 }
 
-/** 设计稿 `renderPie()` 的饼图规格：不是环形，所有片都显示外置标签，右侧图例滚动分页。 */
+/** 饼图规格：实心扇区、外置标签，图例采用可滚动的分页布局。 */
 export interface PieSpec {
   readonly kind: "pie";
   readonly slices: readonly PieSlice[];
-  /** 40 色序列：前 6 位取宿主语义色，其余由这 6 位派生深浅档，够 40 类不重复。 */
+  /** 饼图类别色序列：前 6 位取宿主语义色，其余由基础色派生深浅档位。 */
   readonly colors: readonly string[];
   readonly textColor: string;
-  /** 片外标签文字色（设计稿 `renderPie()` 取 `--t2`，与图例同一档）。 */
+  /** 片外标签文字色，与图例使用同一辅助文字层级。 */
   readonly labelColor: string;
   readonly tooltipBg: string;
   readonly tooltipText: string;
-  /** tooltip 描边（设计稿取 `--l2`）；标签引导线取 `--t3`。 */
+  /** tooltip 描边色和标签引导线色分别从对应主题令牌读取。 */
   readonly gridColor: string;
   readonly lineColor: string;
   /** 扇区之间的 1px 缝取卡片底色，不能取页面底色。 */

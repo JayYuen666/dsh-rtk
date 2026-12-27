@@ -335,8 +335,7 @@ describe("runRtkRewrite", () => {
   });
 
   it("rewrite 的宽限期等于调用方预算（不写死常量）", async () => {
-    // 早先这里是常量 1000，而期限（AbortSignal.timeout(rewriteTimeoutMs)，默认 2000）归调用方：
-    // 调大 rewriteTimeoutMs 只延后「放弃等待」的时刻，进程管理器仍按 1 秒余量收尾。
+    // 宽限期跟随调用方传入的超时预算；超时取消后仍需为进程收尾保留时间。
     const fake = fakeFace({ exitCode: 0, signal: null }, RTK_CARGO_TEST);
     await runRtkRewrite({ ...rewriteOpts(fake.face), timeoutMs: 2000 });
     const [spec] = fake.calls;
@@ -344,7 +343,7 @@ describe("runRtkRewrite", () => {
     assert.equal(spec.graceMs, 2000);
   });
 
-  it("rewrite 的常量里没有 RTK_NO_TOML（带上会丢掉 TOML-only 那 15 条改写面）", async () => {
+  it("rewrite 环境不注入 RTK_NO_TOML，避免禁用 TOML 配置对应的改写能力", async () => {
     const fake = fakeFace({ exitCode: 3, signal: null }, RTK_CARGO_TEST);
 
     await runRtkRewrite(rewriteOpts(fake.face));

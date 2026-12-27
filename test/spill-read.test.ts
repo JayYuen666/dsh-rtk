@@ -1,7 +1,6 @@
-// lib/spill-read.ts 单测：从 tool-bash 回执里按 `stdout.spillPath` 读回被截断掉的全文。
+// lib/spill-read.ts 测试从工具回执的 spillPath 读取完整输出。
 //
-// 这条路径只在一格成立：`stdout.truncated === true` 时，落在文件里的才是完整输出，
-// 上下文里那段是**尾部**。压缩前必须拿全文，否则压的是残片。
+// 截断后的工具正文可能只保留尾部；存在 spill 文件时，压缩前需要读取文件中的完整内容。
 import { describe, it } from "vitest";
 import assert from "node:assert/strict";
 import { readSpillFullText } from "../lib/spill-read.ts";
@@ -59,7 +58,7 @@ describe("readSpillFullText", () => {
     );
   });
 
-  it("超过 10MiB 时拒绝读入（防把整包塞进上下文）", async () => {
+  it("超过 10MiB 时拒绝读入，避免读取过大的工具输出", async () => {
     const oversized = "x".repeat(10 * 1024 * 1024 + 1);
     const huge = { readFile: async () => oversized };
 

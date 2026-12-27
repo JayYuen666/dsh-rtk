@@ -7,7 +7,7 @@ import { describe, it } from "vitest";
 import assert from "node:assert/strict";
 import { stripPassingTests } from "../lib/vitest-strip.ts";
 
-/** vitest 5 的真实形状：文件结果行恰好一个前导空格，测试与套件行缩进更深。 */
+/** Vitest 文件结果行有一个前导空格，测试与套件行缩进更深。 */
 const FAIL_LINE = "   × fails A 4ms";
 const PASSING_SUMMARY = "Test Files  1 passed (1)";
 const CONSOLE_LINE = "   ✓ console line";
@@ -43,7 +43,7 @@ describe("stripPassingTests", () => {
   it("删掉通过行，失败块、console 块与汇总行逐字留下", () => {
     const out = stripPassingTests(FIXTURE);
 
-    // 三行通过行：文件级那行带计数、另两行带时长，都在「通过」这一侧。
+    // 文件级结果行和两个用例级通过行都属于应删除的通过输出。
     assert.equal(out.dropped, 3);
     // console 块里的两行长得也像通过行——它们是被测程序的输出，必须留下。
     assert.ok(out.text.includes("   ✓ this is a log line"), out.text);
@@ -58,7 +58,7 @@ describe("stripPassingTests", () => {
     ]) {
       assert.ok(out.text.includes(kept), `丢了「${kept}」：\n${out.text}`);
     }
-    // 汇总行是「本次跑成什么样」的唯一来源，四行都要在。
+    // 测试汇总、运行时长和框架版本等运行信息需要保留。
     for (const kept of [
       "Test Files  1 failed | 1 passed (2)",
       "Tests  1 failed | 2 passed (3)",
@@ -91,7 +91,7 @@ describe("stripPassingTests", () => {
     const out = stripPassingTests(allPass);
 
     assert.equal(out.dropped, 2);
-    // 汇总三行仍在——「200 个用例全过」这个结论不能因为压缩而消失。
+    // 全部通过时，汇总结果不能随正文一起被删除。
     assert.ok(out.text.includes(PASSING_SUMMARY), out.text);
     assert.ok(out.text.includes("Tests  1 passed (1)"), out.text);
   });

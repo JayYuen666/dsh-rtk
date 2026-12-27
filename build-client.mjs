@@ -63,18 +63,13 @@ function assertSameName({ source, pattern, want, where, miss, harm }) {
   }
 }
 
-// 外置清单 = 既有 react 家族 + zod（宿主 `PLATFORM_MODULES` 里本卡值导入的第三方运行时）。
-// 不复用 shared 的默认清单：它随 shared 版本变化，而消费者 CI 装的是 registry 上那一份；
-// 这里显式列出本仓需要外置的说明符。`buildClientArtifacts` 与 `chunks` 由 shared 0.2.11
-// 起提供，因此本仓声明的 shared 下限不能低于 ^0.2.11；低于它时构建期会找不到这个导出。
-// zod 内联会打进每份 client.js，并让同一页面出现两份 zod 身份。
+// 外置清单包含宿主提供的 React 家族、zod、UI 原语和 shared 客户端模块；具体说明符由本仓
+// 显式声明，避免构建默认值随依赖版本变化而改变产物身份。
+// zod 内联会打进客户端产物，并让同一页面出现两份 zod 身份。
 //
-// shared 的 `./client` 由 cordis.patch.yml 插入的固定 id `dsh-plugin-shared` 供应行装载成
-// 模块表条目；该供应行必须保持开启。package.json 的 dsh.client.external 同步声明这一条，
-// 供宿主按依赖边排序。
-// 历史教训：只作为传递依赖安装、宿主没把 shared 排进启动图时，页面启动会落进
-// "missed the module table"（dsh-ocr-review 仓 issue #2，宿主 0.2.2-rc.1 dsh desktop）。
-// 本仓现在显式启用供应行，并接受「shared 必须作为 client row 被宿主装载」这一前提。
+// shared 的 `./client` 由 cordis.patch.yml 中的固定 id 供应行装载为模块表条目，该供应行必须
+// 保持开启；package.json 的 dsh.client.external 同步声明，供宿主按依赖边排序。若 shared 未
+// 进入宿主启动图，客户端可能无法取得该模块表条目。
 const CLIENT_EXTERNALS = [
   ...REACT_RUNTIME_MODULES,
   "zod",

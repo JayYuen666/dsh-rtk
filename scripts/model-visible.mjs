@@ -251,10 +251,8 @@ async function startListener(options) {
   };
   // 两个入参各用 JSDoc 标成 `host.ts` 的同名类型。这不是装饰：本脚本 import 的是**编译产物**
   // `host.js`，那里没有类型信息，`tsc --checkJs` 看不到这条连接——于是 `PipeOptions` / `PipeDeps`
-  // 新增必填字段时这里会静静地漂掉。真实发生过两次：`supported` 缺席让 `decide` 里
-  // `input.options.supported()` 抛 TypeError 被 catch 吞成「什么都没压」（四格里三格静默退化成
-  // 2040B → 2040B）；`deps.log` 缺席让「原文没落成库」那条 warn 抛同样的错。标上类型之后，
-  // 缺字段是 tsc 的编译错，不再是跑出来的假绿。
+  // 新增必填字段时，运行期异常可能被捕获并表现为静默不压缩；标上类型后，缺字段会成为
+  // tsc 编译错误，而不是测试假绿。
   /** @type {import("../host.ts").PipeOptions} */
   const listenerOptions = {
     // 总开关现读：这个探针只验「压不压」，所以恒定打开。
@@ -264,7 +262,7 @@ async function startListener(options) {
     // 诊断日志默认关（与部署默认一致）。
     log: undefined,
     forms: () => ["pipe"],
-    // 四处 volatile 配置项在 `PipeOptions` 里是取值函数（卡片改完下一次调用即生效）。
+    // 结果侧配置项在 `PipeOptions` 里以取值函数提供，卡片修改后下一次调用即可生效。
     enabledFilters: () => ["cargo-test"],
     minBytes: () => 16,
     minGainRatio: () => 0.95,

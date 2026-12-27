@@ -2,8 +2,8 @@
  * 插件的统计表：写在 **rtk 自己的 `history.db` 里**，全部 `dsh_` 前缀（见 `lib/rtk-paths.ts`）。
  *
  * 为什么与 rtk 共用同一个库文件：用户要的是「一套数据」。改写量与 `rtk gain` 报的是同一批命令，
- * 分两个库就必然出现「页面 1.2k、rtk 说 4.8k」这种谁也解释不了的差；同一个库至少给了它们一个
- * 可以互相核对的机会。共用的是**文件**，不是表：我们只碰 `dsh_*`，rtk 只碰它自己的表
+ * 分两个库会让页面统计与 `rtk gain` 难以核对；同一个库提供了相互校验的基础。共用的是
+ * **文件**，不是表：插件只写 `dsh_*`，rtk 只写它自己的表
  * （1.2.1 五张、1.3.0 起六张）。
  *
  * 为什么另起表而不是继续用宿主的 storage domain：新统计面要按天、按命令家族、按 filter、
@@ -11,10 +11,8 @@
  * 塞进一个 Record，每次读都要 parse 整份 JSON，写还要整份覆盖。SQLite 用 `GROUP BY day`
  * 一次给出一个桶，代价是与宿主的存储机制分家（取舍写在 spec 里）。
  *
- * **前缀不是审美**：`engine_attribution` 那种「借位」写法靠的是 rtk 的查询恰好都带 `site` 过滤，
- * 属于别人改一行 SQL 我们就开始污染的局面。自建表则是 rtk 从不 DROP、也不清扫的东西
- * （实测 `rtk gain --reset` 只 DELETE 它自己的表），所以我们的行与它的行互不干扰——代价是
- * 清理窗口要自己管（rtk 的 `cleanup_old` 只扫它自己的表）。
+ * **前缀不是审美**：`dsh_*` 表与 rtk 自有表分离，避免插件数据依赖 rtk 的表结构、查询过滤条件
+ * 或清理范围；保留期、重置和迁移由本模块管理。
  *
  * 三条硬约束，每条都对应一种真实的坏法：
  *
@@ -58,10 +56,8 @@ export interface OpenInsightsStoreOptions {
   /** 测试注入口：默认 `Date.now`。 */
   readonly now?: () => number;
   /**
-   * 诊断口：写不进去、清不掉时各留一行。
-   *
-   * 这条链原先完全静默（`flushNow` 的 catch 吞掉整批），于是「统计悄悄变少」在日志里零线索。
-   * 与 `insights-sink` 的 `warn` 同一个渠道。
+   * 诊断口：写入或清理失败时保留一行日志；统计失败不能影响工具调用，也应保留排障线索。
+   * 与 `insights-sink` 的 `warn` 使用同一渠道。
    */
   readonly warn?: ((line: string) => void) | undefined;
 }
@@ -203,11 +199,8 @@ const LAST_EVENTS_KEEP = 100;
 const BUFFER_LIMIT = 1024;
 
 /**
- * busy_timeout：另一个进程正在写时最多等这么久，然后放弃这一批（读面仍以 DB 为准）。
- *
- * 从 1000 提到 5000 是因为**现在与 rtk 共用同一个库文件**：rtk 自己的写入器设的是 5000
- * （`src/core/tracking.rs:2083` 的 `PRAGMA busy_timeout=5000`）。我们比它短，就意味着在它
- * 写的时候我们先认输——用户看到的是「刚才跑的几条没统计上」，而原因完全不可见。
+ * busy_timeout：另一个进程持有写锁时的最大等待时间；超时后放弃当前写入批次，读面仍以数据库为准。
+ * 共享数据库的写入竞争需要有明确的锁等待上限，避免统计写入阻塞工具执行路径。
  */
 const BUSY_TIMEOUT_MS = 5000;
 
@@ -336,10 +329,9 @@ function writeMeta(db: DatabaseFace, key: string, value: string): void {
 /**
  * 把 `dsh_meta.statsEpoch` 的字面量读成一个数。
  *
- * **非有限值一律当 0**：`Number("garbage")` 是 `NaN`，而 `NaN !== NaN` 恒成立——代际比较
- * 一旦拿到 `NaN`，每一批都会被判成「别的 host 重置过」整批丢弃，`reset()` 又会把
- * `String(NaN + 1)` = `"NaN"` 写回去，于是这个库从此再也存不下任何统计（实测复现过）。
- * 读不懂的字节只能当成「还没编号」，让写入方重新给它一个。
+ * **非有限值一律当 0**：`Number("garbage")` 是 `NaN`，而 `NaN !== NaN` 恒成立。若把 `NaN`
+ * 写回代际，后续批次会持续判定代际不一致并被丢弃；无法解析的元数据按未编号处理，由写入方
+ * 重新获得代际号。
  * @param raw - `dsh_meta` 里的原文
  * @returns 代际号；缺键或读不懂读成 0
  */
@@ -680,9 +672,8 @@ function applyRecord(ctx: WriteContext, item: BufferItem): void {
 /**
  * 清掉保留窗口之外的数据。
  *
- * **不在写事务里调用**：8 条 DELETE 里任一条抛（旧库 schema 差异、表被外部删掉）都会把
- * 同一事务里那批合法 INSERT 一起回滚——一次清理失败变成一次记账失败。这里改成 COMMIT 之后
- * 单独跑，失败只影响清理本身。
+ * 清理在写入事务提交后单独执行。若清理 DELETE 因旧库 schema 差异或表缺失失败，不应回滚已经
+ * 提交的统计写入；清理失败只影响保留期维护。
  * @param db - 打开的库
  * @param now - 当前毫秒时间戳
  */
@@ -840,10 +831,9 @@ function readersOf(
 }
 
 /**
- * 清空九张表并抬一代代际号。
+ * 清空统计明细表并递增代际号。
  *
- * 单独成函数只为一件事：`createStore` 已经贴着「单函数 120 行」的天花板，而这段事务体
- * 是它内部最自成一块的部分——它只碰 `db`，不碰缓冲、定时器与闭包状态。
+ * 单独成函数可以把重置事务与缓冲、定时器和关闭状态分开；该事务只操作数据库。
  * @param db - 打开的库
  * @returns 提交成功时的新代际号；回滚时 `undefined`
  */
@@ -856,9 +846,8 @@ function resetTables(db: DatabaseFace): number | undefined {
     for (const table of ALL_TABLES) {
       db.exec(`DELETE FROM ${table}`);
     }
-    // 迁移快照也在「统计」里：只清九张表会让界面在清零之后继续显示旧账本那一栏
-    // （`legacy` 就是从这一行读的）。`schemaVersion` / `statsEpoch` 是库自己的元数据，
-    // 清了等于把自己也重置掉，所以只删这一个键。
+    // 迁移快照也属于统计展示数据；清空明细表后还需删除 `legacy`，否则页面会继续显示迁移前账本。
+    // schema 版本和代际号是数据库自身的元数据，重置统计时保留。
     db.exec("DELETE FROM dsh_meta WHERE key = 'legacy'");
     db.exec("COMMIT");
   } catch {

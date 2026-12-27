@@ -1,14 +1,14 @@
 /**
  * `rtk rewrite` 的结论、退出码协议与编排。
  *
- * 退出码是这一层唯一的真相（`src/hooks/rewrite_cmd.rs`）：
- *   0 / 3 → 有等价改写，stdout 就是改写后的命令
- *   1     → 没有等价改写（或用户配置里禁用了该规则）
+ * rtk rewrite 的退出码协议：
+ *   0 / 3 → 存在等价改写，stdout 为改写后的命令
+ *   1     → 没有等价改写，或对应规则被禁用
  *   2     → 显式 deny；若 rtk 给出说明，`message` 携带该说明，否则由宿主审批边界决定是否允许单次放行
- * 其余（含没有退出码的超时）一律原样执行——改写是纯优化，任何异常都不该改变命令的行为。
+ * 其余退出码以及超时、spawn 失败等异常均按原命令执行；改写是优化路径，不能改变命令的失败语义。
  *
- * 本模块不 spawn、不读盘：`runRewrite` 由装配层注入（Task 12 的 cli.ts 用 `ctx.subprocess` 起
- * 真正的 `rtk rewrite`）。这样协议与缓存可以在单测里全量走遍，不必依赖本机装没装 rtk。
+ * 本模块不直接创建子进程或读取文件；`runRewrite` 由装配层注入，使协议、并发合并和缓存可以在
+ * 不依赖本机 rtk 安装状态的测试中覆盖。
  */
 import type { RewriteCache } from "./rewrite-cache.ts";
 
@@ -40,6 +40,8 @@ export interface RewriterDeps {
     signal: AbortSignal,
   ) => Promise<RewriteRunResult | undefined>;
   readonly cache: Pick<RewriteCache, "get" | "set">;
+  /** 二进制路径、版本等会改变改写结果的标识；缺省时只按工作目录和命令缓存。 */
+  readonly binaryKey?: (() => string) | undefined;
 }
 
 /** 有改写/无改写的退出码。只有这两个码的 stdout 才可能承载改写后的命令。 */
@@ -56,16 +58,26 @@ const SPAWN_FAILED = "spawn-failed";
 
 const TRANSIENT_REASONS: ReadonlySet<string> = new Set(["timeout", SPAWN_FAILED]);
 
+interface InFlightRewrite {
+  readonly controller: AbortController;
+  waiters: number;
+  readonly promise: Promise<RewriteAttempt>;
+}
+
+function abortedAttempt(): RewriteAttempt {
+  return { kind: "original", reason: "timeout" };
+}
+
 /**
- * 缓存 key = cwd + 命令。
+ * 缓存 key = 二进制标识 + cwd + 命令。
  *
- * cwd 不可省：`rtk rewrite` 先过 `permissions::check_command`，它会从 cwd 向上找 `.claude` 目录、
- * 读其中的 `settings.json`。实测同一条 `cargo test`：被 deny 的仓里 rc=2，另一个仓里 rc=3。
- * 退出码是 cwd 的函数，只用命令做 key 会让两个仓互相污染。
- * 用 NUL 分隔：路径里可以有冒号（Windows 盘符、POSIX 文件名），NUL 不可能出现在两者中。
+ * cwd 不可省：rtk 的权限检查、项目配置和工作目录解析都可能依赖当前目录；同一命令在不同项目
+ * 目录下可能得到不同退出码或改写结果。缓存键包含 cwd，可避免不同项目之间复用结论。
+ * 二进制标识不可省：升级或替换 rtk 后，旧版本的规则与输出协议可能不再适用。
+ * 用 NUL 分隔：路径里可以有冒号（Windows 盘符、POSIX 文件名），NUL 不可能出现在路径或命令中。
  */
-function cacheKey(cwd: string, command: string): string {
-  return `${cwd}\u0000${command}`;
+function cacheKey(cwd: string, command: string, binaryKey = ""): string {
+  return binaryKey === "" ? `${cwd}\u0000${command}` : `${binaryKey}\u0000${cwd}\u0000${command}`;
 }
 
 /** 只由退出码决定的结论；`undefined` 表示「要看 stdout 才知道」。 */
@@ -116,26 +128,64 @@ function interpret(result: RewriteRunResult | undefined): RewriteAttempt {
 export function createRewriter(
   deps: RewriterDeps,
 ): (command: string, signal: AbortSignal) => Promise<RewriteAttempt> {
+  const inflight = new Map<string, InFlightRewrite>();
   return async (command, signal) => {
-    const key = cacheKey(deps.cwd, command);
+    const key = cacheKey(deps.cwd, command, deps.binaryKey?.() ?? "");
     const cached = deps.cache.get(key);
-    let attempt: RewriteAttempt;
-    if (cached === undefined) {
-      let fresh: RewriteAttempt;
-      try {
-        fresh = interpret(await deps.runRewrite(command, signal));
-      } catch {
-        // gates-allow: 子进程没起来按 original 结果继续走缓存与统计，return 会跳过那段
-        fresh = { kind: "original", reason: SPAWN_FAILED };
-      }
-      const transient = fresh.kind === "original" && TRANSIENT_REASONS.has(fresh.reason);
-      if (!transient) {
-        deps.cache.set(key, fresh);
-      }
-      attempt = fresh;
-    } else {
-      attempt = cached;
+    if (cached !== undefined) {
+      return cached;
     }
-    return attempt;
+
+    let active = inflight.get(key);
+    if (active === undefined) {
+      const controller = new AbortController();
+      active = {
+        controller,
+        waiters: 1,
+        promise: (async () => {
+          let fresh: RewriteAttempt;
+          try {
+            fresh = interpret(await deps.runRewrite(command, controller.signal));
+          } catch {
+            // gates-allow: 子进程没起来按 original 结果继续走缓存与统计，return 会跳过那段
+            fresh = { kind: "original", reason: SPAWN_FAILED };
+          }
+          const transient = fresh.kind === "original" && TRANSIENT_REASONS.has(fresh.reason);
+          if (!transient) {
+            deps.cache.set(key, fresh);
+          }
+          inflight.delete(key);
+          return fresh;
+        })(),
+      };
+      inflight.set(key, active);
+    } else {
+      active.waiters += 1;
+    }
+
+    if (signal.aborted) {
+      active.waiters -= 1;
+      if (active.waiters === 0) {
+        active.controller.abort();
+      }
+      return abortedAttempt();
+    }
+
+    const { promise: abortPromise, resolve: resolveAbort } =
+      Promise.withResolvers<RewriteAttempt>();
+    const onAbort = (): void => {
+      resolveAbort(abortedAttempt());
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
+
+    try {
+      return await Promise.race([active.promise, abortPromise]);
+    } finally {
+      signal.removeEventListener("abort", onAbort);
+      active.waiters -= 1;
+      if (active.waiters === 0) {
+        active.controller.abort();
+      }
+    }
   };
 }

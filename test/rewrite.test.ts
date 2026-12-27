@@ -1,8 +1,7 @@
-// lib/rewrite.ts 单测：退出码协议（0/3 改写、1 无改写、2 deny、其余原样）+ 结论缓存 + cwd 进 key。
+// lib/rewrite.ts 测试退出码协议、改写结论缓存和工作目录隔离。
 //
-// 退出码是这一层唯一的真相：`rtk rewrite` 用退出码表达「有没有等价改写」，用 stdout 表达
-// 「改写是什么」。rc=2 且有说明时由 attempt.message 携带；无说明时仍只记 denied，是否放行
-// 由宿主审批边界决定。
+// `rtk rewrite` 用退出码表达改写状态，用 stdout 承载改写命令。rc=2 且有说明时由
+// attempt.message 携带；无说明时仍只记录 denied，是否放行由宿主审批边界决定。
 import { describe, it } from "vitest";
 import assert from "node:assert/strict";
 import { createRewriter } from "../lib/rewrite.ts";
@@ -27,11 +26,13 @@ const REWRITTEN_CARGO_TEST = "rtk cargo test";
 function harness(
   results: readonly FakeResult[],
   cwd = "/tmp/proj",
+  binaryKey?: () => string,
 ): { calls: string[]; rewrite: (command: string) => Promise<unknown> } {
   const calls: string[] = [];
   let cursor = 0;
   const rewriter = createRewriter({
     cwd,
+    binaryKey,
     runRewrite: async (command) => {
       calls.push(command);
       const next = results[cursor];
@@ -161,8 +162,151 @@ describe("缓存", () => {
     assert.equal(testHarness.calls.length, 1);
   });
 
+  it("同一键的并发调用只执行一次改写", async () => {
+    let calls = 0;
+    let resolveRewrite: ((result: { exitCode: number; stdout: string }) => void) | undefined;
+    // oxlint-disable-next-line promise/avoid-new -- 测试需要手动控制首个改写的完成时机。
+    const pending = new Promise<{ exitCode: number | null; stdout: string }>((resolve) => {
+      resolveRewrite = resolve;
+    });
+    const rewriter = createRewriter({
+      cwd: "/tmp/proj",
+      binaryKey: () => "rtk 1.4.0",
+      runRewrite: async () => {
+        calls += 1;
+        return pending;
+      },
+      cache: createRewriteCache(8),
+    });
+    const { signal } = new AbortController();
+    const first = rewriter(CARGO_TEST, signal);
+    const second = rewriter(CARGO_TEST, signal);
+    resolveRewrite?.({ exitCode: 3, stdout: REWRITTEN_CARGO_TEST });
+    const [firstResult, secondResult] = await Promise.all([first, second]);
+
+    assert.equal(calls, 1);
+    assert.deepEqual(firstResult, { kind: "rewritten", command: REWRITTEN_CARGO_TEST });
+    assert.deepEqual(secondResult, firstResult);
+  });
+
+  it("一个等待者取消时，不终止另一个等待者共享的改写", async () => {
+    let calls = 0;
+    let resolveRewrite: ((result: { exitCode: number | null; stdout: string }) => void) | undefined;
+    const spawnSignals: AbortSignal[] = [];
+    // oxlint-disable-next-line promise/avoid-new -- 测试需要手动控制首个改写的完成时机。
+    const pending = new Promise<{ exitCode: number | null; stdout: string }>((resolve) => {
+      resolveRewrite = resolve;
+    });
+    const rewriter = createRewriter({
+      cwd: "/tmp/proj",
+      binaryKey: () => "rtk 1.4.0",
+      runRewrite: async (_command, signal) => {
+        calls += 1;
+        spawnSignals.push(signal);
+        return pending;
+      },
+      cache: createRewriteCache(8),
+    });
+    const firstController = new AbortController();
+    const secondController = new AbortController();
+    const first = rewriter(CARGO_TEST, firstController.signal);
+    const second = rewriter(CARGO_TEST, secondController.signal);
+
+    firstController.abort();
+    const firstResult = await first;
+    assert.deepEqual(firstResult, { kind: "original", reason: "timeout" });
+    assert.equal(calls, 1);
+    assert.equal(spawnSignals[0]?.aborted, false);
+
+    const alreadyAbortedController = new AbortController();
+    alreadyAbortedController.abort();
+    const alreadyAbortedResult = await rewriter(CARGO_TEST, alreadyAbortedController.signal);
+    assert.deepEqual(alreadyAbortedResult, { kind: "original", reason: "timeout" });
+
+    resolveRewrite?.({ exitCode: 3, stdout: REWRITTEN_CARGO_TEST });
+    const secondResult = await second;
+    assert.deepEqual(secondResult, {
+      kind: "rewritten",
+      command: REWRITTEN_CARGO_TEST,
+    });
+  });
+
+  it("所有等待者取消后才终止共享改写", async () => {
+    let resolveRewrite: ((result: { exitCode: number | null; stdout: string }) => void) | undefined;
+    const spawnSignals: AbortSignal[] = [];
+    // oxlint-disable-next-line promise/avoid-new -- 测试需要手动控制改写的完成时机。
+    const pending = new Promise<{ exitCode: number | null; stdout: string }>((resolve) => {
+      resolveRewrite = resolve;
+    });
+    const rewriter = createRewriter({
+      cwd: "/tmp/proj",
+      binaryKey: () => "rtk 1.4.0",
+      runRewrite: async (_command, signal) => {
+        spawnSignals.push(signal);
+        return pending;
+      },
+      cache: createRewriteCache(8),
+    });
+    const firstController = new AbortController();
+    const secondController = new AbortController();
+    const first = rewriter(CARGO_TEST, firstController.signal);
+    const second = rewriter(CARGO_TEST, secondController.signal);
+
+    firstController.abort();
+    secondController.abort();
+    const [firstResult, secondResult] = await Promise.all([first, second]);
+
+    assert.deepEqual(firstResult, { kind: "original", reason: "timeout" });
+    assert.deepEqual(secondResult, { kind: "original", reason: "timeout" });
+    assert.equal(spawnSignals[0]?.aborted, true);
+    resolveRewrite?.({ exitCode: null, stdout: "" });
+  });
+
+  it("进入并发合并前已经取消的调用立即超时并终止新建的改写", async () => {
+    const spawnSignals: AbortSignal[] = [];
+    const rewriter = createRewriter({
+      cwd: "/tmp/proj",
+      binaryKey: () => "rtk 1.4.0",
+      runRewrite: async (_command, signal) => {
+        spawnSignals.push(signal);
+        return { exitCode: null, stdout: "" };
+      },
+      cache: createRewriteCache(8),
+    });
+    const controller = new AbortController();
+    controller.abort();
+
+    const result = await rewriter(CARGO_TEST, controller.signal);
+
+    assert.deepEqual(result, { kind: "original", reason: "timeout" });
+    assert.equal(spawnSignals[0]?.aborted, true);
+  });
+
+  it("二进制标识变化后不复用旧缓存", async () => {
+    const calls: string[] = [];
+    const cache = createRewriteCache(8);
+    const make = (version: string): ReturnType<typeof createRewriter> =>
+      createRewriter({
+        cwd: "/tmp/proj",
+        binaryKey: () => version,
+        runRewrite: async () => {
+          calls.push(version);
+          return { exitCode: 3, stdout: REWRITTEN_CARGO_TEST };
+        },
+        cache,
+      });
+    const firstVersion = make("rtk 1.3.0");
+    const secondVersion = make("rtk 1.4.0");
+
+    await firstVersion(CARGO_TEST, new AbortController().signal);
+    await secondVersion(CARGO_TEST, new AbortController().signal);
+    await firstVersion(CARGO_TEST, new AbortController().signal);
+
+    assert.deepEqual(calls, ["rtk 1.3.0", "rtk 1.4.0"]);
+  });
+
   it("超时与 spawn 失败不进缓存（属环境瞬时态）", async () => {
-    // 一次抖动不该让该命令在整个会话里都拿不到改写：这两条结论不写缓存，下次重试。
+    // 超时和进程启动失败属于瞬时环境问题，不缓存为确定性改写结论，后续调用可以重试。
     const testHarness = harness([
       { exitCode: null, stdout: "" },
       { exitCode: 3, stdout: REWRITTEN_CARGO_TEST },
@@ -184,10 +328,7 @@ describe("缓存", () => {
 
 describe("缓存 key 含 cwd", () => {
   it("同一条命令在两个仓各 spawn 一次，结论不互相污染", async () => {
-    // 实测（/tmp/cwdtest）：proj/.claude/settings.json 里 deny 了 `cargo test` 时，
-    //   cd proj  && rtk rewrite 'cargo test' → rc=2（无输出）
-    //   cd other && rtk rewrite 'cargo test' → rc=3 REWRITTEN_CARGO_TEST
-    // 退出码是 cwd 的函数，所以它们必须是两个缓存条目。
+    // 改写结果可能受当前工作目录中的配置影响，因此不同工作目录必须使用独立缓存条目。
     const cache = createRewriteCache(8);
     const calls: string[] = [];
     const make = (
@@ -215,7 +356,7 @@ describe("缓存 key 含 cwd", () => {
       kind: "rewritten",
       command: REWRITTEN_CARGO_TEST,
     });
-    // 回到被 deny 的仓再问一次：必须仍是它自己的结论，不能被另一个仓的改写覆盖。
+    // 切回原工作目录后，应继续使用该目录对应的缓存结论。
     assert.deepEqual(await denied(CARGO_TEST, signal), {
       kind: "original",
       reason: "denied",
