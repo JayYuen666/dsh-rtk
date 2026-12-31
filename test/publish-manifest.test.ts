@@ -243,7 +243,7 @@ describe("宿主依赖的版本形状（升级防线）", () => {
     const name = "@deepseek-ai/dsh-client-ui-primitives";
     assert.equal(
       manifest.peerDependencies?.[name],
-      "^0.4.0-rc.1",
+      "^0.4.1-alpha.1",
       "primitives peer 范围应对齐当前宿主线 caret",
     );
     assert.equal(
@@ -253,8 +253,8 @@ describe("宿主依赖的版本形状（升级防线）", () => {
     );
     assert.equal(
       manifest.devDependencies?.[name],
-      "0.4.0-rc.1",
-      "构建与类型检查使用的精确钉版应保持 0.4.0-rc.1",
+      "0.4.1-alpha.1",
+      "构建与类型检查使用的精确钉版应保持 0.4.1-alpha.1",
     );
   });
 

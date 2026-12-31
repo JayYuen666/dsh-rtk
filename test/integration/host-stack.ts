@@ -644,13 +644,13 @@ async function mountShellRig(options: ShellRigOptions): Promise<ShellRig> {
       void 0;
     },
   });
-  await root.plugin(SystemPrompt);
-  await root.plugin(ToolRuntime);
+  await root.use(SystemPrompt);
+  await root.use(ToolRuntime);
   if (options.hostTarget !== undefined) {
     root.tools.setHosts(bindingRegistry(options.hostTarget));
   }
-  await root.plugin({ inject: nativeExecutorInject, apply: applyNativeExecutor });
-  await root.plugin({ inject: shellEnvInject, apply: applyShellEnv });
+  await root.use({ inject: nativeExecutorInject, apply: applyNativeExecutor });
+  await root.use({ inject: shellEnvInject, apply: applyShellEnv });
   root.provide("subprocess", options.subprocess);
   root.provide("workingDirectory", {
     ensure: (agent?: unknown): Promise<string> => options.ensure(agent),
@@ -660,7 +660,7 @@ async function mountShellRig(options: ShellRigOptions): Promise<ShellRig> {
   if (options.sandboxPolicy !== undefined) {
     root.provide("sandboxPolicy", options.sandboxPolicy);
   }
-  await root.plugin(
+  await root.use(
     ScriptedShell,
     options.onExecute === undefined
       ? { reply: options.reply }
@@ -670,9 +670,9 @@ async function mountShellRig(options: ShellRigOptions): Promise<ShellRig> {
   if (shell === undefined) {
     throw new Error("真装配没有装上 shell 服务");
   }
-  await root.plugin({ inject: toolBashInject, apply: applyToolBash });
+  await root.use({ inject: toolBashInject, apply: applyToolBash });
   const innerRef: { current?: CordisContext | undefined } = {};
-  await root.plugin(
+  await root.use(
     Object.assign(
       (ctx: CordisContext, _config: unknown) => {
         innerRef.current = ctx;
@@ -912,7 +912,7 @@ export async function startPrefixHost(overrides: PrefixHostOverrides = {}): Prom
       logger: undefined,
     }) as unknown as PrefixContext;
   // type-escape: rig.inner.plugin 的返回是 cordis 的 fiber 句柄，测试只要 dispose 与 thenable 两位
-  const prefixFiber = rig.inner.plugin(
+  const prefixFiber = rig.inner.use(
     Object.assign(
       (child: CordisContext) => {
         installPrefixShadow(facadeOf(child), pluginOptions, deps);
@@ -1170,9 +1170,9 @@ async function mountPipeRig(
       void 0;
     },
   });
-  await root.plugin(SystemPrompt);
-  await root.plugin(ToolRuntime);
-  await root.plugin({ inject: nativeExecutorInject, apply: applyNativeExecutor });
+  await root.use(SystemPrompt);
+  await root.use(ToolRuntime);
+  await root.use({ inject: nativeExecutorInject, apply: applyNativeExecutor });
   root.provide("subprocess", subprocess);
   root.provide("workingDirectory", {
     ensure: async (): Promise<string> => process.cwd(),
@@ -1180,7 +1180,7 @@ async function mountPipeRig(
     change: async (): Promise<string> => process.cwd(),
   });
   const innerRef: { current?: CordisContext | undefined } = {};
-  await root.plugin(
+  await root.use(
     Object.assign(
       (ctx: CordisContext, _config: unknown) => {
         innerRef.current = ctx;

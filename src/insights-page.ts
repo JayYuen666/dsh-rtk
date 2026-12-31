@@ -25,24 +25,20 @@ import {
   kpiRowsOf,
   lastEventLineOf,
   rangeKeyOf,
-  SCOPES,
   recentTitleKeyOf,
   requestOf,
   rtkSelfLinesOf,
-  scopeKeyOf,
   shownStateOf,
   savingsValuesOf,
   suggestionLinesOf,
   withForm,
   withGranularity,
   withRange,
-  withScope,
 } from "../lib/insights-page-logic.ts";
 import type {
   Granularity,
   KpiDelta,
   RangeDays,
-  Scope,
   ViewState,
   ViewStateInput,
 } from "../lib/insights-page-logic.ts";
@@ -544,12 +540,10 @@ function PageHeader(props: {
 function TimeFilterBar(props: {
   readonly t: Translate;
   readonly state: ViewState;
-  readonly scopeUnavailable: boolean;
   readonly onRange: (rangeDays: RangeDays) => void;
   readonly onGranularity: (granularity: Granularity) => void;
-  readonly onScope: (scope: Scope) => void;
 }): ReactNode {
-  const { t, state, scopeUnavailable, onRange, onGranularity, onScope } = props;
+  const { t, state, onRange, onGranularity } = props;
   const labelClassName = "rtkc-timebar-label";
   return createElement(
     "div",
@@ -572,28 +566,6 @@ function TimeFilterBar(props: {
         label: t(granularityKeyOf(granularity)),
       })),
       onChange: onGranularity,
-    }),
-    createElement(
-      "label",
-      {
-        className: labelClassName,
-        ...(scopeUnavailable ? { title: t("scopeProjectUnavailable") } : {}),
-      },
-      t("scopeLabel"),
-    ),
-    createElement(Segmented, {
-      ariaLabel: t("scopeLabel"),
-      options: SCOPES.map((scope) => ({
-        value: scope,
-        label: t(scopeKeyOf(scope)),
-      })),
-      value: state.scope,
-      onChange: (value) => {
-        /* v8 ignore next -- Segmented 只由固定的 SCOPES 选项触发；非法值没有可达控件。 */
-        if (value === "all" || value === "project") {
-          onScope(value);
-        }
-      },
     }),
   );
 }
@@ -674,15 +646,11 @@ export function InsightsPage(props: {
   const timeFilter = createElement(TimeFilterBar, {
     t,
     state,
-    scopeUnavailable: response?.project?.available === false,
     onRange: (rangeDays) => {
       setState((prev) => withRange(prev, rangeDays));
     },
     onGranularity: (granularity) => {
       setState((prev) => withGranularity(prev, granularity));
-    },
-    onScope: (scope) => {
-      setState((prev) => withScope(prev, scope));
     },
   });
 

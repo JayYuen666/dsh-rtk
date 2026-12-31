@@ -42,9 +42,6 @@ import {
   recentTitleKeyOf,
   requestOf,
   rtkSelfLinesOf,
-  SCOPES,
-  scopeKeyOf,
-  withScope,
   savedValuesOf,
   savingsValuesOf,
   showCoverage,
@@ -116,13 +113,11 @@ describe("页面状态", () => {
       form: "prefix",
       rangeDays: 7,
       granularity: "day",
-      scope: "all",
     });
     assert.deepEqual(requestOf(INITIAL_STATE), {
       form: "prefix",
       rangeDays: 7,
       granularity: "day",
-      scope: "all",
     });
   });
 
@@ -132,14 +127,12 @@ describe("页面状态", () => {
       form: "prefix",
       rangeDays: 30,
       granularity: "week",
-      scope: "all",
     });
     // 切换统计形态时保留时间窗口和粒度，避免页面参数被意外重置。
     assert.deepEqual(requestOf(withForm(wide, "pipe")), {
       form: "pipe",
       rangeDays: 30,
       granularity: "week",
-      scope: "all",
     });
   });
 
@@ -149,20 +142,17 @@ describe("页面状态", () => {
       form: "prefix",
       rangeDays: 7,
       granularity: "day",
-      scope: "all",
     });
     // 控件已经是 30 天，但内容还是 7 天那份；否则图会先按 30 天补零，等回执到再重画。
     assert.deepEqual(shown, {
       form: "prefix",
       rangeDays: 7,
       granularity: "day",
-      scope: "all",
     });
     assert.deepEqual(requestOf(requested), {
       form: "prefix",
       rangeDays: 30,
       granularity: "day",
-      scope: "all",
     });
   });
 
@@ -171,35 +161,26 @@ describe("页面状态", () => {
     assert.deepEqual(shownStateOf(requested, undefined), requested);
   });
 
-  it("项目范围只改 scope；旧状态和旧回执缺字段时按 all 保持", () => {
-    assert.deepEqual([...SCOPES], ["all", "project"]);
-    const switched = withScope(INITIAL_STATE, "project");
-    assert.equal(switched.scope, "project");
-    assert.deepEqual(requestOf(switched), {
-      form: "prefix",
-      rangeDays: 7,
-      granularity: "day",
-      scope: "project",
-    });
-    assert.equal(scopeKeyOf("all"), "scopeAll");
-    assert.equal(scopeKeyOf("project"), "scopeProject");
-
+  it("请求不带 scope 位：页面固定走全局口径，旧状态或回执里的 scope 不会被转发", () => {
     const legacyState = {
       form: "pipe" as const,
       rangeDays: 30 as const,
       granularity: "month" as const,
+      scope: "project",
     };
     assert.deepEqual(requestOf(legacyState), {
-      ...legacyState,
-      scope: "all",
-    });
-    const shown = shownStateOf(legacyState, {
       form: "pipe",
       rangeDays: 30,
       granularity: "month",
     });
-    assert.equal(shown.scope, "all");
-    assert.equal(requestOf(shown).scope, "all");
+    const legacyResponse = {
+      form: "pipe" as const,
+      rangeDays: 30 as const,
+      granularity: "month" as const,
+      scope: "project" as const,
+    };
+    const shown = shownStateOf(legacyState, legacyResponse);
+    assert.equal("scope" in shown, false);
   });
 
   it("最近失败时间截到分钟，避免把秒和时区直接铺给用户", () => {

@@ -9,7 +9,6 @@ import type {
   InsightsForm,
   InsightsRequest,
   InsightsResponse,
-  InsightsScope,
   LastEvent,
   SeriesPoint,
   StatsOverview,
@@ -46,28 +45,21 @@ export const RANGE_DAYS = [7, 30, 90] as const;
 export type RangeDays = (typeof RANGE_DAYS)[number];
 export const GRANULARITIES = ["day", "week", "month"] as const;
 export type Granularity = (typeof GRANULARITIES)[number];
-export const SCOPES = ["all", "project"] as const;
-export type Scope = (typeof SCOPES)[number];
 
-/** 页面状态的旧形态：scope 是后加字段，旧夹具或持久化状态可以省略。 */
+/** 页面状态：一次请求的三个位（页面位置只由这三位决定）。 */
 export interface ViewStateInput {
   readonly form: InsightsForm;
   readonly rangeDays: RangeDays;
   readonly granularity: Granularity;
-  readonly scope?: Scope;
 }
 
-/** 页面状态：一次请求的五个位（页面位置只由这五位决定）。 */
-export interface ViewState extends ViewStateInput {
-  readonly scope: Scope;
-}
+export type ViewState = ViewStateInput;
 
-/** 首屏：改写形态 + 7 天 + 按日 + 全部项目。 */
+/** 首屏：改写形态 + 7 天 + 按日。 */
 export const INITIAL_STATE: ViewState = {
   form: "prefix",
   rangeDays: 7,
   granularity: "day",
-  scope: "all",
 };
 
 /** 页面内容的状态：有回执时以回执自己的三位为准。
@@ -78,22 +70,19 @@ export const INITIAL_STATE: ViewState = {
  */
 export function shownStateOf(
   state: ViewStateInput,
-  response: Pick<InsightsResponse, "form" | "rangeDays" | "granularity" | "scope"> | undefined,
+  response: Pick<InsightsResponse, "form" | "rangeDays" | "granularity"> | undefined,
 ): ViewState {
-  const fallbackScope = state.scope ?? "all";
   if (response === undefined) {
     return {
       form: state.form,
       rangeDays: state.rangeDays,
       granularity: state.granularity,
-      scope: fallbackScope,
     };
   }
   return {
     form: response.form,
     rangeDays: response.rangeDays,
     granularity: response.granularity,
-    scope: response.scope ?? fallbackScope,
   };
 }
 
@@ -103,7 +92,6 @@ export function requestOf(state: ViewStateInput): InsightsRequest {
     form: state.form,
     rangeDays: state.rangeDays,
     granularity: state.granularity,
-    scope: state.scope ?? "all",
   };
 }
 
@@ -120,15 +108,6 @@ export function withRange(state: ViewState, rangeDays: RangeDays): ViewState {
 /** 换粒度。 */
 export function withGranularity(state: ViewState, granularity: Granularity): ViewState {
   return { ...state, granularity };
-}
-
-/** 换项目范围。路径由宿主解析，客户端不能提交任意目录。 */
-export function withScope(state: ViewState, scope: InsightsScope): ViewState {
-  return { ...state, scope };
-}
-
-export function scopeKeyOf(scope: Scope): "scopeAll" | "scopeProject" {
-  return scope === "project" ? "scopeProject" : "scopeAll";
 }
 
 /** 图形态：稀疏（有节省的天少于 3 天）退回纯柱，不画假折线。 */

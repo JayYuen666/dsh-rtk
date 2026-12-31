@@ -151,14 +151,14 @@ describe("真 AgentLoop 里的遮蔽层", () => {
       });
       await mountAgentLoopTestDependencies(ctx, { workingDirectory: true });
       ctx.provide("subprocess", fake.subprocess);
-      await ctx.plugin({ inject: shellEnvInject, apply: applyShellEnv });
-      await ctx.plugin(ScriptedShell, {
+      await ctx.use({ inject: shellEnvInject, apply: applyShellEnv });
+      await ctx.use(ScriptedShell, {
         reply: (): unknown => ({ kind: "foreground", exitCode: 0, stdout: { text: SHELL_STDOUT } }),
       });
-      await ctx.plugin({ inject: toolBashInject, apply: applyToolBash });
+      await ctx.use({ inject: toolBashInject, apply: applyToolBash });
       // type-escape: ctx.get 的官方返回面是服务接口，这里要读的是脚本壳自己记下的命令清单
       const shell = ctx.get("shell") as unknown as { readonly received: string[] };
-      await ctx.plugin(rtkPlugin, { enabled: true, enabledForms: ["prefix"] });
+      await ctx.use(rtkPlugin, { enabled: true, enabledForms: ["prefix"] });
       const harness = await mountAgentLoopTestHarness(ctx);
       const agent = await harness.create(
         SESSION_ID as SessionId,

@@ -1,6 +1,6 @@
 // dsh-rtk 真 Loader 装载回路 —— 走宿主真实的 ES 模块命名空间入口，而不是 ctx.plugin。
 //
-// 为什么单独一条：cordis 的 `ctx.plugin({ inject, apply })` 直接吃我们给的命名空间，
+// 为什么单独一条：cordis 的 `ctx.use({ inject, apply })` 直接吃我们给的命名空间，
 // 永远不经过 `Loader.unwrapExports`；而本包真实的上载入入口是 ESM 命名空间导出
 // （host.ts 顶层 export `inject`/`Config`/`apply`，另有一个带 inject 的 default）。
 // 上游 postmortem 0001 记的正是「default 一旦赢掉命名空间，inject 跟着没，apply 里读服务
@@ -93,21 +93,21 @@ async function loadRtk(dataDir: string): Promise<Loaded> {
     },
   });
   ctx.baseUrl = `${pathToFileURL(path.resolve(import.meta.dirname, "../..")).href}/`;
-  await ctx.plugin(Loader);
+  await ctx.use(Loader);
   // SystemPrompt 的 `sessionProjections` 注入必须先有着落，否则 fiber 停在 PENDING。
   ctx.provide("sessionProjections", {
     register: (): (() => void) => () => {
       void 0;
     },
   });
-  await ctx.plugin(SystemPrompt, {});
-  await ctx.plugin(ToolRuntime, {});
-  await ctx.plugin({ inject: nativeExecutorInject, apply: applyNativeExecutor });
-  await ctx.plugin({ inject: shellEnvInject, apply: applyShellEnv });
-  await ctx.plugin(ScriptedShell, {
+  await ctx.use(SystemPrompt, {});
+  await ctx.use(ToolRuntime, {});
+  await ctx.use({ inject: nativeExecutorInject, apply: applyNativeExecutor });
+  await ctx.use({ inject: shellEnvInject, apply: applyShellEnv });
+  await ctx.use(ScriptedShell, {
     reply: (): unknown => ({ kind: "foreground", exitCode: 0, stdout: { text: "ok" } }),
   });
-  await ctx.plugin({ inject: toolBashInject, apply: applyToolBash });
+  await ctx.use({ inject: toolBashInject, apply: applyToolBash });
 
   const configureCalls: unknown[] = [];
   ctx.provide("settings", settingsStub(configureCalls));

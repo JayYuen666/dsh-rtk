@@ -993,8 +993,9 @@ describe("apply 的装配动作", () => {
       tools: {
         get: (name: string): unknown => (name === "run_code" ? runCode : undefined),
         // 模拟 PTC 根内部的 registrations：公开 get 只有 run_code，原始注册仍有 bash；
-        // agent 注册 shadow 之后，registered 必须解析到 shadow，装完自检才会通过。
-        registered: (name: string): unknown => (name === "bash" ? (shadow ?? bashTool) : undefined),
+        // agent 注册 shadow 之后，getRegistration 必须解析到 shadow，装完自检才会通过。
+        getRegistration: (name: string): unknown =>
+          name === "bash" ? (shadow ?? bashTool) : undefined,
       },
       get: (name: string): unknown =>
         name === "agents" ? { list: () => [agent] } : host.get(name),

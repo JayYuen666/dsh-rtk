@@ -119,7 +119,7 @@ describe("工具探测的降级", () => {
     assert.equal(found, 42);
   });
 
-  it("公开 get 只有 run_code 时回退到原始注册解析器，公开 getRegistered 优先", () => {
+  it("公开 get 只有 run_code 时回退到原始注册解析器，公开 getRegistration 优先", () => {
     const agent = { id: "a" } as never;
     const raw = { name: "bash" };
     const preferred = { name: "preferred" };
@@ -130,21 +130,28 @@ describe("工具探测的降级", () => {
       registered: (name: string): unknown => (name === "bash" ? raw : undefined),
     } as unknown as Raw;
     assert.equal(toolRegisteredOrUndefined(fallback, "bash", agent), raw);
-    // type-escape: 同上，这一份额外造公开 getRegistered，验优先级
+    // type-escape: 同上，这一份额外造公开 getRegistration，验优先级
     const withPublic = {
       get: (): undefined => undefined,
-      getRegistered: (): unknown => preferred,
+      getRegistration: (): unknown => preferred,
       registered: (): unknown => raw,
     } as unknown as Raw;
     assert.equal(toolRegisteredOrUndefined(withPublic, "bash", agent), preferred);
 
-    // type-escape: 公开解析器存在但对该作用域给不出结果时，要落回私有 registered
+    // type-escape: 公开解析器存在但对该作用域给不出结果时，要落回旧私有 registered
     const fallsThrough = {
       get: (): undefined => undefined,
-      getRegistered: (): undefined => undefined,
+      getRegistration: (): undefined => undefined,
       registered: (name: string): unknown => (name === "bash" ? raw : undefined),
     } as unknown as Raw;
     assert.equal(toolRegisteredOrUndefined(fallsThrough, "bash", agent), raw);
+
+    // type-escape: 旧宿主没有公开 getRegistration 时，仍可走私有 getRegistered
+    const legacy = {
+      get: (): undefined => undefined,
+      getRegistered: (): unknown => preferred,
+    } as unknown as Raw;
+    assert.equal(toolRegisteredOrUndefined(legacy, "bash", agent), preferred);
   });
 });
 

@@ -13,7 +13,7 @@ import { apply } from "../src/client-entry.ts";
 import { CommandTable } from "../src/insights-tables.ts";
 import { cardStore, mutateCardFields } from "../lib/card-logic.ts";
 import type { CardFieldOperation, CardSnapshot, SettingScope } from "../lib/card-logic.ts";
-import type { InsightsResponse, StatsOverview } from "../lib/insights-shape.ts";
+import type { InsightsRequest, InsightsResponse, StatsOverview } from "../lib/insights-shape.ts";
 import type { StatsStatus } from "../lib/stats-shape.ts";
 import { localDayKey } from "../lib/time-buckets.ts";
 import { zeroFillSeries } from "../lib/insights-view.ts";
@@ -1337,61 +1337,22 @@ describe("client entry DOM", () => {
       expect(calls).toContain("pipe:7:day");
     });
 
-    it("项目范围切换携带枚举，且项目不可用时显示确定原因和最近失败表", async () => {
+    it("页面不渲染项目范围控件，请求对象不带 scope", async () => {
       const scope = makeScope(snap());
       const { slots } = captureSlots(scope);
-      const scopes: string[] = [];
+      const requests: InsightsRequest[] = [];
       const reader = readerOf({
         insights: async (request) => {
-          scopes.push(request.scope ?? "all");
-          if (request.scope === "project") {
-            const zeroTotals = Object.fromEntries(
-              Object.keys(response().totals).map((key) => [key, 0]),
-            ) as InsightsResponse["totals"];
-            return response({
-              scope: "project",
-              project: {
-                scope: "project",
-                available: false,
-                reason: "working-directory-unavailable",
-              },
-              totals: zeroTotals,
-              dataStart: null,
-              availability: {
-                prefix: "missing",
-                pipe: "ok",
-                reasons: ["projectScopeUnavailable"],
-              },
-              rtkSelf: {
-                parseFailures: 0,
-                recovered: 0,
-                oversized: 0,
-                recallEntries: 0,
-                recallBytes: 0,
-                recallEvents: 0,
-                recallTokens: 0,
-              },
-            });
-          }
+          requests.push(request);
           return response();
         },
       });
       await render(React.createElement(slot(slots, "main").component, { t, reader }));
       await flush();
 
-      const projectButton = [...host.querySelectorAll("button")].find((button) =>
-        button.textContent.includes(t("scopeProject")),
-      );
-
-      expect(projectButton).toBeDefined();
-
-      click(projectButton ?? null);
-      await flush();
-
-      expect(scopes).toStrictEqual(["all", "project"]);
-      expect(host.textContent).toContain(t("recentFailuresTitle"));
-      expect(host.textContent).toContain(t("recentFailuresEmpty"));
-      expect(host.textContent).toContain(t("availProjectScopeUnavailable"));
+      expect(requests.length).toBeGreaterThan(0);
+      expect("scope" in (requests[0] ?? {})).toBe(false);
+      expect(host.textContent).not.toContain("项目范围");
     });
 
     it("窗口与粒度的下拉真的改成新状态并重新请求", async () => {

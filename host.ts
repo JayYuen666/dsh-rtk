@@ -167,12 +167,14 @@ function resolveHostProjectDirectory(host: {
  * `include:tool-bash` 是 disabled）。所以遮蔽层取定义时必须把当前 agent 传进来，
  * 缺了它恒取不到、整层静默失效。类型上留成必填，正是为了让「忘了传」在编译期就红。
  *
- * PTC 根在同一作用域里只公开 `run_code`，`get()` 不会返回 `bash`。原始注册面由
- * {@link toolRegisteredOrUndefined} 单独探测；它不在这份公开接口里，也不改变本类型
- * 「只取公开 `get`」的边界。
+ * PTC 根在同一作用域里只公开 `run_code`，`get()` 不会返回 `bash`。0.4 起宿主公开
+ * `getRegistration(name, scope)` 返回 per-scope 原始注册；旧宿主没有它时由
+ * {@link toolRegisteredOrUndefined} 回退探测私有解析面。
  */
 export interface ToolsFace {
   readonly get: (name: string, scope?: Agent) => unknown;
+  /** 0.4 起公开的 per-scope 注册解析面；缺省时回退到旧私有解析器。 */
+  readonly getRegistration?: (name: string, scope?: Agent) => unknown;
 }
 
 /**
@@ -199,20 +201,18 @@ export function toolOrUndefined(tools: ToolsFace, name: string, agent: Agent): u
 }
 
 /**
- * 宿主 `ToolsService` 的**未公开** per-scope 注册解析面。
+ * 宿主 `ToolsService` 的 per-scope 注册解析面。
  *
  * PTC 根把 `get()` 投影成只有 `run_code`，但 preset 里的 `bash` 仍是一份注册：它就在
  * `ToolsService.registrations` 里，PTC 的 `bindingEntries` 也把它当绑定来源。dsh-rtk
  * 要遮蔽 bash 就必须拿到这份原始定义，而公开的 `get()` 在 PTC 下永远拿不到它。
  *
- * 0.2.3-alpha.3 的已发布 `@deepseek-ai/dsh-tools/lib/index.js` 里，`ToolsService.prototype`
- * 仍有 `registered(name, scope)`；`registrations.get` 也是
- * `(name, scope) => this.registered(name, scope)`。两个名字都是 TypeScript private、不是
- * `#private`，所以运行期可读。这里只把它当**兼容桥**：宿主将来若公开
- * `getRegistered`，优先走公开面；两个名字都没有时返回 undefined，让调用方回到原有降级，
- * 不把插件打成装配失败。
+ * 0.4 起宿主公开 `getRegistration(name, scope)`；更早的宿主没有这个公开方法，运行期只有
+ * 私有 `registered(name, scope)` / `getRegistered(name, scope)`（TypeScript private、不是
+ * `#private`）。这里按公开面优先、旧私有面回退的顺序探测；都没有时返回 undefined，让调用方
+ * 回到既有降级，不把插件打成装配失败。
  */
-const RAW_TOOL_RESOLVERS = ["getRegistered", "registered"] as const;
+const RAW_TOOL_RESOLVERS = ["getRegistration", "getRegistered", "registered"] as const;
 
 /**
  * 按 scope 取一枚**原始注册**，不经过 root 的入口投影。
@@ -221,8 +221,8 @@ const RAW_TOOL_RESOLVERS = ["getRegistered", "registered"] as const;
  * `run_code`；这个回答「这个 scope 实际注册了什么」，PTC 下仍有 `bash`。只给 prefix 的
  * 遮蔽层做能力探测，不参与工具调用本身。
  *
- * 用 `Reflect.get` 读方法名而不是把 `ToolsFace` 断言成另一个接口：`registered` /
- * `getRegistered` 不在公开类型里，运行期按名字探测才是这里真正想表达的事。
+ * 用 `Reflect.get` 读方法名而不是把 `ToolsFace` 断言成另一个接口：旧私有解析面不在公开
+ * 类型里，运行期按名字探测才是这里真正想表达的事。
  *
  * @param tools - 宿主工具服务面
  * @param name - 要查的注册名
@@ -453,7 +453,7 @@ export interface PrefixDeps {
    * 当前 agent 是 PTC 根时通知装配层一次。
    *
    * PTC 根的公开 `get()` 只返回 `run_code`。若连原始注册面也拿不到 bash（宿主没有
-   * `registered`/`getRegistered`，或这份注册被 restrict），prefix 才真正不可用；这不是
+   * `getRegistration` 与旧私有解析面，或这份注册被 restrict），prefix 才真正不可用；这不是
    * 普通缺失，Insights 必须把它显示成明确的降级原因。回调放在依赖面而不是配置面：
    * 它是装配期观察结果，不是用户配置。
    */
@@ -1074,8 +1074,9 @@ async function runShadowedBash(input: {
  * （win32 的 `.exe`/`.cmd`/裸名，POSIX 只看裸名）由 `lib/prefix-safety.ts` 的
  * `findOnPath` 按宿主平台处理。
  *
- * agent 的根是 PTC 时只暴露 `run_code`，没有 `bash` 可遮蔽。这一层不尝试绑定未公开的
- * 子调用面，而是明确跳过 prefix、保留 pipe，并通过警告与 Insights 原因码说明如何恢复。
+ * agent 的根是 PTC 时只暴露 `run_code`，没有 `bash` 可遮蔽。这一层优先经公开的
+ * `getRegistration(name, scope)` 取得 preset 的原始 bash 注册；拿不到时才明确跳过 prefix、
+ * 保留 pipe，并通过警告与 Insights 原因码说明如何恢复。
  *
  * **`forms` 与 `enabled` 都不在这条里**：层常驻，`execute` 每次现读
  * `forms().includes("prefix")`、`enabled()` 与 `supported()`。卡片改完形态后下一次工具调用
@@ -1157,7 +1158,7 @@ export function installPrefixShadow(
     const shell = resolveShellTool(ctx.tools, agent);
     if (shell === undefined) {
       // PTC 根的公开 `get()` 只返回 `run_code`；原始注册面若也拿不到 bash，才明确降级。
-      // 走到这里说明：要么宿主没有 `registered`/`getRegistered` 这个解析面，要么这份
+      // 走到这里说明：要么宿主没有 `getRegistration` 与旧私有解析面，要么这份
       // bash 被 `tools.restrict()` 隐藏了。两种情况下都不能盲写一个 shadow（那会丢掉
       // sandbox、审批、后台任务、spill 等治理），只播报并继续装 pipe。
       //

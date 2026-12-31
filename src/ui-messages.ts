@@ -129,10 +129,6 @@ export interface UiMessages {
   /** 两个下拉各自的无障碍名称：`<select>` 不能只有 `data-field`。 */
   readonly rangeLabel: string;
   readonly granularityLabel: string;
-  readonly scopeLabel: string;
-  readonly scopeAll: string;
-  readonly scopeProject: string;
-  readonly scopeProjectUnavailable: string;
   readonly recentFailuresTitle: string;
   readonly recentFailuresEmpty: string;
   readonly colTime: string;
@@ -405,10 +401,6 @@ export const UI_MESSAGES: MessagesCatalog<UiMessages> = {
     kpiSavings: "节省率",
     rangeLabel: "时间范围",
     granularityLabel: "粒度",
-    scopeLabel: "项目范围",
-    scopeAll: "全部项目",
-    scopeProject: "当前项目",
-    scopeProjectUnavailable: "当前宿主无法解析工作目录；项目作用域暂不可用，已返回空的项目级数据。",
     recentFailuresTitle: "最近失败明细",
     recentFailuresEmpty: "当前窗口没有失败明细。",
     colTime: "时间",
@@ -513,7 +505,7 @@ export const UI_MESSAGES: MessagesCatalog<UiMessages> = {
     availPrefixUnreadable: "dsh 的 rtk 账本存在但读不出来（权限、损坏，或另一个进程正占着它）。",
     availPrefixSchema: "dsh 的 rtk 账本形状不认识（rtk 大版本变了？）。",
     availPrefixPtc:
-      "当前 agent 使用 PTC 根，公开入口只有 run_code；没有可见的原始 bash 注册（宿主未提供注册解析器，或 bash 被 restrict）：prefix 未安装；pipe 仍可用。",
+      "当前 agent 使用 PTC 根，公开入口只有 run_code；没有可见的原始 bash 注册（bash 被 restrict，或当前宿主不提供注册解析面）：prefix 未安装；pipe 仍可用。",
     availPrefixOff:
       "命令改写已在设置里关闭：这个 host 不会改写命令，压缩（pipe）不受影响。要恢复改写，在设置卡里把「命令改写」档打开。",
     availPrefixUnmounted:
@@ -645,11 +637,6 @@ export const UI_MESSAGES: MessagesCatalog<UiMessages> = {
     kpiSavings: "Savings",
     rangeLabel: "Time range",
     granularityLabel: "Granularity",
-    scopeLabel: "Project scope",
-    scopeAll: "All projects",
-    scopeProject: "Current project",
-    scopeProjectUnavailable:
-      "The host could not resolve the working directory; project-scoped data is empty and all-project data is not substituted.",
     recentFailuresTitle: "Recent failures",
     recentFailuresEmpty: "No failure details in this window.",
     colTime: "Time",
@@ -763,7 +750,7 @@ export const UI_MESSAGES: MessagesCatalog<UiMessages> = {
       "The rtk ledger for dsh exists but cannot be read (permissions, corruption, or another process holding it).",
     availPrefixSchema: "The rtk ledger for dsh has an unrecognised shape (did rtk change majors?).",
     availPrefixPtc:
-      "This agent uses a PTC root whose only public entry is run_code; no raw bash registration is visible (the host exposes no registration resolver, or bash is restricted), so the prefix shadow is not installed; pipe remains available.",
+      "This agent uses a PTC root whose only public entry is run_code; no raw bash registration is visible (bash is restricted, or the host exposes no registration resolver), so the prefix shadow is not installed; pipe remains available.",
     availPrefixOff:
       "Command rewriting is turned off in settings: this host will not rewrite commands; compression (pipe) is unaffected. Turn the rewriting option back on in the settings card to restore it.",
     availPrefixUnmounted:

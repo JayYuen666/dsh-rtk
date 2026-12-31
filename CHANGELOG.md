@@ -4,6 +4,15 @@ All notable changes to this package are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.2.14
+
+### 宿主 `0.4.1-alpha.1` 适配与洞察项目范围控件移除
+
+#### Changed
+
+- **宿主线前移到 `0.4.1-alpha.1`。** `engines.dsh`、dsh 家族 peer 与精确 devDependencies 统一到 `0.4.1-alpha.1`，`@deepseek-ai/cordis` 到 `4.3.1-alpha.1`；测试装配改用 `ctx.use`，遮蔽层优先通过宿主公开的 `tools.getRegistration(name, scope)` 取得原始 bash 注册，旧宿主仍回退私有解析面。
+- **洞察页移除项目范围控件。** 插件自有的 `dsh_*` 日聚合表没有项目维度，项目范围只过滤 rtk 账本的三张表，导致切换后累计 KPI 与图表基本不变；页面改为始终请求全局视图，请求 schema 与服务端 `project` 分支保留以兼容旧客户端。
+
 ## 0.2.13
 
 ### 宿主 `0.4.0-rc.1` 与 rtk 1.4.0 契约修复
