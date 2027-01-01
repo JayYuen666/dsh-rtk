@@ -12,7 +12,7 @@
   <a href="https://github.com/JayYuen666/dsh-rtk/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/JayYuen666/dsh-rtk/ci.yml?branch=main&style=flat-square&label=ci" alt="ci" /></a>
   <img src="https://img.shields.io/badge/license-MIT-4c1?style=flat-square" alt="MIT" />
   <img src="https://img.shields.io/badge/node-%5E24.22.3%20%7C%7C%20%3E%3D26.13.1-4c1?style=flat-square&logo=nodedotjs&logoColor=white" alt="node" />
-  <img src="https://img.shields.io/badge/dsh-%5E0.4.1--alpha.1-658EFF?style=flat-square" alt="dsh" />
+  <img src="https://img.shields.io/badge/dsh-%5E0.4.1--alpha.2-658EFF?style=flat-square" alt="dsh" />
   <a href="https://github.com/deepseek-ai/deepseek-harness"><img src="https://img.shields.io/badge/powered_by_dsh-4D6BFE?style=flat-square&logo=deepseek&logoColor=white" alt="powered by dsh" /></a>
 </p>
 
@@ -50,8 +50,8 @@ dsh plugin --profile web add @jayyuen66/dsh-rtk
 撤除用 `dsh plugin --profile web remove @jayyuen66/dsh-rtk`。包在公共 npm 上，不需要凭据，也不需要 scoped registry 那行。
 
 - **Node.js `^24.22.3 || >=26.13.1`**（24.x 线为 24.22.3 及以上，或 26.13.1 及以上；纯 ESM；`engines.node` 与宿主 Node 支持范围一致，宿主能否启动仍由宿主自己的 `engines.node` 决定）。
-- **宿主 `dsh` 在 `^0.4.1-alpha.1` 这条线上。** 宿主只读 `engines.dsh`（`^0.4.1-alpha.1`）并**单独裁决**，预发布参与比较；窗口外的宿主需要风险授权 `dsh plugin --profile <p> allow-version <pkg>@<ver> --dsh-version <确切版本> --accept-risk`。支持窗口是滚动的：本包在发布时把窗口内的每个已发布宿主版本逐版取证，窗口滚动后重新取证，不把这一句里的版本号当长期承诺。
-- **`dependencies` 里没有 `@deepseek-ai/*`**（`test/publish-manifest.test.ts`）。运行期值导入的 Node 侧宿主服务包在 `devDependencies` 精确钉版，并在 `peerDependencies` 使用与 `engines.dsh` 相同的 caret 窗口。裸 `@deepseek-ai/dsh` 与 `@deepseek-ai/dsh-fs-patch` 不是插件代码的运行期值导入，因此不声明为 npm peer；`dsh-fs-patch` 仍作为开发/测试依赖保留。仅类型导入、仅测试使用的宿主包保留在 `devDependencies`；浏览器模块表供应的冻结客户端模块 `@deepseek-ai/dsh-client-ui-primitives/client` 的精确构建版本也留在 `devDependencies`，同时按同一 caret 窗口（`^0.4.1-alpha.1`）声明为**可选 peer**，客户端构建将其外置、由宿主供应冻结模块。`react` 与 `react-dom` 均为可选 peer：共享客户端 UI 与客户端集成测试会经 React DOM 渲染。产物由 `prepack` 重建，从不入库。
+- **宿主 `dsh` 在 `^0.4.1-alpha.2` 这条线上。** 宿主只读 `engines.dsh`（`^0.4.1-alpha.2`）并**单独裁决**，预发布参与比较；窗口外的宿主需要风险授权 `dsh plugin --profile <p> allow-version <pkg>@<ver> --dsh-version <确切版本> --accept-risk`。支持窗口是滚动的：本包在发布时把窗口内的每个已发布宿主版本逐版取证，窗口滚动后重新取证，不把这一句里的版本号当长期承诺。
+- **无状态 dsh 工具放 `dependencies`，共享实例宿主包留 `peerDependencies`，仅类型、测试或工具链需要的包留 `devDependencies`**（`test/publish-manifest.test.ts`）。无状态运行期工具为 `@deepseek-ai/schemastery`、`@deepseek-ai/dsh-typert-protocol`、`@deepseek-ai/dsh-home-paths`、`@deepseek-ai/dsh-output-retention` 与 `@deepseek-ai/dsh-util-values`，作为普通依赖安装；共享实例契约为 `@deepseek-ai/dsh-llm` 与 `@deepseek-ai/dsh-storage-domain`；裸 `@deepseek-ai/dsh` 不是运行期值导入，不列为 npm peer；`@deepseek-ai/dsh-fs-patch` 仍作为开发/测试依赖保留。浏览器模块表供应的冻结客户端模块 `@deepseek-ai/dsh-client-ui-primitives/client` 的精确构建版本留在 `devDependencies`，同时按同一 caret 窗口（`^0.4.1-alpha.2`）声明为**可选 peer**，客户端构建将其外置、由宿主供应冻结模块。`react` 与 `react-dom` 均为可选 peer：共享客户端 UI 与客户端集成测试会经 React DOM 渲染。产物由 `prepack` 重建，从不入库。
 - **`PATH` 上要有 `rtk >= 1.4.0`。** 这是 npm 之外唯一的运行时依赖：macOS/Linux 用 `brew install rtk`，Windows 用 `winget install rtk-ai.rtk`。没有它插件照常装载，所有压缩路径 fail-open。CI 对 rtk 1.4.0 跑真实 CLI 回路。
 
 ## <img src="https://api.iconify.design/lucide/circle-check.svg?color=%23658EFF&height=22" height="22" width="22" align="absmiddle" alt="" /> 验证它真的生效了
@@ -71,7 +71,7 @@ dsh plugin --profile web add @jayyuen66/dsh-rtk
 
 ## <img src="https://api.iconify.design/lucide/plug.svg?color=%23658EFF&height=22" height="22" width="22" align="absmiddle" alt="" /> 在 dsh 里启用
 
-- 组合包补丁含 `- id: dsh-plugin-shared` 供应行（必须保持开启，停用后卡片失去组件供应）与一条裸包名的 `- id: rtk` 条目。本包声明 `^0.3.11`；profile 的 `overrides` 不得钉得更低（shared `0.3.11` 是首个对齐宿主 `0.4.1-alpha.1` 线的版本）。本版从 `./client` 导入 `remoteServiceKey`，该导出自 shared `0.3.8` 起提供；shared `0.3.11` 已发布，伞根 catalog 现为 `^0.3.11`。
+- 组合包补丁含 `- id: dsh-plugin-shared` 供应行（必须保持开启，停用后卡片失去组件供应）与一条裸包名的 `- id: rtk` 条目。本包声明 `^0.3.12`；profile 的 `overrides` 不得钉得更低（shared `0.3.12` 是首个对齐宿主 `0.4.1-alpha.2` 线的版本）。本版从 `./client` 导入 `remoteServiceKey`，该导出自 shared `0.3.8` 起提供；shared `0.3.12` 对齐宿主 `0.4.1-alpha.2` 线，伞根 catalog 现为 `^0.3.12`。
 - 缺少任何注入面会让 cordis 不激活该条目（`pending (waiting for service: …)`）；`settings` / `tools` / `subprocess` / `workingDirectory` 在 `inject` 里，`spillStore` / `sandboxPolicy` / `storageDomain` 经 `ctx.get()` 现读并优雅降级。
 - 取值优先级：卡片运行值 > 注册行 `config:` > schema 默认。`enabled` 没有静态默认：未显式设置时跟随 rtk 就绪状态（缺失或过旧保持关闭，检测到受支持版本才默认开启），手动切换会固定选择；开关与形态选择都在下一次工具调用时生效。
 

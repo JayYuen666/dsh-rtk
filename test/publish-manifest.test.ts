@@ -21,6 +21,15 @@ const HOST_SCOPE = "@deepseek-ai/";
 const STATIC_SPECIFIER =
   /(?:\bfrom\s*|\brequire\s*\(\s*)(?<quote>["'])(?<specifier>@deepseek-ai\/[^"']+)\k<quote>/gu;
 
+/** 无状态 dsh 工具：官方口径是普通 dependencies，不需要与宿主共享模块身份。 */
+const STATELESS_HOST_DEPENDENCIES = [
+  "@deepseek-ai/dsh-home-paths",
+  "@deepseek-ai/dsh-output-retention",
+  "@deepseek-ai/dsh-typert-protocol",
+  "@deepseek-ai/dsh-util-values",
+  "@deepseek-ai/schemastery",
+] as const;
+
 /** manifest 里本门禁读到的那几位。其余字段不声明：门禁不替发布器做校验。 */
 interface Manifest {
   readonly name: string;
@@ -187,18 +196,30 @@ describe("发布形态", () => {
 });
 
 describe("宿主依赖的版本形状（升级防线）", () => {
-  it("@deepseek-ai/* 一律不进 dependencies", () => {
-    const leaked = Object.keys(manifest.dependencies ?? {}).filter((name) =>
-      name.startsWith("@deepseek-ai/"),
+  it("@deepseek-ai/* 只有无状态工具可以进入 dependencies，共享实例仍留在 peer", () => {
+    const stateless = new Set<string>(STATELESS_HOST_DEPENDENCIES);
+    const leaked = Object.keys(manifest.dependencies ?? {}).filter(
+      (name) => name.startsWith("@deepseek-ai/") && !stateless.has(name),
     );
-    assert.deepStrictEqual(leaked, [], "这些宿主包会随本包装进 profile，物化出第二份实例");
+    assert.deepStrictEqual(leaked, [], "这些宿主包需要与共享实例，不能随本包装进 profile");
   });
 
-  it("dependencies 只有 shared 与 zod 两枚（都写 catalog:）", () => {
+  it("dependencies 由 shared、zod 与五枚无状态宿主工具组成", () => {
     const deps = manifest.dependencies ?? {};
-    assert.deepStrictEqual(Object.keys(deps).toSorted(), ["@jayyuen66/dsh-plugin-shared", "zod"]);
-    for (const [name, range] of Object.entries(deps)) {
-      assert.equal(range, "catalog:", name);
+    assert.deepStrictEqual(
+      Object.keys(deps).toSorted(),
+      [...STATELESS_HOST_DEPENDENCIES, "@jayyuen66/dsh-plugin-shared", "zod"].toSorted(),
+    );
+    assert.equal(deps["@jayyuen66/dsh-plugin-shared"], "catalog:");
+    assert.equal(deps["zod"], "catalog:");
+    assert.equal(deps["@deepseek-ai/schemastery"], "3.21.1-alpha.3");
+    for (const name of [
+      "@deepseek-ai/dsh-home-paths",
+      "@deepseek-ai/dsh-output-retention",
+      "@deepseek-ai/dsh-typert-protocol",
+      "@deepseek-ai/dsh-util-values",
+    ]) {
+      assert.equal(deps[name], "0.4.1-alpha.2", name);
     }
   });
 
@@ -243,7 +264,7 @@ describe("宿主依赖的版本形状（升级防线）", () => {
     const name = "@deepseek-ai/dsh-client-ui-primitives";
     assert.equal(
       manifest.peerDependencies?.[name],
-      "^0.4.1-alpha.1",
+      "^0.4.1-alpha.2",
       "primitives peer 范围应对齐当前宿主线 caret",
     );
     assert.equal(
@@ -253,8 +274,8 @@ describe("宿主依赖的版本形状（升级防线）", () => {
     );
     assert.equal(
       manifest.devDependencies?.[name],
-      "0.4.1-alpha.1",
-      "构建与类型检查使用的精确钉版应保持 0.4.1-alpha.1",
+      "0.4.1-alpha.2",
+      "构建与类型检查使用的精确钉版应保持 0.4.1-alpha.2",
     );
   });
 

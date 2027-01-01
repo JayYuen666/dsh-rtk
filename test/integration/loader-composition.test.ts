@@ -94,6 +94,13 @@ async function loadRtk(dataDir: string): Promise<Loaded> {
   });
   ctx.baseUrl = `${pathToFileURL(path.resolve(import.meta.dirname, "../..")).href}/`;
   await ctx.use(Loader);
+  // alpha.2 起 await ctx.use(...) 在依赖缺席时抛 FiberError(PENDING)；tool-bash 声明依赖
+  // workingDirectory，因此手写替身必须在任何需要它的插件之前提供。
+  ctx.provide("workingDirectory", {
+    ensure: async (): Promise<string> => dataDir,
+    get: (): string => dataDir,
+    change: async (): Promise<string> => dataDir,
+  });
   // SystemPrompt 的 `sessionProjections` 注入必须先有着落，否则 fiber 停在 PENDING。
   ctx.provide("sessionProjections", {
     register: (): (() => void) => () => {
@@ -113,11 +120,6 @@ async function loadRtk(dataDir: string): Promise<Loaded> {
   ctx.provide("settings", settingsStub(configureCalls));
   const fake = installFakeRtk([dataDir], [{ exitCode: 0, stdout: "rtk 1.4.0" }]);
   ctx.provide("subprocess", fake.subprocess);
-  ctx.provide("workingDirectory", {
-    ensure: async (): Promise<string> => dataDir,
-    get: (): string => dataDir,
-    change: async (): Promise<string> => dataDir,
-  });
 
   // type-escape: ctx.loader 的官方类型面是 Loader 服务，测试要替换 internal 导入面，只能用窄的 LoaderFace
   const loader = ctx.loader as unknown as LoaderFace;

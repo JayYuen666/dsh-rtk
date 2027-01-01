@@ -36,6 +36,7 @@ import type { LegacyStatsDomain } from "../lib/stats-store.ts";
 import type { InsightsResponse, StatsOverview } from "../lib/insights-shape.ts";
 import { unbuildableDir } from "./unbuildable.ts";
 
+const CORDIS_SERVICES: unique symbol = Symbol.for("cordis.services") as never;
 interface Recorded {
   readonly injects: { readonly deps: readonly string[] }[];
   readonly effects: string[];
@@ -268,6 +269,14 @@ function makeHost(
   // 默认提供空表：
   // 默认失败会让**每条**用例都往 stderr 打一行 warn，跑测输出里全是噪音。
   const storageDomain = { open: overrides.open ?? silentDomain };
+  const reflectRegistry = {
+    provide: (name: string, instance: unknown): (() => void) => {
+      seen.registered.set(name, instance);
+      return () => {
+        seen.registered.delete(name);
+      };
+    },
+  };
   const host = {
     settings,
     storageDomain,
@@ -339,14 +348,8 @@ function makeHost(
       return dispose;
     },
     fiber: { id: "rtk-fiber" },
-    reflect: {
-      provide: (name: string, instance: unknown): (() => void) => {
-        seen.registered.set(name, instance);
-        return () => {
-          seen.registered.delete(name);
-        };
-      },
-    },
+    reflect: reflectRegistry,
+    [CORDIS_SERVICES]: reflectRegistry,
   };
   return {
     // type-escape: 假宿主是逐项拼出来的局部形状，只有整包交出去时才有 HostServices 的全部成员；逐成员手写完整接口会让每条用例实现一堆用不到的服务

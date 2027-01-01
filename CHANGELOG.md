@@ -4,6 +4,16 @@ All notable changes to this package are documented here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and this project adheres to
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## 0.2.15
+
+### dsh `0.4.1-alpha.2` 宿主线适配
+
+#### Changed
+
+- **宿主线前移到 `0.4.1-alpha.2`。** `engines.dsh`、dsh 家族 peer 与精确 devDependencies 统一到 `0.4.1-alpha.2`，cordis 家族与 schemastery 同步到 `alpha.3` 线；锁文件、工作区生成物与发布断言同步。两份 README 与 `THIRD_PARTY_NOTICES.md` 的宿主窗口和 shared 下限说明更新。
+- **无状态宿主工具迁入 `dependencies`。** 按官方「无状态 dsh 工具放 dependencies、仅共享实例放 peerDependencies」口径，将 `@deepseek-ai/schemastery`、`@deepseek-ai/dsh-home-paths`、`@deepseek-ai/dsh-output-retention`、`@deepseek-ai/dsh-typert-protocol` 与 `@deepseek-ai/dsh-util-values` 移入 `dependencies`；peer 表保留共享实例契约 `dsh-llm`、`dsh-storage-domain` 与可选平台/客户端 peer。`test/publish-manifest.test.ts`、双语文档与 `THIRD_PARTY_NOTICES.md` 同步。
+- **Remote 读取与服务注册口对齐新契约。** `src/stats-reader.ts` 与 `src/client-entry.ts` 去掉 `remoteMounterOf(ctx, true)` 与 `ctx.get(name, strict)` 的第二参；`lib/stats-remote.ts` 的 `hasServiceRegistry` 改用 shared 的 `hasCordisServiceRegistry`；`host.ts` 的 `claimInstance` 直接接收原始宿主上下文。`test/stats-remote.test.ts`、`test/apply.test.ts`、`test/build-client.test.ts` 与 `test/integration/loader-composition.test.ts` 同步覆盖。
+
 ## 0.2.14
 
 ### 宿主 `0.4.1-alpha.1` 适配与洞察项目范围控件移除

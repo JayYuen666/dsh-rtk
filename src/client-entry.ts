@@ -1051,7 +1051,7 @@ interface ClientCtx {
     inject: (name: string, run: () => () => void) => void;
     register: (slot: Record<string, unknown>, component: unknown) => () => void;
   };
-  get?: (name: string, strict?: boolean) => unknown;
+  get?: (name: string) => unknown;
 }
 
 function apply(ctx: ClientCtx): void {

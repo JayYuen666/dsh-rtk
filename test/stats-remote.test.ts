@@ -111,6 +111,7 @@ const serviceOf = (seen: Seen, commands = 1): InsightsService => ({
 });
 
 const seenOf = (): Seen => ({ overviewCalls: 0, resets: 0, requests: [] });
+const CORDIS_SERVICES: unique symbol = Symbol.for("cordis.services") as never;
 
 const depsOf = (seen: Seen, commands?: number): { readonly service: InsightsService } => ({
   service: serviceOf(seen, commands),
@@ -135,13 +136,13 @@ const captureWarnings = (run: () => boolean): boolean[] => {
 
 /** 直接从 Context 取得服务实例，以便在端点注册后调用。 */
 const serviceIn = (ctx: Context): InsightsService =>
-  ctx.get(RTK_STATS_SERVICE_KEY, false) as InsightsService;
+  ctx.get(RTK_STATS_SERVICE_KEY) as InsightsService;
 
 describe("真 Context：注册与标记", () => {
   it("服务键注册上，四个方法都被 @Remote 标记", () => {
     const ctx = new Context();
     assert.equal(installStatsRemote(ctx, freshDeps()), true);
-    const raw: unknown = ctx.get(RTK_STATS_SERVICE_KEY, false);
+    const raw: unknown = ctx.get(RTK_STATS_SERVICE_KEY);
     assert.ok(typeof raw === "object" && raw !== null, "服务没注册到 RTK_STATS_SERVICE_KEY 上");
     // 方法标记集合使用独立期望值；缺少标记会使对应端点无法通过远程调用暴露。
     assert.deepEqual(
@@ -202,26 +203,24 @@ describe("注册入口", () => {
     assert.equal(RTK_STATS_SERVICE_KEY, "rtkStats");
   });
 
-  it("上下文没有 reflect.provide 时返回 false，且不报警（能力缺席不是失败）", () => {
-    // 分别覆盖缺少 reflect、缺少 provide、provide 不可调用，以及最外层值不是记录的情况。
-    // 注册入口不存在时静默返回 false；注册过程抛错由下一个用例单独验证并检查警告。
-    // 这里只构造注册探测需要的最小上下文形状。
+  it("上下文没有符号服务注册表时返回 false，且不报警（能力缺席不是失败）", () => {
+    // alpha.1 起 Service 构造走 ctx[Context.services].provide；只有旧 reflect 别名的上下文
+    // 不再算可注册宿主。这里覆盖非记录、null、空记录与畸形符号 host 四档。
     const malformed = [
-      // 最外一层就不是记录：`!isRecord(value)` 的 true 支只有这一格走得到（其余三种都
-      // 是「像上下文的记录」，走的是后面那两级判断）。
       // type-escape: 刻意喂非记录值，验宿主给不出注册口时安静退场；合法 Context 构造不出这一格
       5 as unknown as Context,
       // type-escape: null 与数字同属最外层否定支，验空值不会让属性访问先炸
       null as unknown as Context,
-      // type-escape: 空记录代表缺 reflect 的上下文，Context 必填面要求它有几十个成员
+      // type-escape: 空记录代表缺符号服务注册表，Context 必填面要求它有几十个成员
       {} as unknown as Context,
-      // `reflect` 存在但不是对象：这一格走的是 `isRecord(reflect)` 的否定支（短路返回）。
-      // type-escape: reflect 存在但不是对象，走的是 isRecord(reflect) 的否定支
-      { reflect: 5 } as unknown as Context,
-      // type-escape: reflect 是对象但没有 provide，验第二级探测
-      { reflect: {} } as unknown as Context,
-      // type-escape: provide 存在但不可调用，验第三级探测
-      { reflect: { provide: 1 } } as unknown as Context,
+      // type-escape: 旧 reflect 别名存在也不能替代 Service 构造真正读取的符号宿主
+      { reflect: { provide: (): undefined => undefined } } as unknown as Context,
+      // type-escape: symbol host 是对象但没有 provide，验第二级探测
+      { [CORDIS_SERVICES]: {} } as unknown as Context,
+      // type-escape: symbol host 的 provide 不可调用，验第三级探测
+      { [CORDIS_SERVICES]: { provide: 1 } } as unknown as Context,
+      // type-escape: symbol host 是原始值，验宿主形状不成立
+      { [CORDIS_SERVICES]: 42 } as unknown as Context,
     ];
     for (const ctx of malformed) {
       const warnings = captureWarnings(() => installStatsRemote(ctx, depsOf(seenOf())));
@@ -231,9 +230,9 @@ describe("注册入口", () => {
   });
 
   it("注册口抛错时也只返回 false，不把异常交给调用方", () => {
-    // type-escape: ctx 只带一个会抛错的 reflect.provide，验注册口抛错时返回 false 并报警一次
+    // type-escape: 畸形注册口替身不在 Context 结构面上，只需验证 installStatsRemote 的失败分支
     const ctx = {
-      reflect: {
+      [CORDIS_SERVICES]: {
         provide: () => {
           throw new Error("service key taken");
         },
@@ -245,9 +244,9 @@ describe("注册入口", () => {
 
   it("注册成功返回 true", () => {
     const provided: string[] = [];
-    // type-escape: ctx 只带会被调用一次的 reflect.provide，Context 的其余成员不参与这条判据
+    // type-escape: ctx 只带会被调用一次的符号服务注册表 provide，Context 的其余成员不参与这条判据
     const ctx = {
-      reflect: {
+      [CORDIS_SERVICES]: {
         provide: (key: string) => {
           provided.push(key);
           return () => {

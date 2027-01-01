@@ -88,7 +88,7 @@ describe("client 产物", () => {
       peerDependenciesMeta?: Record<string, { readonly optional?: boolean }>;
     };
     const name = "@deepseek-ai/dsh-client-ui-primitives";
-    assert.equal(pkg.peerDependencies?.[name], "^0.4.1-alpha.1");
+    assert.equal(pkg.peerDependencies?.[name], "^0.4.1-alpha.2");
     assert.equal(pkg.peerDependenciesMeta?.[name]?.optional, true);
   });
 

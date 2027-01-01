@@ -194,7 +194,7 @@ async function namespaceOf(
   mountedRef: { promise: Promise<unknown> | undefined },
 ): Promise<RemoteNamespace> {
   // remote 是未写进 inject 的可选服务，提供方不保证在卡片 apply 之前注册：每次调用现读。
-  const mounter = remoteMounterOf(ctx, true);
+  const mounter = remoteMounterOf(ctx);
   if (mounter === undefined) {
     throw new Error("remote channel is not available in this deployment");
   }

@@ -3056,11 +3056,8 @@ function apply(ctx: unknown, config: Config): void {
   //    failed（真机现场：`tool "bash" is already registered in this scope`）。
   //    放在最前面：让路那一份不该建缓存、不该开账本、不该装任何监听。
   //    `get` 包一层箭头（成员的 `this` 不能丢），`reflect` 直接交对象本身。
-  const lockContext = {
-    get: (name: string): unknown => host.get(name),
-    reflect: host.reflect,
-  };
-  if (!claimInstance(lockContext, INSTANCE_LOCK_KEY)) {
+  // 直接交原始宿主上下文，保留公开 provide / 符号服务注册表宿主；claimInstance 自带能力探测。
+  if (!claimInstance(host, INSTANCE_LOCK_KEY)) {
     host
       .logger?.("rtk")
       .warn("detected another live instance in this scope; this assembly steps aside");
@@ -3239,7 +3236,7 @@ function apply(ctx: unknown, config: Config): void {
   );
 
   // 8. 统计读面。可选：注册失败只让卡片少一栏统计。
-  //    不传断言：`installStatsRemote` 收 `unknown`，凭 `reflect.provide` 可调用自己收窄。
+  //    不传断言：`installStatsRemote` 收 `unknown`，凭服务注册表宿主可调用自己收窄。
   //
   //    服务层要的三样全是**取值函数**：库是异步打开的（这里只能给读取口）、沙箱模式与
   //    启用名单都是卡片上能改的活值。给快照会让页面在装配那一刻冻住。

@@ -39,7 +39,7 @@ theme supplies its foreground colour. See [rtk artwork](#rtk-artwork) below.
 
 | Package | License | Why it is here |
 | --- | --- | --- |
-| `@jayyuen66/dsh-plugin-shared`（catalog，伞根 ^0.3.11） | MIT | Shared build layer and settings-card primitives. The card components are supplied by the shared client row, externalized as `@jayyuen66/dsh-plugin-shared/client`; `react` and `zod` stay external to the host module table. |
+| `@jayyuen66/dsh-plugin-shared`（catalog，伞根 ^0.3.12） | MIT | Shared build layer and settings-card primitives. The card components are supplied by the shared client row, externalized as `@jayyuen66/dsh-plugin-shared/client`; `react` and `zod` stay external to the host module table. |
 | `zod` | MIT | Strict codecs for the settings card and the statistics records. Externalized in `client.js`; the host supplies the single instance. |
 
 ## Apache ECharts
@@ -295,5 +295,9 @@ See `/licenses/LICENSE-d3` for details of the license.
 
 ## Host packages
 
-`@deepseek-ai/*` packages appear only under `peerDependencies` / `devDependencies`, never under
-`dependencies`, and none of their code is redistributed by this package.
+Stateless dsh tools (`@deepseek-ai/schemastery`, `@deepseek-ai/dsh-typert-protocol`,
+`@deepseek-ai/dsh-home-paths`, `@deepseek-ai/dsh-output-retention` and
+`@deepseek-ai/dsh-util-values`) appear under `dependencies` as ordinary runtime packages.
+Shared-instance host packages appear under `peerDependencies`, and type/test-only packages under
+`devDependencies`. All of them stay externalized in the built artifacts; none of their code is
+bundled into this package's own output files.

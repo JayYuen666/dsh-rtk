@@ -10,7 +10,7 @@
 import type { Context } from "@deepseek-ai/cordis";
 import { Remote, TypertRemoteService } from "@deepseek-ai/dsh-typert-protocol";
 
-import { errorText, hasMethods, isRecord } from "@jayyuen66/dsh-plugin-shared/tool";
+import { errorText, hasCordisServiceRegistry } from "@jayyuen66/dsh-plugin-shared/tool";
 
 import { InsightsRequestSchema } from "./insights-shape.ts";
 import type { InsightsRequest, InsightsResponse, StatsOverview } from "./insights-shape.ts";
@@ -92,15 +92,11 @@ export class RtkStatsService extends TypertRemoteService {
  * 这个上下文能注册服务吗（只探「可不可调」这一位）。
  *
  * 写成**类型谓词**而不是 `boolean`：调用方拿到 true 之后就不必再 `as unknown as Context`
- * 硬转一次（那一次断言等于把「探过了」这件事抹掉）。探的判据仍然只是一位——`reflect.provide`
- * 可调用，其余服务面由 `TypertRemoteService` 自己在构造时用。
+ * 硬转一次（那一次断言等于把「探过了」这件事抹掉）。判据是 Cordis `Service` 构造实际使用的
+ * 符号服务注册表宿主，而不是已弃用的 `ctx.reflect` 别名。
  */
 function hasServiceRegistry(value: unknown): value is Context {
-  if (!isRecord(value)) {
-    return false;
-  }
-  const { reflect } = value;
-  return isRecord(reflect) && hasMethods(reflect, ["provide"]);
+  return hasCordisServiceRegistry(value);
 }
 
 /**
